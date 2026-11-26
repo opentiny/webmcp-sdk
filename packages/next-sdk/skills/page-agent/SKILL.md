@@ -69,6 +69,7 @@ import {
 - **可滚动区域编号**：`buildVNode` 为能原生滚动的元素分配 ref 并输出 `[scrollable="上方 x 屏，下方 y 屏"]`（`utils/scroll.ts` 的 `scrollContainerToken`）；`serializeVNode` 的唯一子节点合并跳过带 `scrollable` 的父节点或子节点。`fill` / `select` 写入前用 `utils/dom.ts` 的 `isDisabledControl` 拒绝禁用目标（编号可能指向滚动面板，handler 会解析到面板内的控件）。见 [`REQ-20261126-scrollable-container-ref`](../../specs/REQ-20261126-scrollable-container-ref/)。
 - **scroll 滚轮回落**：文档和容器都不能原生滚动、位移为 0 时，在目标元素上派发合成 `WheelEvent`（`utils/scroll.ts` 的 `dispatchWheel`），`dispatchWheel` 分别返回是否被 `preventDefault`、页面 DOM 是否有变化（观察 `body` 与所有 open shadow root，不计 SDK 遮罩与高亮层）；只拦截不变化时结果提示可能已到达边界。见 [`REQ-20261126-scroll-wheel-fallback`](../../specs/REQ-20261126-scroll-wheel-fallback/)。
 - **scroll 百分比**：`percent`（0–100）用 `scrollTo({ behavior: 'instant' })` 直接跳到可滚动范围的该比例处，位置没有变化时不等待 `scrollend`、结果说明已在目标位置；纵向结果附「位置 x%」；`percent` 模式不走滚轮回落。距离与目标位置都由 `getScrollInfo` 按视觉上下方向换算（滚动原点在底端 / 右端的容器的负 `scrollTop` / `scrollLeft`，由 `reversedScrollAxes` 按书写模式、`direction` 与 flex 方向判断；`window` 视口取 `scrollingElement` 不含滚动条的尺寸）。见 [`REQ-20261126-scroll-percent`](../../specs/REQ-20261126-scroll-percent/)。
+- **动作后等待请求**：`click` / `fill` / `select` / `scroll` 用 `utils/network.ts` 的 `beginAction().settle()` 取代 `waitForDomSettled()`：首次动作时包装 `window.fetch` 与 `XMLHttpRequest.prototype.send` 计数，只等编号不小于动作开始时序号的请求（上限 4s），再等 DOM 稳定。见 [`REQ-20261126-action-request-settle`](../../specs/REQ-20261126-action-request-settle/)。
 
 ## 测试落点
 

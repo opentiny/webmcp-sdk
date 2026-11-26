@@ -9,6 +9,7 @@ import {
   pageElementFromPoint,
   waitForScrollEnd
 } from '../utils/scroll'
+import { beginAction } from '../utils/network'
 import { REF_ACTION_LABELS, withStateFields, type ActionContext } from '../context'
 
 /** 纵向位置百分比：已滚过的距离占可滚动范围的比例 */
@@ -68,6 +69,7 @@ export async function handleScroll(args: any, ctx: ActionContext) {
 
   // 滚动前快照
   const before = getScrollInfo(scrollTarget)
+  const action = beginAction()
 
   if (percent !== undefined) {
     // 长列表的目标位置可能在几万像素之外，直接跳转，不播放平滑滚动动画。
@@ -88,6 +90,8 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   // 位置没变时浏览器不派发 scrollend，直接采集，不等满超时
   if (percent === undefined || Math.abs(getScrollInfo(scrollTarget).scrollY - before.scrollY) >= 1)
     await waitForScrollEnd(scrollTarget)
+  // 滚动到底部常触发「加载更多」请求，等请求返回、新内容渲染后再采集状态
+  await action.settle()
 
   // 滚动后快照，计算实际位移
   const after = getScrollInfo(scrollTarget)
