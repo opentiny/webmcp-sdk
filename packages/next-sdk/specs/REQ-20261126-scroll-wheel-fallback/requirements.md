@@ -50,7 +50,7 @@ Agent 收到「已到达底部」后会停止滚动，或改用 `executeJavascri
 ## 非功能要求
 
 - 不新增公开 API 或配置项。
-- 文档或容器能原生滚动时，行为与现状一致，不派发滚轮事件。带 `index` 的 `overflow: hidden` 元素内容超出时，`scroll` 直接滚动该元素（见 `REQ-20261126-scroll-inner-container`），同样不派发。
+- 文档或容器能原生滚动时，行为与现状一致，不派发滚轮事件。提供 `percent` 时也不派发（见 `REQ-20261126-scroll-percent`）。带 `index` 的 `overflow: hidden` 元素内容超出时，`scroll` 直接滚动该元素（见 `REQ-20261126-scroll-inner-container`），同样不派发。
 
 ## 完成定义
 

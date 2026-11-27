@@ -88,7 +88,7 @@ registerPageAgentTool({
 | `click`             | 点击元素                    | `index`                                  |
 | `fill`              | 填写 input / textarea / contenteditable 编辑宿主 | `index`、`text`                          |
 | `select`            | 选择下拉选项                | `index`、`text`                          |
-| `scroll`            | 滚动页面或容器              | `down` / `right`、`numPages` / `pixels`  |
+| `scroll`            | 滚动页面或容器              | `down` / `right`、`numPages` / `pixels`、`percent`  |
 | `hover`             | 悬浮元素（触发 tooltip 等） | `index`                                  |
 | `executeJavascript` | 在页面执行 JS               | `script`                                 |
 | `clipboard`         | 读写系统剪切板              | `text`（见下文）                         |
@@ -102,6 +102,8 @@ registerPageAgentTool({
 `browserState` 快照为能原生滚动的元素（不含 `body` / `html`）分配 `#N`，并输出 `[scrollable="上方 x 屏，下方 y 屏"]`（只能水平滚动时为左侧 / 右侧，RTL 容器同样按物理左右方向计算）。没有名称的列表面板、侧栏也会出现在快照里，`scroll` 传它的编号即可滚动该区域。每个可滚动元素单独占一行、带自己的编号：嵌套的可滚动区域，以及外层只包着一个可滚动区域或可滚动区域只包着一个可点击元素时，都不合并为一行。
 
 文档和容器都不能沿该方向原生滚动、位移为 0 时，`scroll` 会在目标元素（带 `index` 时为该元素，否则为视口中央最上层的页面元素）上派发一次合成 `wheel` 事件，供页面脚本自行处理滚轮的区域（自绘列表、时间线、地图）使用。距离为 `pixels`，或 `numPages` × 最近的 `overflow: hidden` 祖先的可视高度。派发后页面 DOM 有变化（含 open shadow root 内，不含 SDK 遮罩与高亮层）时，结果说明派发位置、距离和「页面内容有变化」；DOM 没有变化但事件被 `preventDefault` 时，结果提示该区域可能已到达边界；两者都没有时保留边界提示并说明页面没有变化。合成事件的 `isTrusted` 为 `false`，检查该属性的页面不会响应。
+
+`scroll` 的 `percent`（0–100）把滚动目标的纵向位置直接设为可滚动范围的该比例处，不需要 `down`、`numPages`、`pixels`，用于在很长的列表（如虚拟列表）中先跳到大致位置。纵向滚动的结果在位置信息末尾附「位置 x%」。页面和容器都没有纵向滚动范围时，结果说明没有可按百分比定位的滚动区域，不派发合成 `wheel` 事件。
 
 `browserState` 产出的无障碍树会把**编辑宿主**（元素自身声明 `contenteditable="true"` / `""` / `"plaintext-only"`，不含仅从祖先继承的子孙）识别为可填写控件：隐式角色 `textbox`（显式 `role` 与 `a11yConfig.roles` 优先），分配 `#N` ref，并带 `[contenteditable]` token（`plaintext-only` 时为 `[contenteditable=plaintext-only]`）。有可见文本时还会输出 `value="…"`，便于 `fill` 前后做 Diff。`contenteditable="false"` 与 `aria-disabled` 的编辑区不分配 ref。`fill` 使用该 `#N` 即可写入富文本框，无需再为每个站点单独配 whitelist。
 
