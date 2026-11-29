@@ -70,6 +70,17 @@ export type {
   PageAgentUserDoActionEventDetail
 } from './page-tools/page-agent-tool-event'
 export type { PageAgentToolOptions } from './page-tools/tool-config'
+export {
+  PAGE_AGENT_TOOL_GUIDE,
+  PAGE_AGENT_AGENT_RULES,
+  resolvePageAgentToolDescription
+} from './page-tools/tool-description'
+export type {
+  PageAgentPromptMode,
+  PageAgentToolDescription,
+  PageAgentToolDescriptionContext,
+  PageAgentToolDescriptionOptions
+} from './page-tools/tool-description'
 
 // registerPageAgentTool 完整运行期配置（顶层选项 enableHighlight + 统一无障碍配置 a11yConfig）
 // 的唯一一套读写 API：注册时初始化一次，之后可随时读取/修改
