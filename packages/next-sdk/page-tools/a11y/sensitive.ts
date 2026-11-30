@@ -28,7 +28,12 @@ export const SENSITIVE_EXPOSED_ATTRIBUTES = new Set(['value', 'aria-valuenow', '
 
 export interface SensitiveTreeContext {
   sensitiveFields: Set<Element>
-  sensitiveAncestors: Set<Element>
+  /** 敏感控件的后代节点（如敏感 `<select>` 的 `<option>`） */
+  sensitiveDescendants: Set<Element>
+  /** `aria-labelledby` / `aria-owns` 引用链可达敏感内容的元素 */
+  taintedReferrers: Set<Element>
+  /** `sensitiveFields` 与 `taintedReferrers` 的组合树祖先（不含其自身） */
+  taintedAncestors: Set<Element>
 }
 
 function hasSensitiveAutocomplete(el: Element): boolean {
@@ -67,24 +72,27 @@ export function hasNonEmptyControlValue(el: Element, tag: string, sensitive: boo
   return val !== undefined && val !== ''
 }
 
-function walkControlsDeep(root: Element | ShadowRoot, out: Element[]): void {
-  out.push(...Array.from(root.querySelectorAll(SENSITIVE_CONTROL_SELECTOR)))
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT)
+function walkDeep(root: Element | ShadowRoot, selector: string, out: Element[]): void {
+  out.push(...Array.from(root.querySelectorAll(selector)))
+  const doc = root.ownerDocument ?? document
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT)
   let cur: Node | null = walker.currentNode
   while (cur) {
     const sr = (cur as Element).shadowRoot
-    if (sr) walkControlsDeep(sr, out)
+    if (sr) walkDeep(sr, selector, out)
     cur = walker.nextNode()
   }
 }
 
+// 按节点特征识别 ShadowRoot，不用 instanceof：同源 iframe 内的节点属于另一个 realm
 function getShadowHostParent(node: Node): Element | null {
-  const rootNode = node.getRootNode?.()
-  return rootNode instanceof ShadowRoot ? rootNode.host : null
+  const rootNode = node.getRootNode?.() as (Node & { host?: Element }) | undefined
+  return rootNode && rootNode.nodeType === Node.DOCUMENT_FRAGMENT_NODE && rootNode.host ? rootNode.host : null
 }
 
+/** 组合树父节点：已分配节点的父节点是 `<slot>` 本身（依赖库按 slot 的分配内容计算名称） */
 function getComposedParent(el: Element): Element | null {
-  if (el.assignedSlot) return el.assignedSlot.parentElement ?? getShadowHostParent(el.assignedSlot)
+  if (el.assignedSlot) return el.assignedSlot
   if (el.parentElement) return el.parentElement
   return getShadowHostParent(el)
 }
@@ -98,53 +106,117 @@ function isComposedDescendant(ancestor: Element, node: Element): boolean {
   return false
 }
 
-/** 一次性扫描根节点内所有敏感表单控件并向上标记组合树祖先，供构建 VNode 时 O(1) 查询 */
-export function buildSensitiveTreeContext(root: Element): SensitiveTreeContext {
-  const sensitiveFields = new Set<Element>()
-  const sensitiveAncestors = new Set<Element>()
-  const controls: Element[] = []
-  walkControlsDeep(root, controls)
+/** 节点的组合树祖先中是否有敏感控件（如敏感 `<select>` 内的 `<option>`） */
+export function isInsideSensitiveControl(node: Element): boolean {
+  let cur: Element | null = getComposedParent(node)
+  while (cur) {
+    if (isSensitiveField(cur)) return true
+    cur = getComposedParent(cur)
+  }
+  return false
+}
 
-  for (const ctrl of controls) {
-    if (!isSensitiveField(ctrl)) continue
-    sensitiveFields.add(ctrl)
-    let cur: Element | null = getComposedParent(ctrl)
-    while (cur) {
-      if (sensitiveAncestors.has(cur)) break
-      sensitiveAncestors.add(cur)
-      if (cur === root) break
+/** 扫描根节点内（含 open ShadowRoot）的全部敏感表单控件 */
+export function collectSensitiveFields(root: Element): Set<Element> {
+  const controls: Element[] = []
+  walkDeep(root, SENSITIVE_CONTROL_SELECTOR, controls)
+  return new Set(controls.filter(isSensitiveField))
+}
+
+/** 按 ASCII 空白拆分 IDREF 列表，在元素所在的 Document / ShadowRoot 内解析 */
+export function resolveIdRefs(el: Element, attr: string): Element[] {
+  const value = el.getAttribute(attr)
+  if (!value) return []
+  const rootNode = el.getRootNode?.() as Partial<Document> | undefined
+  const scope = typeof rootNode?.getElementById === 'function' ? rootNode : el.ownerDocument
+  if (!scope?.getElementById) return []
+  return value
+    .trim()
+    .split(ASCII_WHITESPACE_RE)
+    .filter(Boolean)
+    .map((id) => scope.getElementById!(id))
+    .filter((ref): ref is HTMLElement => ref !== null)
+}
+
+/**
+ * 构树前扫描整个文档的敏感控件与受污染引用：
+ * 名称计算的引用可以指向构树根之外的元素，所以已连接的根按其文档扫描。
+ */
+export function buildSensitiveTreeContext(root: Element): SensitiveTreeContext {
+  const scope = root.isConnected ? (root.ownerDocument?.documentElement ?? root) : root
+  const sensitiveFields = collectSensitiveFields(scope)
+  const sensitiveDescendants = new Set<Element>()
+  const taintedReferrers = new Set<Element>()
+  const taintedAncestors = new Set<Element>()
+  const ctx: SensitiveTreeContext = { sensitiveFields, sensitiveDescendants, taintedReferrers, taintedAncestors }
+  if (sensitiveFields.size === 0) return ctx
+
+  const markAncestors = (el: Element) => {
+    let cur: Element | null = getComposedParent(el)
+    while (cur && !taintedAncestors.has(cur)) {
+      taintedAncestors.add(cur)
       cur = getComposedParent(cur)
     }
   }
+  for (const field of sensitiveFields) {
+    markAncestors(field)
+    for (const d of Array.from(field.querySelectorAll('*'))) sensitiveDescendants.add(d)
+  }
 
-  return { sensitiveFields, sensitiveAncestors }
+  const referrers: Element[] = []
+  walkDeep(scope, '[aria-labelledby], [aria-owns]', referrers)
+  const isTaintPoint = (t: Element) =>
+    sensitiveFields.has(t) || sensitiveDescendants.has(t) || taintedReferrers.has(t) || taintedAncestors.has(t)
+  // 引用目标的污染状态依赖其他引用节点，迭代到不再变化以覆盖多跳与成环引用
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const el of referrers) {
+      if (taintedReferrers.has(el)) continue
+      const targets = [...resolveIdRefs(el, 'aria-labelledby'), ...resolveIdRefs(el, 'aria-owns')]
+      if (targets.some(isTaintPoint)) {
+        taintedReferrers.add(el)
+        markAncestors(el)
+        changed = true
+      }
+    }
+  }
+  return ctx
+}
+
+/**
+ * 以 node 为根计算名称或收集文本时，是否可能读到敏感控件的值、选中项或内部节点。
+ * exclude 用于计算控件自身名称：依赖库遍历时会跳过正在计算的控件，因此不把它算作污染来源。
+ */
+export function isNameSourceTainted(node: Element, ctx: SensitiveTreeContext, exclude?: Element): boolean {
+  if (ctx.sensitiveFields.size === 0) return false
+  if (ctx.sensitiveDescendants.has(node) || ctx.taintedReferrers.has(node)) return true
+  if (node !== exclude && ctx.sensitiveFields.has(node)) return true
+  if (!ctx.taintedAncestors.has(node)) return false
+  if (!exclude) return true
+  for (const referrer of ctx.taintedReferrers) {
+    if (isComposedDescendant(node, referrer)) return true
+  }
+  for (const field of ctx.sensitiveFields) {
+    if (field !== exclude && isComposedDescendant(node, field)) return true
+  }
+  return false
 }
 
 /** 判断子树（含自身或跨 shadow/slot）是否命中敏感表单控件，可选排除指定节点 */
-export function containsSensitiveField(root: Element, exclude?: Element, ctx?: SensitiveTreeContext): boolean {
-  if (ctx) {
-    if (ctx.sensitiveFields.size === 0) return false
-    if (root !== exclude && ctx.sensitiveFields.has(root)) return true
-    if (!exclude) return ctx.sensitiveAncestors.has(root)
-    if (!ctx.sensitiveAncestors.has(root)) return false
-    for (const field of ctx.sensitiveFields) {
-      if (field !== exclude && isComposedDescendant(root, field)) return true
-    }
-    return false
-  }
-
+function containsSensitiveField(root: Element, exclude?: Element): boolean {
   if (root !== exclude && isSensitiveField(root)) return true
   const controls: Element[] = []
-  walkControlsDeep(root, controls)
+  walkDeep(root, SENSITIVE_CONTROL_SELECTOR, controls)
   return controls.some((ctrl) => ctrl !== exclude && isSensitiveField(ctrl))
 }
 
 /**
- * 收集元素 light DOM 的 textContent，仅跳过敏感表单控件子树。
+ * 收集元素 light DOM 的 textContent，仅跳过敏感表单控件子树；根位于敏感控件内部时返回空串。
  * 不按可见性或交互角色剪枝，以保留隐藏 aria-describedby 描述及弹窗按钮等既有 textContent 语义。
  */
 export function collectTextExcludingSensitive(root: Element): string {
-  if (isSensitiveField(root)) return ''
+  if (isSensitiveField(root) || isInsideSensitiveControl(root)) return ''
   // 快路径：light DOM 不含表单控件时，直接复用原生 textContent
   if (root.querySelector(SENSITIVE_CONTROL_SELECTOR) === null) {
     return root.textContent ?? ''

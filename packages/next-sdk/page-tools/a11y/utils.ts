@@ -9,7 +9,7 @@ import { isTabbable } from 'tabbable'
 import { isEditingHost, resolveA11yRole, type ResolvedA11yConfig } from './config'
 import { deepQuerySelectorAll } from '../utils/dom'
 import { isHidden, isNonContentElement } from './visibility'
-import { collectTextExcludingSensitive, isSensitiveField } from './sensitive'
+import { collectTextExcludingSensitive, isInsideSensitiveControl, isSensitiveField } from './sensitive'
 
 export { isHidden, isNonContentElement }
 
@@ -122,7 +122,11 @@ export function collectTitleLabel(el: Element): string {
   const selfTitle = el.getAttribute('title')?.trim()
   if (selfTitle) return selfTitle
 
-  const titled = el.querySelector('[title]')
+  // 跳过敏感控件内部节点（如敏感 <select> 的 <option title>），避免以 title 暴露选项
+  let titled = el.querySelector('[title]')
+  if (titled && isInsideSensitiveControl(titled)) {
+    titled = Array.from(el.querySelectorAll('[title]')).find((node) => !isInsideSensitiveControl(node)) ?? null
+  }
   const childTitle = titled?.getAttribute('title')?.trim()
   if (childTitle) return childTitle
 

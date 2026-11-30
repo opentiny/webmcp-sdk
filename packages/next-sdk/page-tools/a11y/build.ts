@@ -59,8 +59,12 @@ export function buildA11yTree(root: Element = document.body, config?: A11yConfig
   const hoverPointerSet = collectHoverPointerElements(root)
   const sensitiveCtx = buildSensitiveTreeContext(root)
 
+  // 根本身是敏感控件或位于其内部时不展开（如直接以敏感 <select> 为根），与敏感 <select> 不展开 <option> 一致
+  const rootChildren =
+    sensitiveCtx.sensitiveFields.has(root) || sensitiveCtx.sensitiveDescendants.has(root) ? [] : getComposedChildren(root)
+
   const emittedRefs = new Set<number>()
-  for (const child of getComposedChildren(root)) {
+  for (const child of rootChildren) {
     const vnode = buildVNode(child, allocator, refMap, blacklistSet, whitelistSet, resolved, hoverPointerSet, sensitiveCtx)
     if (vnode) {
       lines.push(...serializeVNode(vnode, 0, shapeOpts, emittedRefs, sensitiveCtx))

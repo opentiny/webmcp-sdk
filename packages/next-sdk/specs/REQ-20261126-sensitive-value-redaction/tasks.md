@@ -13,9 +13,16 @@
 - [x] Task 5: 更新文档、Prompt、Skill 与 Spec 索引格式
   - 产物：`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/page-tools/page-agent-prompt.md`、`packages/next-sdk/skills/page-agent/SKILL.md`、`packages/next-sdk/specs/README.md`
 
+- [x] Task 6: 名称来源污染判定覆盖 `aria-owns`、多跳/成环引用、局部根外引用、`<slot>`、空 `aria-label` / 无效引用、敏感按钮型 `input`、多个关联 `<label>`；敏感构树根与 `title` 兜底不展开敏感控件内部节点
+  - 产物：`packages/next-sdk/page-tools/a11y/sensitive.ts`、`packages/next-sdk/page-tools/a11y/vnode.ts`、`packages/next-sdk/page-tools/a11y/build.ts`、`packages/next-sdk/page-tools/a11y/utils.ts`、`packages/next-sdk/test/page-tools/a11y/sensitive-values.test.ts`
+- [x] Task 7: 跨快照改为记录基线敏感控件集合，出现新敏感控件且 Diff 含删除行时回退 `full`
+  - 产物：`packages/next-sdk/page-tools/page-agent-tool.ts`、`packages/next-sdk/page-tools/page-state-cache.ts`、`packages/next-sdk/test/page-tools/page-agent-tool-sensitive.test.ts`
+- [x] Task 8: Prompt 与文档写明脱敏只按 `type` 与 `autocomplete` 识别
+  - 产物：`packages/next-sdk/page-tools/page-agent-prompt.md`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`
+
 ## 依赖顺序
 
-1 → 2 → 3 → 4 → 5
+1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 
 ## 验收命令
 

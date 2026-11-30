@@ -4,7 +4,7 @@
  * 处理无障碍树节点 (VNode) 的构建、剪枝与序列化逻辑。
  */
 
-import { computeAccessibleName } from 'dom-accessibility-api'
+import { computeAccessibleName, getRole } from 'dom-accessibility-api'
 import { isTabbable } from 'tabbable'
 import type { VNode, RefMap, A11yTreeShapeOptions } from './types'
 import type { RefAllocator } from './ref-allocator'
@@ -20,8 +20,10 @@ import {
   extractTooltipText,
 } from './utils'
 import {
-  containsSensitiveField,
+  buildSensitiveTreeContext,
+  isNameSourceTainted,
   isSensitiveField,
+  resolveIdRefs,
   type SensitiveTreeContext,
 } from './sensitive'
 
@@ -71,11 +73,12 @@ export function buildVNode(
 ): VNode | null {
   // style/script 等非内容节点：不进树（避免 @font-face base64 等被当成 name）
   if (isNonContentElement(el) || isHidden(el) || blacklistSet.has(el)) return null
+  sensitiveCtx ??= buildSensitiveTreeContext(el)
 
   const sensitive = isSensitiveField(el)
   const { role, tokens, name: ruleName } = resolveA11yInfo(el, config)
   const declaredName =
-    (typeof ruleName === 'string' && ruleName.trim()) || getOwnDeclaredName(el as HTMLElement, role, sensitiveCtx) || ''
+    (typeof ruleName === 'string' && ruleName.trim()) || getOwnDeclaredName(el as HTMLElement, sensitiveCtx) || ''
 
   // Tooltip / 帮助提示文本检测：提取 title、aria-describedby、框架级 tooltip 内容
   // 非交互元素也可能有 tooltip，需分配 ref 使 AI 能 hover 触发动态 tip
@@ -87,7 +90,7 @@ export function buildVNode(
 
   // 规则声明名优先于 AccName 内容汇总，保证 landmark 等布局节点输出稳定分区名；
   // 存在受污染引用或内嵌敏感控件时跳过直接调用 computeAccessibleName，避免 W3C Step 2E 读出 .value
-  let name = declaredName || computeSafeAccessibleName(el as HTMLElement, role, config, sensitiveCtx)
+  let name = declaredName || computeSafeAccessibleName(el as HTMLElement, config, sensitiveCtx)
   const isTrulyInteractive = isTabbable(el as HTMLElement)
   // computed cursor 为 pointer（含继承）——仅用于「无文本时是否值得兜底收集名字」等宽松场景
   const isVisuallyClickable = tokens.includes('cursor=pointer')
@@ -248,7 +251,7 @@ export function buildVNode(
   // 有可交互子孙时：清空 AccName 内容汇总，仅保留自身声明名。
   // 静态子树文案的上提（Static-Lift）改由 serializeVNode 负责，避免与交互文案混进父 name。
   if (hasInteractiveDescendant(vnode)) {
-    vnode.name = declaredName || getOwnDeclaredName(el as HTMLElement, role, sensitiveCtx)
+    vnode.name = declaredName || getOwnDeclaredName(el as HTMLElement, sensitiveCtx)
   }
 
   return vnode
@@ -258,73 +261,83 @@ export function buildVNode(
  * 仅取元素自身声明的可访问名，不含内容汇总（name from contents）。
  * 优先使用 VNode 上缓存的 role 规则名 / 构建期声明名。
  */
-function resolveDeclaredName(vnode: VNode, sensitiveCtx?: SensitiveTreeContext): string {
+function resolveDeclaredName(vnode: VNode, sensitiveCtx: SensitiveTreeContext): string {
   if (vnode.declaredName?.trim()) return vnode.declaredName.trim()
-  return getOwnDeclaredName(vnode.el, vnode.role, sensitiveCtx)
+  return getOwnDeclaredName(vnode.el, sensitiveCtx)
 }
 
-function getLabelledByElements(el: Element): HTMLElement[] {
-  const attr = el.getAttribute('aria-labelledby')
-  if (!attr) return []
-  const rootNode = (el.getRootNode?.() ?? document) as Document | ShadowRoot
-  return attr
-    .trim()
-    .split(/[\t\n\f\r ]+/)
-    .filter(Boolean)
-    .map((id) =>
-      'getElementById' in rootNode ? rootNode.getElementById(id) : document.getElementById(id),
-    )
-    .filter((ref): ref is HTMLElement => ref !== null)
-}
+/** 依赖库的 namefromprohibited 角色：这些角色不使用 `aria-label` 作为名称 */
+const NAME_PROHIBITED_ROLES = new Set([
+  'caption',
+  'code',
+  'deletion',
+  'emphasis',
+  'generic',
+  'insertion',
+  'none',
+  'paragraph',
+  'presentation',
+  'strong',
+  'subscript',
+  'superscript',
+])
 
-function isAriaLabelAllowedRole(role?: string): boolean {
-  return role !== 'generic' && role !== 'presentation' && role !== 'none'
-}
-
-function getOwnDeclaredName(
-  el: HTMLElement,
-  role?: string,
-  sensitiveCtx?: SensitiveTreeContext,
-): string {
-  if (!el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby')) {
-    return ''
-  }
-  if (!el.hasAttribute('aria-labelledby')) {
-    return computeAccessibleName(el).trim()
-  }
-  const refElements = getLabelledByElements(el)
-  const hasTaintedRef = refElements.some((ref) =>
-    containsSensitiveField(ref, undefined, sensitiveCtx),
-  )
-  if (!hasTaintedRef) {
-    return computeAccessibleName(el).trim()
-  }
-  // aria-labelledby 引用了敏感控件（如自身引用）或含敏感控件的容器时，只保留安全引用目标
-  const safeParts = refElements
-    .filter((ref) => !containsSensitiveField(ref, undefined, sensitiveCtx))
-    .map((ref) => computeAccessibleName(ref).trim() || collectDescendantText(ref))
-    .filter(Boolean)
-  if (safeParts.length > 0) {
-    return safeParts.join(' ')
-  }
-  return isAriaLabelAllowedRole(role) ? (el.getAttribute('aria-label')?.trim() ?? '') : ''
-}
+/** 依赖库对这些 input 类型直接使用 `value` 属性作为名称 */
+const VALUE_AS_NAME_INPUT_TYPES = new Set(['button', 'submit', 'reset'])
 
 function getAssociatedLabels(el: Element): HTMLLabelElement[] {
   const labels = (el as HTMLInputElement).labels
   return labels ? Array.from(labels) : []
 }
 
+/**
+ * 以 el 为根调用 computeAccessibleName 时，依赖库的遍历是否可能读到敏感内容：
+ * 自身 `aria-labelledby` / `aria-owns` 引用链、子树、关联 `<label>`，以及敏感按钮型 input 自身的 value。
+ */
+function isOwnNameTainted(el: Element, ctx: SensitiveTreeContext): boolean {
+  if (ctx.sensitiveFields.size === 0) return false
+  if (
+    ctx.sensitiveFields.has(el) &&
+    el.tagName.toLowerCase() === 'input' &&
+    VALUE_AS_NAME_INPUT_TYPES.has((el as HTMLInputElement).type)
+  ) {
+    return true
+  }
+  if (isNameSourceTainted(el, ctx, el)) return true
+  return getAssociatedLabels(el).some((label) => isNameSourceTainted(label, ctx, el))
+}
+
+/** 名称来源受污染时的声明名：只取不受污染的 `aria-labelledby` 目标，其次 `aria-label` */
+function getTaintedDeclaredName(el: HTMLElement, ctx: SensitiveTreeContext): string {
+  const refs = resolveIdRefs(el, 'aria-labelledby')
+  const safeParts = refs
+    .filter((ref) => !isNameSourceTainted(ref, ctx))
+    .map((ref) => computeAccessibleName(ref).trim() || collectDescendantText(ref))
+    .filter(Boolean)
+  if (safeParts.length > 0) return safeParts.join(' ')
+  if (NAME_PROHIBITED_ROLES.has(getRole(el) ?? '')) return ''
+  return el.getAttribute('aria-label')?.trim() ?? ''
+}
+
+function getOwnDeclaredName(el: HTMLElement, sensitiveCtx: SensitiveTreeContext): string {
+  if (!el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby')) {
+    return ''
+  }
+  if (!isOwnNameTainted(el, sensitiveCtx)) {
+    return computeAccessibleName(el).trim()
+  }
+  return getTaintedDeclaredName(el, sensitiveCtx)
+}
+
+/** 关联 `<label>` 的名称：含敏感内容的 label 不以其为根调用依赖库，改用跳过敏感控件的文本收集 */
 function getSafeAssociatedLabelName(
   el: HTMLElement,
   config: ResolvedA11yConfig,
-  sensitiveCtx?: SensitiveTreeContext,
+  sensitiveCtx: SensitiveTreeContext,
 ): string {
-  const labels = getAssociatedLabels(el)
-  if (labels.length === 0) return ''
-  return labels
+  return getAssociatedLabels(el)
     .map((label) =>
-      containsSensitiveField(label, el, sensitiveCtx)
+      isNameSourceTainted(label, sensitiveCtx)
         ? collectDescendantText(label, config)
         : computeAccessibleName(label).trim(),
     )
@@ -334,31 +347,18 @@ function getSafeAssociatedLabelName(
 }
 
 /**
- * 安全计算无障碍名称：避免 W3C AccName Step 2E 在 `aria-labelledby`、关联 `<label>`
- * 或表格单元格/按钮容器场景直接读取嵌套或引用敏感控件的 `.value` / 选中项。
+ * 安全计算无障碍名称：名称来源可能触及敏感控件时不调用 computeAccessibleName，
+ * 只拼接可确定安全的来源（安全的 `aria-labelledby` 目标、`aria-label`、关联 `<label>` 文本）。
  */
 function computeSafeAccessibleName(
   el: HTMLElement,
-  role: string,
   config: ResolvedA11yConfig,
-  sensitiveCtx?: SensitiveTreeContext,
+  sensitiveCtx: SensitiveTreeContext,
 ): string {
-  const labelledByRefs = getLabelledByElements(el)
-  if (labelledByRefs.some((ref) => containsSensitiveField(ref, undefined, sensitiveCtx))) {
-    return getSafeAssociatedLabelName(el, config, sensitiveCtx)
+  if (!isOwnNameTainted(el, sensitiveCtx)) {
+    return computeAccessibleName(el)
   }
-
-  const labels = getAssociatedLabels(el)
-  if (labels.some((label) => containsSensitiveField(label, el, sensitiveCtx))) {
-    const ariaLabel = isAriaLabelAllowedRole(role) ? (el.getAttribute('aria-label')?.trim() ?? '') : ''
-    return ariaLabel || getSafeAssociatedLabelName(el, config, sensitiveCtx)
-  }
-
-  if (containsSensitiveField(el, el, sensitiveCtx)) {
-    return ''
-  }
-
-  return computeAccessibleName(el)
+  return getTaintedDeclaredName(el, sensitiveCtx) || getSafeAssociatedLabelName(el, config, sensitiveCtx)
 }
 
 /** 子节点自身无 ref，且子树无可交互子孙 → 纯静态分支（可上提文案） */
@@ -392,7 +392,7 @@ function isStructuralNamedNode(vnode: VNode): boolean {
 function isEmptyLandmarkShell(
   vnode: VNode,
   hasInteractive: boolean,
-  sensitiveCtx?: SensitiveTreeContext,
+  sensitiveCtx: SensitiveTreeContext,
 ): boolean {
   if (!isStructuralNamedNode(vnode) || vnode.ref !== undefined || hasInteractive) return false
   if (vnode.children.some(hasValue)) return false
@@ -581,6 +581,7 @@ export function serializeVNode(
   emittedRefs?: Set<number>,
   sensitiveCtx?: SensitiveTreeContext,
 ): string[] {
+  sensitiveCtx ??= buildSensitiveTreeContext(vnode.el)
   const hasInteractive = hasInteractiveDescendant(vnode)
   const forceKeepStructure =
     opts.preserveRoles.includes(vnode.role) || isStructuralNamedNode(vnode)

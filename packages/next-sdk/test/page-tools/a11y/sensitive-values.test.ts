@@ -233,6 +233,128 @@ describe('browserState 快照不输出敏感输入框的值', () => {
     expect(yaml).toContain('账户密码')
   })
 
+  it('复现：按钮 aria-owns 指向敏感验证码框 —— 按钮名称只保留自身文本，不含验证码', () => {
+    const root = setupRoot(
+      '<button aria-owns="otp">确认</button><input id="otp" autocomplete="one-time-code" value="864213">'
+    )
+    const { yaml } = buildA11yTree(root)
+    expect(yaml).not.toContain('864213')
+    expect(yaml).toMatch(/button #\d+ "确认"/)
+  })
+
+  it('复现：aria-describedby / aria-labelledby 引用敏感 select 内的 option —— tooltip 与名称不含选中项文本', () => {
+    const root = setupRoot(`
+      <select aria-label="有效期月" autocomplete="cc-exp-month"><option id="opt" selected>05-secret</option><option>06</option></select>
+      <button aria-describedby="opt">提交</button>
+      <button aria-labelledby="opt" aria-label="备用名">确认</button>
+    `)
+    const { yaml } = buildA11yTree(root)
+    expect(yaml).not.toContain('05-secret')
+    expect(yaml).toMatch(/button #\d+ "提交"/)
+    expect(yaml).toMatch(/button #\d+ "备用名"/)
+  })
+
+  it('复现：局部构树根内的按钮 aria-labelledby 引用根外敏感框 —— 名称不含验证码', () => {
+    setupRoot(`
+      <div id="panel"><span id="tip">请输入</span><button aria-labelledby="tip otp">确认</button></div>
+      <input id="otp" autocomplete="one-time-code" value="864213">
+    `)
+    const { yaml } = buildA11yTree(document.getElementById('panel')!)
+    expect(yaml).not.toContain('864213')
+    expect(yaml).toMatch(/button #\d+ "请输入"/)
+  })
+
+  it('复现：空 aria-label 或无效 aria-labelledby 的按钮内嵌敏感框 —— 不退回内容汇总读取卡号', () => {
+    const root = setupRoot(`
+      <button aria-label=""><input disabled autocomplete="cc-number" value="4111-empty-label"></button>
+      <button aria-labelledby="missing"><input disabled autocomplete="cc-number" value="4111-missing-ref"></button>
+    `)
+    const { yaml } = buildA11yTree(root)
+    expect(yaml).not.toContain('4111-empty-label')
+    expect(yaml).not.toContain('4111-missing-ref')
+    expect(yaml.match(/button #\d+/g)).toHaveLength(2)
+  })
+
+  it('复现：多跳与成环 aria-labelledby 最终引用敏感框 —— 名称不含验证码并保留安全文本', () => {
+    const root = setupRoot(`
+      <button aria-labelledby="outer">x</button>
+      <span id="outer">验证码 <span aria-labelledby="otp">内层</span></span>
+      <input id="otp" autocomplete="one-time-code" value="864213">
+      <button aria-labelledby="a">循环</button>
+      <span id="a" aria-labelledby="b">甲</span><span id="b" aria-labelledby="a otp2">乙</span>
+      <input id="otp2" autocomplete="one-time-code" value="775533">
+    `)
+    const { yaml } = buildA11yTree(root)
+    expect(yaml).not.toContain('864213')
+    expect(yaml).not.toContain('775533')
+    expect(yaml).toMatch(/button #\d+ "x"/)
+  })
+
+  it('复现：敏感 input[type=button|submit|reset] —— 不把 value 属性当作按钮名称', () => {
+    const root = setupRoot(`
+      <input type="button" autocomplete="one-time-code" value="btn-secret">
+      <input type="submit" autocomplete="cc-number" value="submit-secret" aria-label="提交卡号">
+      <input type="reset" autocomplete="cc-csc" value="reset-secret">
+      <input type="button" value="普通按钮">
+    `)
+    const { yaml } = buildA11yTree(root)
+    expect(yaml).not.toContain('btn-secret')
+    expect(yaml).not.toContain('submit-secret')
+    expect(yaml).not.toContain('reset-secret')
+    expect(yaml).toContain('"提交卡号"')
+    expect(yaml).toContain('"普通按钮"')
+  })
+
+  it('复现：敏感控件有两个关联 label，其中一个包裹该控件 —— 名称只含两个 label 的文字', () => {
+    const root = setupRoot(`
+      <label role="button">主 <input id="c" autocomplete="cc-number" value="4111-two-labels"></label>
+      <label for="c">副<input autocomplete="cc-csc" value="321"></label>
+    `)
+    const { yaml } = buildA11yTree(root)
+    expect(yaml).not.toContain('4111-two-labels')
+    expect(yaml).not.toContain('321')
+    expect(yaml).toMatch(/textbox #\d+ \[value=\\"\[已脱敏\]\\" id=\\"c\\"\] "主 副"/)
+  })
+
+  it('复现：Shadow DOM 内按钮 aria-labelledby 引用分配了敏感框的 slot —— 名称不含验证码', () => {
+    const root = setupRoot('<div id="host"><input autocomplete="one-time-code" value="slot-secret"></div>')
+    const shadow = root.querySelector('#host')!.attachShadow({ mode: 'open' })
+    shadow.innerHTML = '<button aria-labelledby="s" aria-label="确认">x</button><slot id="s"></slot>'
+    const { yaml } = buildA11yTree(root)
+    expect(yaml).not.toContain('slot-secret')
+    expect(yaml).toMatch(/button #\d+ "确认"/)
+  })
+
+  it('复现：同源 iframe 文档作为构树根，按钮引用分配了敏感框的 slot —— 名称不含验证码', () => {
+    const iframe = document.createElement('iframe')
+    document.body.appendChild(iframe)
+    const doc = iframe.contentDocument!
+    doc.body.innerHTML = '<div id="host"><input autocomplete="one-time-code" value="iframe-secret"></div>'
+    const shadow = doc.getElementById('host')!.attachShadow({ mode: 'open' })
+    shadow.innerHTML = '<button aria-labelledby="s" aria-label="确认">x</button><slot id="s"></slot>'
+    const { yaml } = buildA11yTree(doc.body)
+    expect(yaml).not.toContain('iframe-secret')
+  })
+
+  it('复现：以敏感 select 或其 option 作为 buildA11yTree / searchA11yTree 的根 —— 不输出选项文本', () => {
+    const root = setupRoot(
+      '<select id="s" autocomplete="cc-exp-month"><optgroup id="g" label="上半年"><option selected>05-secret</option><option>06</option></optgroup></select>'
+    )
+    const select = root.querySelector('#s')!
+    expect(buildA11yTree(select).yaml).not.toContain('05-secret')
+    expect(buildA11yTree(root.querySelector('#g')!).yaml).not.toContain('05-secret')
+    expect(searchA11yTree('05', select).text).not.toContain('05-secret')
+  })
+
+  it('复现：带手型光标的敏感 select 无名称，option 带 title —— title 兜底不读取选项', () => {
+    const root = setupRoot(
+      '<select autocomplete="cc-exp-month" style="cursor:pointer"><option title="title-secret" selected>05</option></select><span tabindex="0" style="cursor:pointer"><i title="图标说明"></i></span>'
+    )
+    const { yaml } = buildA11yTree(root)
+    expect(yaml).not.toContain('title-secret')
+    expect(yaml).toContain('"图标说明"')
+  })
+
   it('复现：searchA11yTree 搜索敏感输入框 —— 命中结果不含敏感原值', () => {
     const root = setupRoot('<label for="f">登录密码</label><input id="f" type="password" value="search-secret">')
     const result = searchA11yTree('登录密码', root)
