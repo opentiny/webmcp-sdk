@@ -8,6 +8,7 @@
 
 import type { A11yConfig, ResolvedA11yConfig } from './a11y/config'
 import { DEFAULT_A11Y_CONFIG, mergeA11yConfig, mergeA11yConfigs } from './a11y/config'
+import type { PageAgentToolDescriptionOptions } from './tool-description'
 
 /** 鼠标光标展示策略：仅操作类展示（默认） / 遮罩期间始终展示 / 永不展示 */
 export type PageAgentCursorMode = 'actionOnly' | 'always' | 'never'
@@ -50,8 +51,8 @@ export interface PageAgentToolConfigPatch {
   a11yConfig?: A11yConfig
 }
 
-/** registerPageAgentTool(options) 的入参类型，与运行期补丁 {@link PageAgentToolConfigPatch} 完全一致 */
-export type PageAgentToolOptions = PageAgentToolConfigPatch
+/** registerPageAgentTool(options) 的入参类型：运行期补丁 {@link PageAgentToolConfigPatch} + 只在注册时生效的说明选项 */
+export type PageAgentToolOptions = PageAgentToolConfigPatch & PageAgentToolDescriptionOptions
 
 /** 默认生效的完整工具配置 */
 export const DEFAULT_PAGE_AGENT_TOOL_CONFIG: PageAgentToolConfig = {

@@ -12,10 +12,10 @@ export const inputSchema = z.object({
     'hover',
     'clipboard'
   ] as const)
-    .describe(`执行的动作名称, 每一次执行 'click', 'fill', 'select', 'hover'动作之前，**必须**要先调用 'browserState' 去获取页面的最新状态。 
+    .describe(`执行的动作名称。'click', 'fill', 'select', 'hover' 需要元素索引 #N：当前上下文还没有该页面有效的 #N 时，先调用 'browserState' 或 'searchTree' 获取；这些动作成功后会返回最新页面状态。
       browserState: '查询整个页面的浏览器状态;返回页面的标题、URL、YAML格式的语义化页面树',
       click: '根据元素索引点击;',
-      fill: '根据元素索引填写文本（目标为 input、textarea 或 contenteditable 编辑宿主，索引来自 browserState YAML 中的 #N）;'; 
+      fill: '根据元素索引填写文本（目标为 input、textarea 或 contenteditable 编辑宿主，索引来自 browserState 或 searchTree 结果中的 #N）;'; 
       select: '根据元素索引选择下拉框选项;'; 
       scroll: '滚动页面的动作，可以指定水平滚动还是上下滚动; 不带元素索引时：滚动整个文档。带元素索引时：滚动该索引处的容器（或其最近的可滚动祖先元素）'
       executeJavascript: '执行javascript代码'
@@ -40,7 +40,9 @@ export const inputSchema = z.object({
   numPages: z
     .number()
     .optional()
-    .describe('执行动作的滚动页数, 动作为 scroll时，可以提供滚动页数，建议每次滚动0.1页，该值不要大于5.'),
+    .describe(
+      '执行动作的滚动页数, 动作为 scroll 且上下滚动时，可以提供滚动页数，建议每次滚动0.1页，该值不要大于5；水平滚动不读取该参数.'
+    ),
   pixels: z.number().int().min(0).optional().describe('执行动作的滚动像素数，动作为 scroll时，可以提供滚动像素数'),
   script: z.string().optional().describe('执行的javascript代码，动作为 executeJavascript时，必须提供script参数'),
   query: z

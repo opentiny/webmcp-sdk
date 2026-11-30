@@ -4,7 +4,7 @@ export { DEFAULT_ERROR_SELECTORS, DEFAULT_DIALOG_SELECTORS, DEFAULT_TOOLTIP_SELE
 /** 框架级 role 覆盖规则：为非标准 UI 组件推断 ARIA 角色（已纳入 DEFAULT_A11Y_CONFIG.roles，此处重新导出保持旧路径可用） */
 export { DEFAULT_ROLE_OVERRIDES, type RoleOverride } from './a11y/constants'
 
-/** registerPageAgentTool(options) 的入参类型，定义见 tool-config.ts（与运行期 setPageAgentToolConfig 的补丁类型一致） */
+/** registerPageAgentTool(options) 的入参类型，定义见 tool-config.ts（运行期补丁类型 + 只在注册时生效的说明选项） */
 export type { PageAgentToolOptions } from './tool-config'
 
 declare global {

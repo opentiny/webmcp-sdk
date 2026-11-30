@@ -14,14 +14,17 @@ export function registerPageAgentTool(options?: PageAgentToolOptions): Registere
 
 ## PageAgentToolOptions 配置项说明
 
-| 属性名                   | 类型                                      | 默认值        | 说明                                                                 |
-| :----------------------- | :---------------------------------------- | :------------ | :------------------------------------------------------------------- |
-| `enableHighlight`        | `boolean`                                 | `false`       | 是否在页面中高亮标注可交互的元素。                                   |
-| `removeMaskAfterToolCall`| `boolean`                                 | `true`        | 是否在每次工具调用后移除遮罩。宿主接管 Tab 期间通常设为 `false`。    |
-| `cursorMode`             | `'actionOnly' \| 'always' \| 'never'`     | `'actionOnly'`| 鼠标光标展示策略，见下文「遮罩与光标」。                             |
-| `a11yConfig`             | `A11yConfig`                              | -             | 统一无障碍配置，见下文「统一无障碍配置 `a11yConfig`」。              |
+| 属性名                    | 类型                                  | 默认值         | 说明                                                                       |
+| :------------------------ | :------------------------------------ | :------------- | :------------------------------------------------------------------------- |
+| `enableHighlight`         | `boolean`                             | `false`        | 是否在页面中高亮标注可交互的元素。                                         |
+| `removeMaskAfterToolCall` | `boolean`                             | `true`         | 是否在每次工具调用后移除遮罩。宿主接管 Tab 期间通常设为 `false`。          |
+| `cursorMode`              | `'actionOnly' \| 'always' \| 'never'` | `'actionOnly'` | 鼠标光标展示策略，见下文「遮罩与光标」。                                   |
+| `a11yConfig`              | `A11yConfig`                          | -              | 统一无障碍配置，见下文「统一无障碍配置 `a11yConfig`」。                    |
+| `enableExecuteJavascript` | `boolean`                             | `true`         | 是否允许 `executeJavascript` 动作；为 `false` 时工具说明末尾追加禁用提示。 |
+| `promptMode`              | `'full' \| 'toolOnly'`                | `'full'`       | 工具说明的组成，只在注册时生效，见下文「工具说明」。                       |
+| `description`             | `string \| (context) => string`       | -              | 覆盖或改写工具说明，只在注册时生效，见下文「工具说明」。                   |
 
-`PageAgentToolOptions` 中的所有配置项（含 `enableHighlight` 与 `a11yConfig`）都由同一个 `PageAgentToolConfig` 类型描述，只有唯一一套运行期读写 API：`getPageAgentToolConfig`/`setPageAgentToolConfig`。除了在 `registerPageAgentTool(options)` 时初始化一次，也可以在页面运行期随时读取/修改（例如路由切换后为新页面追加规则、临时关闭高亮）：
+除 `promptMode` 与 `description` 外，`PageAgentToolOptions` 中的配置项（含 `enableHighlight` 与 `a11yConfig`）都由同一个 `PageAgentToolConfig` 类型描述，只有唯一一套运行期读写 API：`getPageAgentToolConfig`/`setPageAgentToolConfig`。除了在 `registerPageAgentTool(options)` 时初始化一次，也可以在页面运行期随时读取/修改（例如路由切换后为新页面追加规则、临时关闭高亮）：
 
 ```typescript
 import { registerPageAgentTool, getPageAgentToolConfig, setPageAgentToolConfig } from '@opentiny/next-sdk'
@@ -50,6 +53,30 @@ getPageAgentToolConfig() // { enableHighlight: false, a11yConfig: { roles: [...]
 
 ---
 
+## 工具说明
+
+`page-agent-tool` 的说明由两段文本组成，均从 `@opentiny/next-sdk` 导出：
+
+- `PAGE_AGENT_TOOL_GUIDE`：工具契约，包括动作、参数、页面状态格式、`#N` 与 Diff 语义、错误码。
+- `PAGE_AGENT_AGENT_RULES`：自主 Agent 规则，包括人设、能力边界（如「只能处理单页应用」「不要点击 `target="_blank"` 链接」）、失败与结束条件、验证码与登录策略。只适用于以本工具为唯一能力、没有自己系统提示的 Agent。
+
+`promptMode` 决定默认说明：`'full'`（默认）为两段拼接，`'toolOnly'` 只有工具契约。宿主有自己的系统提示、或具备多 Tab 等超出单页的能力时，使用 `'toolOnly'`，并在自己的系统提示里提供重复上限、结束条件等约束。
+
+`description` 为字符串时整段替换默认说明；为函数时收到 `{ defaultDescription, toolGuide, agentRules }`（`defaultDescription` 随 `promptMode` 变化），返回值作为说明。函数形式在回调使用并保留传入默认说明时，可在上游更新工具契约后自动跟进。`enableExecuteJavascript` 为 `false` 时，无论是否覆盖，说明末尾都会追加禁用提示。
+
+```typescript
+import { registerPageAgentTool } from '@opentiny/next-sdk'
+
+registerPageAgentTool({
+  promptMode: 'toolOnly',
+  description: ({ defaultDescription }) => `${defaultDescription}\n点击打开新标签页的链接后，由宿主的标签页工具切换到新页面。`
+})
+```
+
+`promptMode` 与 `description` 只在注册时生效，`setPageAgentToolConfig` 类型未定义这两个选项且运行时不读取它们；运行期用 `setPageAgentToolConfig` 切换 `enableExecuteJavascript` 只影响执行，不会更新已注册的说明。说明在注册的第一步计算：`registerPageAgentTool` 省略参数或传入 `undefined` 时按默认 `{}` 处理，仅 `description === undefined` 回退默认说明；若显式传入 `null`/非对象或非函数值、`description` 为显式 `null`/非字符串、回调抛错或返回非字符串/纯空白时，`registerPageAgentTool` 直接抛出（带 `[next-sdk]` 前缀的 `TypeError` 或宿主回调原异常），已注册的工具与配置保持不变。重新调用 `registerPageAgentTool` 会同时重置页面快照缓存与 `#N` 分配，应在会话开始前确定说明。页面中多次正常注册成功时，最后一次注册的说明生效。`resolvePageAgentToolDescription(options, enableExecuteJavascript)` 返回给定选项下的最终说明（传入 `null`/`undefined` 或非对象/函数时同样抛出 `TypeError`），可用于预览。
+
+---
+
 ## 支持的操作（action）
 
 `page-agent-tool` 通过 `action` 字段分发到不同 handler。常用动作如下：
@@ -66,7 +93,7 @@ getPageAgentToolConfig() // { enableHighlight: false, a11yConfig: { roles: [...]
 | `executeJavascript` | 在页面执行 JS               | `script`                                 |
 | `clipboard`         | 读写系统剪切板              | `text`（见下文）                         |
 
-执行 `click`、`fill`、`select`、`hover` 前通常需先调用 `browserState` 获取最新 ref 索引；`clipboard` 不依赖 `index`，也不展示 SimulatorMask。
+需要 `#N` 的动作（`click`、`fill`、`select`、`hover`）及按索引滚动须传入有效 `#N`：当前上下文还没有该页面的 `#N` 时先调用 `browserState` 或 `searchTree`；操作动作（`click`、`fill`、`select`、`hover`、`scroll`）成功后工具会返回最新页面状态。`clipboard` 不依赖 `index`，也不展示 SimulatorMask。
 
 `browserState` 产出的无障碍树会把**编辑宿主**（元素自身声明 `contenteditable="true"` / `""` / `"plaintext-only"`，不含仅从祖先继承的子孙）识别为可填写控件：隐式角色 `textbox`（显式 `role` 与 `a11yConfig.roles` 优先），分配 `#N` ref，并带 `[contenteditable]` token（`plaintext-only` 时为 `[contenteditable=plaintext-only]`）。有可见文本时还会输出 `value="…"`，便于 `fill` 前后做 Diff。`contenteditable="false"` 与 `aria-disabled` 的编辑区不分配 ref。`fill` 使用该 `#N` 即可写入富文本框，无需再为每个站点单独配 whitelist。
 

@@ -18,20 +18,21 @@
 
 ## 索引（近期）
 
-| Spec                                                                                | 说明                                                                               |
-| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [`REQ-20261123-stable-ref-diff`](./REQ-20261123-stable-ref-diff/)                   | 稳定 DOM 元素 `#ref` 绑定、结构化增量 Diff、阈值熔断回退、`rev`/`REF_NOT_PRESENTED`、单轮清空基线与会话重置 |
-| [`REQ-20260904-contenteditable-a11y-ref`](./REQ-20260904-contenteditable-a11y-ref/) | `browserState` 将 contenteditable 编辑宿主标为可填：textbox + ref + token          |
-| [`REQ-20260904-force-webmcp-polyfill`](./REQ-20260904-force-webmcp-polyfill/)       | 默认强制 JS polyfill，覆盖会崩溃的 Chromium 实验性 `modelContext`                  |
-| [`REQ-20260903-mask-cursor-lifecycle`](./REQ-20260903-mask-cursor-lifecycle/)       | 遮罩接管态默认不出光标；句柄透传 `showCursor`；操作结束收光标；`cursorMode`        |
-| [`REQ-20260817-clipboard-handler`](./REQ-20260817-clipboard-handler/)               | Page Agent `clipboard` action：读写系统剪切板（`text` 有值写、无值读）             |
-| [`REQ-20260807-dev-entry`](./REQ-20260807-dev-entry/)                               | 新增 `dev` 入口：将 `dom-inspect` 等本地开发能力从主入口拆出                       |
-| [`REQ-20260729-user-do-action`](./REQ-20260729-user-do-action/)                     | mask 展示期间用户 trusted 点击 → `page-agent-user-do-action` 事件                  |
-| [`REQ-20260727-dom-inspect`](./REQ-20260727-dom-inspect/)                           | Inspect Assist（`enableInspectAssist`）：点选复制 Cursor 元素卡片，辅助改样式/逻辑 |
-| [`REQ-20260724-pr-gate-auto-artifact`](./REQ-20260724-pr-gate-auto-artifact/)       | PR Gate：标题定类型 + 变更文件自动校验 Repro/Spec                                  |
-| [`REQ-20260722-mask-handle`](./REQ-20260722-mask-handle/)                           | `registerPageAgentTool` 返回 `{ showMask, hideMask }`                              |
-| [`REQ-20260722-console-layout-landmark`](./REQ-20260722-console-layout-landmark/)   | `A11yRoleRule.name` + 云控制台 ti-app-layout landmark                              |
-| [`REQ-20260721-remove-set-navigator`](./REQ-20260721-remove-set-navigator/)         | 移除 setNavigator / routeConfig                                                    |
+| Spec                                                                                      | 说明                                                                                                        |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [`REQ-20261128-page-agent-tool-description`](./REQ-20261128-page-agent-tool-description/) | 工具说明拆为工具契约与自主 Agent 规则；注册选项 `promptMode` / `description`；修正与工具行为不符的条款      |
+| [`REQ-20261123-stable-ref-diff`](./REQ-20261123-stable-ref-diff/)                         | 稳定 DOM 元素 `#ref` 绑定、结构化增量 Diff、阈值熔断回退、`rev`/`REF_NOT_PRESENTED`、单轮清空基线与会话重置 |
+| [`REQ-20260904-contenteditable-a11y-ref`](./REQ-20260904-contenteditable-a11y-ref/)       | `browserState` 将 contenteditable 编辑宿主标为可填：textbox + ref + token                                   |
+| [`REQ-20260904-force-webmcp-polyfill`](./REQ-20260904-force-webmcp-polyfill/)             | 默认强制 JS polyfill，覆盖会崩溃的 Chromium 实验性 `modelContext`                                           |
+| [`REQ-20260903-mask-cursor-lifecycle`](./REQ-20260903-mask-cursor-lifecycle/)             | 遮罩接管态默认不出光标；句柄透传 `showCursor`；操作结束收光标；`cursorMode`                                 |
+| [`REQ-20260817-clipboard-handler`](./REQ-20260817-clipboard-handler/)                     | Page Agent `clipboard` action：读写系统剪切板（`text` 有值写、无值读）                                      |
+| [`REQ-20260807-dev-entry`](./REQ-20260807-dev-entry/)                                     | 新增 `dev` 入口：将 `dom-inspect` 等本地开发能力从主入口拆出                                                |
+| [`REQ-20260729-user-do-action`](./REQ-20260729-user-do-action/)                           | mask 展示期间用户 trusted 点击 → `page-agent-user-do-action` 事件                                           |
+| [`REQ-20260727-dom-inspect`](./REQ-20260727-dom-inspect/)                                 | Inspect Assist（`enableInspectAssist`）：点选复制 Cursor 元素卡片，辅助改样式/逻辑                          |
+| [`REQ-20260724-pr-gate-auto-artifact`](./REQ-20260724-pr-gate-auto-artifact/)             | PR Gate：标题定类型 + 变更文件自动校验 Repro/Spec                                                           |
+| [`REQ-20260722-mask-handle`](./REQ-20260722-mask-handle/)                                 | `registerPageAgentTool` 返回 `{ showMask, hideMask }`                                                       |
+| [`REQ-20260722-console-layout-landmark`](./REQ-20260722-console-layout-landmark/)         | `A11yRoleRule.name` + 云控制台 ti-app-layout landmark                                                       |
+| [`REQ-20260721-remove-set-navigator`](./REQ-20260721-remove-set-navigator/)               | 移除 setNavigator / routeConfig                                                                             |
 
 ## 与测试
 

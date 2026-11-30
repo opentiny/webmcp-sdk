@@ -1,6 +1,11 @@
 import { initializeBuiltinWebMCP } from './page-tools/initialize-builtin-WebMCP'
 import { registerPageAgentTool } from './page-tools/page-agent-tool'
 import { getPageAgentToolConfig, setPageAgentToolConfig } from './page-tools/tool-config'
+import {
+  PAGE_AGENT_AGENT_RULES,
+  PAGE_AGENT_TOOL_GUIDE,
+  resolvePageAgentToolDescription
+} from './page-tools/tool-description'
 import { defineA11yConfig } from './page-tools/a11y/config'
 import {
   consoleCloudPageAgentToolOptions,
@@ -21,6 +26,9 @@ const runtimeApi = {
   defineA11yConfig,
   consoleCloudPageAgentToolOptions,
   isConsoleCloudHost,
+  PAGE_AGENT_TOOL_GUIDE,
+  PAGE_AGENT_AGENT_RULES,
+  resolvePageAgentToolDescription,
 }
 
 if (typeof window !== 'undefined') {
@@ -41,4 +49,7 @@ export {
   defineA11yConfig,
   consoleCloudPageAgentToolOptions,
   isConsoleCloudHost,
+  PAGE_AGENT_TOOL_GUIDE,
+  PAGE_AGENT_AGENT_RULES,
+  resolvePageAgentToolDescription,
 }
