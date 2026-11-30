@@ -34,7 +34,7 @@
 - `- role #N [token1] [token2] "accessible name"`
 - `role`：ARIA 语义角色（如 button/link/radio/heading/listitem/generic 等）
 - `#N`：可交互元素的唯一操作索引，**只有带 `#N` 的节点才能被操作**，操作时将 N 作为 `index` 参数传入
-- `[token]`：可选 token，包括状态标记（如 `[checked]` `[selected]` `[pressed]` `[current]` `[expanded]` `[hasPopup]` `[disabled]` `[readonly]` `[required]` `[invalid]` `[busy]` `[error]` `[warning]` `[cursor=pointer]` `[tooltip="帮助文本"]`）和定制属性（如 `[cf-uba="..."]`）
+- `[token]`：可选 token，包括状态标记（如 `[checked]` `[selected]` `[pressed]` `[current]` `[expanded]` `[hasPopup]` `[disabled]` `[readonly]` `[required]` `[invalid]` `[busy]` `[error]` `[warning]` `[cursor=pointer]` `[tooltip="帮助文本"]` `[value="..."]`）和定制属性（如 `[cf-uba="..."]`）。密码、验证码、银行卡等敏感字段在已有值时统一显示为 `value="[已脱敏]"`，它仅表示该字段当前非空，并非字面文本。
 - `"accessible name"`：元素的语义化名称，**用双引号包裹**（通过 aria-label/aria-labelledby/innerText 等计算得出）；无名称的节点此字段省略
 - 缩进表示父子关系
 
@@ -100,6 +100,7 @@ Diff 格式示例如下：
 - 对于带有 `[tooltip="..."]` token 的元素，可以直接阅读提示文本。对于标记为 `tooltip [hasPopup]` 的元素（如帮助提示图标），tooltip 文本需 hover 才会动态出现——**使用 `hover` 动作并传入元素索引即可触发并获取 tooltip 内容**。hover 返回浮层提示文本和页面状态（默认为 `diff`），既有元素的 `#N` 不变，新出现的元素分配新编号，可继续操作新出现的交互元素。
 - **对 tooltip 触发元素优先使用 `hover` 而非 `click`**：click 可能触发标签页切换或 DOM 重建导致 ref 索引失效，而 hover 只触发 pointer/mouse 事件，安全且返回 tooltip 内容。
 - **不要通过 executeJavascript 向页面插入 DOM 元素**（如创建 div 显示调试信息）。这会污染页面结构并影响后续操作。如需读取数据，使用 return 语句返回结果即可。
+- 如果看到输入框带有 `value="[已脱敏]"`，切勿把 `[已脱敏]` 当作真实内容填回或写进后续步骤；若在字段已有值时再次执行 `fill`，且无其他状态变化，Diff 可能为 `# (no changes)`，请勿据此误判填写失败，也不要用 `executeJavascript` 读取其原值。
 - 如果操作返回中出现 `[校验提示]`，说明页面有表单校验错误未通过，请先根据提示修复错误后再继续操作。
 - 如果操作后页面没有发生预期变化，优先检查是否有 `[校验提示]` 或 `[error]` token 的错误信息，而非重复操作。
   </browser_rules>

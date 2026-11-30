@@ -1,4 +1,5 @@
 import { extractSelectors, getSelectorsForRole } from '../a11y/config'
+import { collectTextExcludingSensitive } from '../a11y/sensitive'
 import { getPageAgentToolConfig } from '../tool-config'
 
 // ─── 辅助：Shadow DOM 事件穿透 ───────────────────────────────────────────
@@ -105,12 +106,12 @@ export function detectPageDialog(): DetectedDialog[] {
         if (!coversCenter) continue
 
         seen.add(el)
-        const text = (el.textContent || '').trim().replace(/\s+/g, ' ')
+        const text = collectTextExcludingSensitive(el).trim().replace(/\s+/g, ' ')
         if (text.length > 5) {
           // 提取弹窗内的可交互按钮，帮助 AI 快速决策
           const btns = el.querySelectorAll('button, [role="button"], a')
           const buttons = Array.from(btns)
-            .map(b => (b.textContent || '').trim())
+            .map(b => collectTextExcludingSensitive(b).trim())
             .filter(t => t.length > 0 && t.length < 20)
             .slice(0, 5)
           dialogs.push({ text: text.substring(0, 300), buttons })
@@ -146,7 +147,7 @@ export function detectValidationErrors(): string[] {
         const style = window.getComputedStyle(el as HTMLElement)
         if (style.display === 'none' || style.visibility === 'hidden') continue
 
-        const text = (el.textContent || '').trim().replace(/\s+/g, ' ')
+        const text = collectTextExcludingSensitive(el).trim().replace(/\s+/g, ' ')
         if (text.length > 2 && text.length < 200) {
           seen.add(el)
           errors.push(text)
@@ -183,7 +184,7 @@ function getVisibleTooltipElements(): Array<{ el: Element; text: string }> {
         const style = window.getComputedStyle(el as HTMLElement)
         if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue
 
-        const text = (el.textContent || '').trim().replace(/\s+/g, ' ')
+        const text = collectTextExcludingSensitive(el).trim().replace(/\s+/g, ' ')
         if (text.length > 1) {
           // 跳过帮助中心触发器：内含 name="cloudx-action-help" 按钮的元素点击后打开帮助中心面板，不是 tooltip
           if (el.querySelector?.('[name="cloudx-action-help"]')) continue

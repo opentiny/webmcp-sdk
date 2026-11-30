@@ -19,6 +19,11 @@ import {
   hasOwnPointerCursor,
   extractTooltipText,
 } from './utils'
+import {
+  containsSensitiveField,
+  isSensitiveField,
+  type SensitiveTreeContext,
+} from './sensitive'
 
 /**
  * 语义上即为可操作控件的 ARIA 角色。
@@ -62,13 +67,15 @@ export function buildVNode(
   whitelistSet: Set<Element>,
   config: ResolvedA11yConfig,
   hoverPointerSet: Set<Element> = new Set(),
+  sensitiveCtx?: SensitiveTreeContext,
 ): VNode | null {
   // style/script 等非内容节点：不进树（避免 @font-face base64 等被当成 name）
   if (isNonContentElement(el) || isHidden(el) || blacklistSet.has(el)) return null
 
+  const sensitive = isSensitiveField(el)
   const { role, tokens, name: ruleName } = resolveA11yInfo(el, config)
   const declaredName =
-    (typeof ruleName === 'string' && ruleName.trim()) || getOwnDeclaredName(el as HTMLElement) || ''
+    (typeof ruleName === 'string' && ruleName.trim()) || getOwnDeclaredName(el as HTMLElement, role, sensitiveCtx) || ''
 
   // Tooltip / 帮助提示文本检测：提取 title、aria-describedby、框架级 tooltip 内容
   // 非交互元素也可能有 tooltip，需分配 ref 使 AI 能 hover 触发动态 tip
@@ -78,8 +85,9 @@ export function buildVNode(
   }
   const hasTooltip = tokens.some(t => t.startsWith('tooltip='))
 
-  // 规则声明名优先于 AccName 内容汇总，保证 landmark 等布局节点输出稳定分区名
-  let name = declaredName || computeAccessibleName(el as HTMLElement)
+  // 规则声明名优先于 AccName 内容汇总，保证 landmark 等布局节点输出稳定分区名；
+  // 存在受污染引用或内嵌敏感控件时跳过直接调用 computeAccessibleName，避免 W3C Step 2E 读出 .value
+  let name = declaredName || computeSafeAccessibleName(el as HTMLElement, role, config, sensitiveCtx)
   const isTrulyInteractive = isTabbable(el as HTMLElement)
   // computed cursor 为 pointer（含继承）——仅用于「无文本时是否值得兜底收集名字」等宽松场景
   const isVisuallyClickable = tokens.includes('cursor=pointer')
@@ -97,8 +105,8 @@ export function buildVNode(
 
   // 兜底方案：如果 AccName 计算结果为空，但该节点具有明显的交互性或属于结构性列表项，
   // 我们从其子树收集纯文本作为其 fallback name，以防 AI 丢失可读上下文。
-  // 注意：不要对 <select> / combobox / listbox 等下拉组件进行文本兜底，以防它们吸收所有子选项文本导致极其嘈杂。
-  if (!name.trim()) {
+  // 注意：不要对 <select> / combobox / listbox 等下拉组件或敏感控件进行文本兜底，以防吸收选项或敏感初始文本。
+  if (!name.trim() && !sensitive) {
     const tag = el.tagName.toLowerCase()
     const isDropdown = tag === 'select' || role === 'combobox' || role === 'listbox'
     if (!isDropdown) {
@@ -133,10 +141,11 @@ export function buildVNode(
   }
 
   // 结构性交互角色（tab/menuitem 等）的标签文字常落在可聚焦子节点内，
-// collectDescendantText 会因"遇交互子节点即停"而拿不到 name；
+  // collectDescendantText 会因"遇交互子节点即停"而拿不到 name；
   // 此处用「跳过 style/script」的文本收集，禁止 textContent 把内联 CSS/base64 吸进来
   if (
     !name.trim() &&
+    !sensitive &&
     ['tab', 'menuitem', 'option', 'treeitem', 'button'].includes(role)
   ) {
     name = collectVisiblePlainText(el)
@@ -146,7 +155,7 @@ export function buildVNode(
   // 仅当元素没有有价值的子元素时触发，避免与子节点文本重复：
   // - 叶子 span（只有文本节点）→ 捕获文本作为 name
   // - 容器元素（有 element 子节点）→ 不触发，由子节点各自捕获
-  if (!name.trim()) {
+  if (!name.trim() && !sensitive) {
     const hasElementChildren = getComposedChildren(el).length > 0
     if (!hasElementChildren) {
       const text = collectDescendantText(el, config)
@@ -209,17 +218,21 @@ export function buildVNode(
   }
 
   const children: VNode[] = []
-  for (const child of getComposedChildren(el)) {
-    const childVNode = buildVNode(
-      child,
-      refAllocator,
-      refMap,
-      blacklistSet,
-      whitelistSet,
-      config,
-      hoverPointerSet,
-    )
-    if (childVNode) children.push(childVNode)
+  // 敏感 <select> 不展开 <option> 子节点，与 <label for> 场景折叠行为一致，防止候选项/选中态泄密
+  if (!(tagName === 'select' && sensitive)) {
+    for (const child of getComposedChildren(el)) {
+      const childVNode = buildVNode(
+        child,
+        refAllocator,
+        refMap,
+        blacklistSet,
+        whitelistSet,
+        config,
+        hoverPointerSet,
+        sensitiveCtx,
+      )
+      if (childVNode) children.push(childVNode)
+    }
   }
 
   const vnode: VNode = {
@@ -235,7 +248,7 @@ export function buildVNode(
   // 有可交互子孙时：清空 AccName 内容汇总，仅保留自身声明名。
   // 静态子树文案的上提（Static-Lift）改由 serializeVNode 负责，避免与交互文案混进父 name。
   if (hasInteractiveDescendant(vnode)) {
-    vnode.name = declaredName || getOwnDeclaredName(el as HTMLElement)
+    vnode.name = declaredName || getOwnDeclaredName(el as HTMLElement, role, sensitiveCtx)
   }
 
   return vnode
@@ -245,16 +258,107 @@ export function buildVNode(
  * 仅取元素自身声明的可访问名，不含内容汇总（name from contents）。
  * 优先使用 VNode 上缓存的 role 规则名 / 构建期声明名。
  */
-function resolveDeclaredName(vnode: VNode): string {
+function resolveDeclaredName(vnode: VNode, sensitiveCtx?: SensitiveTreeContext): string {
   if (vnode.declaredName?.trim()) return vnode.declaredName.trim()
-  return getOwnDeclaredName(vnode.el)
+  return getOwnDeclaredName(vnode.el, vnode.role, sensitiveCtx)
 }
 
-function getOwnDeclaredName(el: HTMLElement): string {
-  if (el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby')) {
+function getLabelledByElements(el: Element): HTMLElement[] {
+  const attr = el.getAttribute('aria-labelledby')
+  if (!attr) return []
+  const rootNode = (el.getRootNode?.() ?? document) as Document | ShadowRoot
+  return attr
+    .trim()
+    .split(/[\t\n\f\r ]+/)
+    .filter(Boolean)
+    .map((id) =>
+      'getElementById' in rootNode ? rootNode.getElementById(id) : document.getElementById(id),
+    )
+    .filter((ref): ref is HTMLElement => ref !== null)
+}
+
+function isAriaLabelAllowedRole(role?: string): boolean {
+  return role !== 'generic' && role !== 'presentation' && role !== 'none'
+}
+
+function getOwnDeclaredName(
+  el: HTMLElement,
+  role?: string,
+  sensitiveCtx?: SensitiveTreeContext,
+): string {
+  if (!el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby')) {
+    return ''
+  }
+  if (!el.hasAttribute('aria-labelledby')) {
     return computeAccessibleName(el).trim()
   }
-  return ''
+  const refElements = getLabelledByElements(el)
+  const hasTaintedRef = refElements.some((ref) =>
+    containsSensitiveField(ref, undefined, sensitiveCtx),
+  )
+  if (!hasTaintedRef) {
+    return computeAccessibleName(el).trim()
+  }
+  // aria-labelledby 引用了敏感控件（如自身引用）或含敏感控件的容器时，只保留安全引用目标
+  const safeParts = refElements
+    .filter((ref) => !containsSensitiveField(ref, undefined, sensitiveCtx))
+    .map((ref) => computeAccessibleName(ref).trim() || collectDescendantText(ref))
+    .filter(Boolean)
+  if (safeParts.length > 0) {
+    return safeParts.join(' ')
+  }
+  return isAriaLabelAllowedRole(role) ? (el.getAttribute('aria-label')?.trim() ?? '') : ''
+}
+
+function getAssociatedLabels(el: Element): HTMLLabelElement[] {
+  const labels = (el as HTMLInputElement).labels
+  return labels ? Array.from(labels) : []
+}
+
+function getSafeAssociatedLabelName(
+  el: HTMLElement,
+  config: ResolvedA11yConfig,
+  sensitiveCtx?: SensitiveTreeContext,
+): string {
+  const labels = getAssociatedLabels(el)
+  if (labels.length === 0) return ''
+  return labels
+    .map((label) =>
+      containsSensitiveField(label, el, sensitiveCtx)
+        ? collectDescendantText(label, config)
+        : computeAccessibleName(label).trim(),
+    )
+    .filter(Boolean)
+    .join(' ')
+    .trim()
+}
+
+/**
+ * 安全计算无障碍名称：避免 W3C AccName Step 2E 在 `aria-labelledby`、关联 `<label>`
+ * 或表格单元格/按钮容器场景直接读取嵌套或引用敏感控件的 `.value` / 选中项。
+ */
+function computeSafeAccessibleName(
+  el: HTMLElement,
+  role: string,
+  config: ResolvedA11yConfig,
+  sensitiveCtx?: SensitiveTreeContext,
+): string {
+  const labelledByRefs = getLabelledByElements(el)
+  if (labelledByRefs.some((ref) => containsSensitiveField(ref, undefined, sensitiveCtx))) {
+    return getSafeAssociatedLabelName(el, config, sensitiveCtx)
+  }
+
+  const labels = getAssociatedLabels(el)
+  if (labels.some((label) => containsSensitiveField(label, el, sensitiveCtx))) {
+    const ariaLabel = isAriaLabelAllowedRole(role) ? (el.getAttribute('aria-label')?.trim() ?? '') : ''
+    return ariaLabel || getSafeAssociatedLabelName(el, config, sensitiveCtx)
+  }
+
+  if (containsSensitiveField(el, el, sensitiveCtx)) {
+    return ''
+  }
+
+  return computeAccessibleName(el)
 }
 
 /** 子节点自身无 ref，且子树无可交互子孙 → 纯静态分支（可上提文案） */
@@ -285,11 +389,15 @@ function isStructuralNamedNode(vnode: VNode): boolean {
  * 空 landmark 壳：仅声明名、无交互子孙、无有价值子 VNode、无直接文本节点。
  * 有直接文本（如 `<region>说明文案</region>`）时不得当空壳省略。
  */
-function isEmptyLandmarkShell(vnode: VNode, hasInteractive: boolean): boolean {
+function isEmptyLandmarkShell(
+  vnode: VNode,
+  hasInteractive: boolean,
+  sensitiveCtx?: SensitiveTreeContext,
+): boolean {
   if (!isStructuralNamedNode(vnode) || vnode.ref !== undefined || hasInteractive) return false
   if (vnode.children.some(hasValue)) return false
   if (collectDirectTextNodes(vnode.el).trim()) return false
-  const declared = resolveDeclaredName(vnode)
+  const declared = resolveDeclaredName(vnode, sensitiveCtx)
   const name = vnode.name.trim()
   // name 来自内容汇总且与声明名不同 → 有可读内容，保留
   if (name && declared && name !== declared) return false
@@ -316,6 +424,7 @@ function collectVisiblePlainText(el: Element): string {
  * 否则会把嵌套 cell 等容器内文案误提到外层 row。
  */
 function collectDirectTextNodes(el: Element): string {
+  if (isSensitiveField(el)) return ''
   let text = ''
   for (const node of Array.from(el.childNodes)) {
     if (node.nodeType === Node.TEXT_NODE) {
@@ -331,8 +440,8 @@ function collectDirectTextNodes(el: Element): string {
  * 不穿透 landmark / 声明名节点：否则中间层 generic 容器会把「右侧面板」吸走再被父级 Static-Lift。
  */
 function getStaticDisplayText(vnode: VNode): string {
-  if (isStructuralNamedNode(vnode)) {
-    // 结构性节点自身若作为 lift 目标本应被上层排除；此处兜底避免误吸收
+  if (isStructuralNamedNode(vnode) || isSensitiveField(vnode.el)) {
+    // 结构性节点与敏感表单控件均不参与父级 Static-Lift 吸收
     return ''
   }
   const childJoined =
@@ -470,6 +579,7 @@ export function serializeVNode(
   depth: number,
   opts: A11yTreeShapeOptions,
   emittedRefs?: Set<number>,
+  sensitiveCtx?: SensitiveTreeContext,
 ): string[] {
   const hasInteractive = hasInteractiveDescendant(vnode)
   const forceKeepStructure =
@@ -487,7 +597,7 @@ export function serializeVNode(
 
   // 空 landmark 壳：仅有声明名、无交互、无有价值子节点、无直接文本 → 整段省略
   // （如空的 ti-app-layout-main-header / 折叠右栏）。有直接文本的 landmark 必须保留。
-  if (isEmptyLandmarkShell(vnode, hasInteractive)) {
+  if (isEmptyLandmarkShell(vnode, hasInteractive, sensitiveCtx)) {
     return []
   }
 
@@ -496,10 +606,10 @@ export function serializeVNode(
     if (shouldPassThrough(vnode, opts)) {
       return vnode.children
         .filter(c => hasValue(c))
-        .flatMap(c => serializeVNode(c, depth, opts, emittedRefs))
+        .flatMap(c => serializeVNode(c, depth, opts, emittedRefs, sensitiveCtx))
     }
     let displayName = vnode.name.trim()
-    if (!displayName && vnode.children.length > 0) {
+    if (!displayName && vnode.children.length > 0 && !isSensitiveField(vnode.el)) {
       displayName = collectVisiblePlainText(vnode.el)
     }
     if (isNoiseAccessibleName(displayName)) displayName = ''
@@ -508,14 +618,14 @@ export function serializeVNode(
 
   // preserveRoles / 声明名 landmark 且无交互：保留结构，父级只用声明名，子节点照常输出
   if (!hasInteractive && forceKeepStructure) {
-    const outputName = resolveDeclaredName(vnode)
+    const outputName = resolveDeclaredName(vnode, sensitiveCtx)
     const line = `${indent}- ${vnode.role}${formatEmittedRef(vnode.ref)}${tokenStr}${formatNameAttr(outputName)}`
-    const childLines = vnode.children.flatMap(c => serializeVNode(c, depth + 1, opts, emittedRefs))
+    const childLines = vnode.children.flatMap(c => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx))
     return [line, ...childLines]
   }
 
   // ── 混合子树：Static-Lift + Interactive-Keep ──
-  const ownDeclaredName = resolveDeclaredName(vnode)
+  const ownDeclaredName = resolveDeclaredName(vnode, sensitiveCtx)
   const parentUsesOwnDeclaredName = ownDeclaredName !== ''
   // 布局 landmark 不参与上提，避免把「右侧面板」吸到外层 generic；
   // 中间层容器（如 .ti-app-layout-right-container）若包裹 landmark，同样排除。
@@ -555,7 +665,7 @@ export function serializeVNode(
   if (!willEmitParent) {
     return vnode.children
       .filter(c => hasValue(c))
-      .flatMap(c => serializeVNode(c, depth, opts, emittedRefs))
+      .flatMap(c => serializeVNode(c, depth, opts, emittedRefs, sensitiveCtx))
   }
 
   if (vnode.ref !== undefined && !isEditingHost(vnode.el)) {
@@ -582,6 +692,6 @@ export function serializeVNode(
   })
 
   const line = `${indent}- ${vnode.role}${formatEmittedRef(vnode.ref)}${tokenStr}${formatNameAttr(outputName)}`
-  const childLines = childrenToEmit.flatMap(c => serializeVNode(c, depth + 1, opts, emittedRefs))
+  const childLines = childrenToEmit.flatMap(c => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx))
   return [line, ...childLines]
 }

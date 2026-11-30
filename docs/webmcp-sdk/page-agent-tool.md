@@ -97,7 +97,7 @@ registerPageAgentTool({
 
 `browserState` 产出的无障碍树会把**编辑宿主**（元素自身声明 `contenteditable="true"` / `""` / `"plaintext-only"`，不含仅从祖先继承的子孙）识别为可填写控件：隐式角色 `textbox`（显式 `role` 与 `a11yConfig.roles` 优先），分配 `#N` ref，并带 `[contenteditable]` token（`plaintext-only` 时为 `[contenteditable=plaintext-only]`）。有可见文本时还会输出 `value="…"`，便于 `fill` 前后做 Diff。`contenteditable="false"` 与 `aria-disabled` 的编辑区不分配 ref。`fill` 使用该 `#N` 即可写入富文本框，无需再为每个站点单独配 whitelist。
 
-`input` / `textarea` / `select` 有值时输出 `value="…"`，供 `fill` 前后做 Diff。密码框（`type="password"`）以及 `autocomplete` 为 `current-password`、`new-password`、`one-time-code`、`cc-number`、`cc-csc`、`cc-exp*` 的输入框，有值时输出 `value="[已脱敏]"`，不把原值发给模型。
+`input` / `textarea` / `select` 有值时输出 `value="…"`，供 `fill` 前后做 Diff。原生密码框（`type="password"`）以及 `autocomplete` 按 ASCII 空白分隔（不区分大小写）包含 `current-password`、`new-password`、`one-time-code`、`cc-number`、`cc-csc`、`cc-exp`、`cc-exp-month`、`cc-exp-year` 的 `input` / `textarea` / `select`，有值时输出 `value="[已脱敏]"`，并跳过其 `aria-valuenow` / `aria-valuetext`、`exposedAttributes` 暴露值属性、兜底/Static-Lift 文本、AccName 嵌入式取值、`select` 的 `<option>` 展开，以及 `dialogs` / `validationErrors` / `tooltips` 内嵌文本，避免把原值发给模型。注意：占位仅在**空 → 非空**时产生 Diff；若字段原本已有值（如浏览器自动填充或此前已填过），且其他可观察状态未变时，再次 `fill` 前后均为 `value="[已脱敏]"`，Diff 为 `# (no changes)`，不应据此误判为 `fill` 失败。普通静态文本、URL、标题、未声明敏感语义的普通文本框、`executeJavascript` 返回值及开发期 Inspect Assist 不在自动脱敏范围内。
 
 ### 稳定元素编号、结构化增量 Diff 与会话重置
 

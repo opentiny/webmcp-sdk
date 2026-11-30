@@ -9,6 +9,7 @@ import type { A11yConfig } from './config'
 import { ensureResolvedA11yConfig } from './config'
 import { ElementRefAllocator } from './ref-allocator'
 import { buildVNode, serializeVNode } from './vnode'
+import { buildSensitiveTreeContext } from './sensitive'
 import { getComposedChildren, collectHoverPointerElements } from './utils'
 import { deepQuerySelectorAll } from '../utils/dom'
 import { HIGHLIGHT_CONTAINER_ID } from '../page-agent-highlight'
@@ -56,12 +57,13 @@ export function buildA11yTree(root: Element = document.body, config?: A11yConfig
   // 一次性扫描样式表，收集只在 :hover/:focus/:active 下声明 cursor:pointer 的元素。
   // 这类元素静止态 getComputedStyle 读到 auto，需靠样式表兜底才能识别为可点击。
   const hoverPointerSet = collectHoverPointerElements(root)
+  const sensitiveCtx = buildSensitiveTreeContext(root)
 
   const emittedRefs = new Set<number>()
   for (const child of getComposedChildren(root)) {
-    const vnode = buildVNode(child, allocator, refMap, blacklistSet, whitelistSet, resolved, hoverPointerSet)
+    const vnode = buildVNode(child, allocator, refMap, blacklistSet, whitelistSet, resolved, hoverPointerSet, sensitiveCtx)
     if (vnode) {
-      lines.push(...serializeVNode(vnode, 0, shapeOpts, emittedRefs))
+      lines.push(...serializeVNode(vnode, 0, shapeOpts, emittedRefs, sensitiveCtx))
     }
   }
 
