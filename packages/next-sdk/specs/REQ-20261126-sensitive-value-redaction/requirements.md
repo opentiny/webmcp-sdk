@@ -34,7 +34,7 @@
   - 计算 accessible name 时，不把敏感控件的值、选中项或内部节点文本算入名称。覆盖的名称来源：`aria-labelledby` / `aria-owns` 引用（含自身引用、多跳引用、引用局部构树根之外的元素、引用敏感控件内部节点）、关联 `<label>`（含多个 `<label>` 与包裹目标控件的 `<label>`）、Shadow DOM `<slot>` 的分配内容、空 `aria-label` 或无效 `aria-labelledby` 之后的内容汇总、表格单元格与按钮等容器，以及敏感 `input[type=button|submit|reset]` 自身的 `value`。名称来源可能触及敏感控件时只保留可确定安全的来源（`aria-label`、不触及敏感控件的引用目标与 `<label>`、自身非敏感文本），其余来源省略，仍保留可操作 `#N`；
   - 以敏感控件或其内部节点作为 `buildA11yTree` / `searchA11yTree` 的根时，不输出其内部选项；无名称节点的 `title` 兜底不读取敏感控件内部节点的 `title`；
   - `dialogs` / `validationErrors` / `tooltips` 文本采集跳过内部敏感表单控件子树；
-  - 同一会话内，若页面上出现上一份快照基线中不是敏感控件的敏感控件（原有控件转为敏感，或框架替换出新的敏感控件元素，含无 `#N`、已隐藏的控件），且本次 Diff 含删除行，则返回 `full` 快照，避免 Diff 的 `-` 删除行再次输出旧明文；只有新增行时照常返回 Diff。
+  - 同一会话内，若页面上出现上一份快照基线中不是敏感控件的敏感控件（原有控件转为敏感，或框架替换出新的敏感控件元素，含无 `#N`、已隐藏的控件），且本次 Diff 含删除行，则返回 `full` 快照，避免 Diff 的 `-` 删除行再次输出旧明文；只有新增行时不因此回退 `full`，仍按体积熔断等已有规则决定返回 Diff 还是 `full`。
 
 ### Out of Scope
 
@@ -50,7 +50,7 @@
 1. 作为集成方，我希望密码、银行卡、验证码的值不出现在发给 LLM 的页面状态里（无论 `browserState`、`searchTree` 还是 `dialogs` / `validationErrors` / `tooltips`）。
    - 验收：上述字段有值时（含大小写混合 `autocomplete`、多 token 前缀 `section-pay shipping cc-number`、`<select>` / `<select multiple>`、`aria-valuenow`、`exposedAttributes: ['value'] / ['VALUE']`、无 label `<textarea>`、`Static-Lift`、AccName Step 2E 引用与容器场景、`aria-owns`、多跳与成环引用、空 `aria-label` / 无效 `aria-labelledby`、敏感按钮型 `input`、多个关联 `<label>`、`<slot>`、局部构树根外的引用、以敏感 `<select>` 为构树根、弹窗/校验错误/tooltip 内嵌场景），工具输出不含原值，敏感控件保留可访问名（存在安全来源时）与 `#N` 并含 `value="[已脱敏]"`。
 2. 作为 Agent，我希望 `fill` 敏感字段后能从 Diff 判断由空变非空，且不会将敏感字段误判或反复填错。
-   - 验收：空密码框不输出 `value`；经真实 `fill` 写入值后输出 `value="[已脱敏]"` 且 Diff 呈现新增变化；字段由非敏感切为敏感（含无 `#N` 或同时隐藏的控件）、或被替换为新的敏感控件元素时，若 Diff 含删除行则返回 `full` 快照，输出不含旧明文；新出现敏感控件且只有新增行时返回 Diff。
+   - 验收：空密码框不输出 `value`；经真实 `fill` 写入值后输出 `value="[已脱敏]"` 且 Diff 呈现新增变化；字段由非敏感切为敏感（含无 `#N` 或同时隐藏的控件）、或被替换为新的敏感控件元素时，若 Diff 含删除行则返回 `full` 快照，输出不含旧明文；新出现敏感控件且只有新增行时，未命中体积熔断等已有全量条件则返回 Diff。
 3. 作为集成方，我希望普通输入框、`section-cc-number` 前缀字段、普通 `contenteditable` 编辑宿主与隐藏 `aria-describedby` 提示照常工作。
    - 验收：`autocomplete="name"`、`autocomplete="section-cc-number name"` 仍输出原值；普通 `contenteditable` 与隐藏 `aria-describedby` tooltip 行为不受破坏；页面不含敏感控件时，无障碍树输出与未加入脱敏逻辑时一致。
 

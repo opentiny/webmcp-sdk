@@ -14,7 +14,7 @@
    - `extractTooltipText` 对 `aria-describedby` 与 `.tp-helptip-label` 改用 `collectTextExcludingSensitive`，在保留隐藏描述文本支持的同时过滤敏感控件子树；采集根位于敏感控件内部时返回空串。
 3. **独立工具字段与跨快照 Diff（`utils/dom.ts`、`page-agent-tool.ts`）**：
    - `detectPageDialog`、`detectValidationErrors`、`getVisibleTooltipElements` 改用 `collectTextExcludingSensitive`。
-   - `registerPageAgentTool` 记录上一份 Diff 基线对应的敏感控件集合（`Set<Element>`，从 DOM 扫描，含无 `#N` 与隐藏控件；随 `stateCache.update` 一起提交，`searchTree` 不推进，`endTurn` / `resetSession` 清空）。本次扫描出现基线集合之外的敏感控件时，向 `stateCache.update` 传入 `forceFullOnRemoval: true`：Diff 含删除行则输出 `full`，只有新增行则照常输出 Diff。原有控件转敏感与框架替换出新敏感控件都表现为「集合中出现新元素」，因此用同一条件处理。
+   - `registerPageAgentTool` 记录上一份 Diff 基线对应的敏感控件集合（`Set<Element>`，从 DOM 扫描，含无 `#N` 与隐藏控件；随 `stateCache.update` 一起提交，`searchTree` 不推进，`endTurn` / `resetSession` 清空）。本次扫描出现基线集合之外的敏感控件时，向 `stateCache.update` 传入 `forceFullOnRemoval: true`：Diff 含删除行则输出 `full`（`fullReason: 'forced'`）；只有新增行时不因此回退，仍按体积熔断判断，熔断命中时输出 `full`（`fullReason: 'diff_too_large'`），否则输出 Diff。`stateCache.update` 先判断体积熔断，再判断 `forceFullOnRemoval`。原有控件转敏感与框架替换出新敏感控件都表现为「集合中出现新元素」，因此用同一条件处理。
 
 ## 涉及模块 / 文件
 
