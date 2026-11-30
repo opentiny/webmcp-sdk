@@ -63,6 +63,9 @@ function captureTool() {
   }
 }
 
+// 足够多的稳定行，避免 Diff 体积熔断偶然回退 full 而掩盖漏检
+const STABLE_LINES = Array.from({ length: 12 }, (_, i) => `<p>说明段落 ${i}</p><button>按钮 ${i}</button>`).join('')
+
 describe('page-agent-tool 敏感值脱敏端到端集成测试', () => {
   const originalScrollIntoView = Element.prototype.scrollIntoView
   const originalElementFromPoint = document.elementFromPoint
@@ -217,5 +220,79 @@ describe('page-agent-tool 敏感值脱敏端到端集成测试', () => {
     expect(b2.kind).toBe('full')
     expect(b2.content).toContain('value=\\"[已脱敏]\\"')
     expect(b2.content).not.toContain('998877')
+  })
+
+  it('复现：普通输入框转为敏感字段的同时被隐藏 —— 返回 full 且不输出旧明文', async () => {
+    document.body.innerHTML = `<main>${STABLE_LINES}<label for="c">验证码</label><input id="c" value="864213"></main>`
+    const { execute } = captureTool()
+    const s1 = JSON.parse((await execute({ action: 'browserState' })).content[0].text)
+    expect(s1.content).toContain('864213')
+
+    const input = document.getElementById('c')!
+    input.setAttribute('autocomplete', 'one-time-code')
+    input.style.display = 'none'
+    const s2 = JSON.parse((await execute({ action: 'browserState' })).content[0].text)
+    expect(s2.kind).toBe('full')
+    expect(s2.content).not.toContain('864213')
+  })
+
+  it('复现：框架把普通输入框替换为新的敏感输入框元素 —— 返回 full 且不输出旧明文', async () => {
+    document.body.innerHTML = `<main>${STABLE_LINES}<label for="c">验证码</label><input id="c" value="864213"></main>`
+    const { execute } = captureTool()
+    const s1 = JSON.parse((await execute({ action: 'browserState' })).content[0].text)
+    expect(s1.content).toContain('864213')
+
+    const replacement = document.createElement('input')
+    replacement.id = 'c'
+    replacement.setAttribute('autocomplete', 'one-time-code')
+    replacement.value = '864213'
+    document.getElementById('c')!.replaceWith(replacement)
+    const s2 = JSON.parse((await execute({ action: 'browserState' })).content[0].text)
+    expect(s2.kind).toBe('full')
+    expect(s2.content).toContain('value=\\"[已脱敏]\\"')
+    expect(s2.content).not.toContain('864213')
+  })
+
+  it('复现：无 #N 的 disabled 输入框值出现在行名称中，之后转为敏感字段 —— 返回 full 且不输出旧明文', async () => {
+    document.body.innerHTML = `<main>${STABLE_LINES}<table><tr><td>验证码</td><td><input disabled aria-label="验证码" value="864213"></td></tr></table></main>`
+    const { execute } = captureTool()
+    const s1 = JSON.parse((await execute({ action: 'browserState' })).content[0].text)
+    // disabled 输入框没有 #N，其值经行名称计算进入快照
+    expect(s1.content).toMatch(/- row "验证码 864213"/)
+
+    document.querySelector('input')!.setAttribute('autocomplete', 'one-time-code')
+    const s2 = JSON.parse((await execute({ action: 'browserState' })).content[0].text)
+    expect(s2.kind).toBe('full')
+    expect(s2.content).not.toContain('864213')
+  })
+
+  it('新出现敏感输入框且 Diff 只有新增行（如打开登录弹层）—— 照常返回 diff', async () => {
+    document.body.innerHTML = `<main>${STABLE_LINES}<div id="slot"></div></main>`
+    const { execute } = captureTool()
+    await execute({ action: 'browserState' })
+
+    document.getElementById('slot')!.innerHTML =
+      '<label for="p">密码</label><input id="p" type="password" value="pw-secret">'
+    const s2 = JSON.parse((await execute({ action: 'browserState' })).content[0].text)
+    expect(s2.kind).toBe('diff')
+    expect(s2.content).toMatch(/^\+\s+- textbox #\d+ \[value=\\"\[已脱敏\]\\"/m)
+    expect(s2.content).not.toContain('pw-secret')
+  })
+
+  it('复现：searchTree 不推进敏感控件基线 —— 之后的 browserState 仍对替换出的敏感框返回 full', async () => {
+    document.body.innerHTML = `<main>${STABLE_LINES}<label for="c">验证码</label><input id="c" value="864213"></main>`
+    const { execute } = captureTool()
+    await execute({ action: 'browserState' })
+
+    const replacement = document.createElement('input')
+    replacement.id = 'c'
+    replacement.setAttribute('autocomplete', 'one-time-code')
+    replacement.value = '864213'
+    document.getElementById('c')!.replaceWith(replacement)
+    await execute({ action: 'searchTree', query: '验证码' })
+
+    const s3 = JSON.parse((await execute({ action: 'browserState' })).content[0].text)
+    expect(s3.kind).toBe('full')
+    expect(s3.content).not.toContain('864213')
   })
 })

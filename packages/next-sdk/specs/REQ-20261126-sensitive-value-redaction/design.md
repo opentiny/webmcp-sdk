@@ -29,7 +29,7 @@
 | `packages/next-sdk/page-tools/utils/dom.ts`         | `detectPageDialog` / `detectValidationErrors` / `getVisibleTooltipElements` 过滤敏感子树                                                               |
 | `packages/next-sdk/page-tools/page-agent-tool.ts`   | 记录基线敏感控件集合，出现新敏感控件时传入 `forceFullOnRemoval`                                                                                        |
 | `packages/next-sdk/page-tools/page-state-cache.ts`  | `forceFullOnRemoval`：Diff 含删除行时回退 `full`（`fullReason: 'forced'`）                                                                             |
-| `packages/next-sdk/page-tools/page-agent-prompt.md` | 说明 `value="[已脱敏]"` 语义与重复填写无 Diff 注意事项                                                                                                 |
+| `packages/next-sdk/page-tools/page-agent-prompt.md` | 在工具契约的 `<browser_state>` 与 `<browser_rules>` 中说明 `value="[已脱敏]"` 语义与重复填写无 Diff 注意事项；`promptMode: 'toolOnly'` 时同样包含      |
 | `docs/webmcp-sdk/page-agent-tool.md`                | 用户文档（含已有值再填不产生 Diff 的说明与覆盖边界）                                                                                                   |
 | `packages/next-sdk/skills/page-agent/SKILL.md`      | 编码 Agent Skill                                                                                                                                       |
 

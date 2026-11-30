@@ -34,7 +34,7 @@
 - `- role #N [token1] [token2] "accessible name"`
 - `role`：ARIA 语义角色（如 button/link/radio/heading/listitem/generic 等）
 - `#N`：可交互元素的唯一操作索引，**只有带 `#N` 的节点才能被操作**，操作时将 N 作为 `index` 参数传入
-- `[token]`：可选 token，包括状态标记（如 `[checked]` `[selected]` `[pressed]` `[current]` `[expanded]` `[hasPopup]` `[disabled]` `[readonly]` `[required]` `[invalid]` `[busy]` `[error]` `[warning]` `[cursor=pointer]` `[tooltip="帮助文本"]` `[value="..."]`）和定制属性（如 `[cf-uba="..."]`）。密码、验证码、银行卡等敏感字段在已有值时统一显示为 `value="[已脱敏]"`，它仅表示该字段当前非空，并非字面文本。
+- `[token]`：可选 token，包括状态标记（如 `[checked]` `[selected]` `[pressed]` `[current]` `[expanded]` `[hasPopup]` `[disabled]` `[readonly]` `[required]` `[invalid]` `[busy]` `[error]` `[warning]` `[cursor=pointer]` `[tooltip="帮助文本"]` `[value="..."]`）和定制属性（如 `[cf-uba="..."]`）。原生密码框（`type="password"`），以及 `autocomplete` 声明为密码、验证码或银行卡字段的 `input` / `textarea` / `select`，在已有值时显示为 `value="[已脱敏]"`，它仅表示该字段当前非空，并非字面文本；未声明这些属性的普通输入框（即使用来填写密码或卡号）照常显示原值。
 - `"accessible name"`：元素的语义化名称，**用双引号包裹**（通过 aria-label/aria-labelledby/innerText 等计算得出）；无名称的节点此字段省略
 - 缩进表示父子关系
 

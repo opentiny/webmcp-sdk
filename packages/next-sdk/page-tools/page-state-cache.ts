@@ -30,6 +30,8 @@ export interface PageSnapshot {
 export interface StateCacheUpdateOptions {
   /** 强制作为全量快照输出（如调用方显式指定 responseMode: 'full'） */
   forceFull?: boolean
+  /** Diff 含删除行时改为全量快照（fullReason = 'forced'），只有新增行时照常输出 Diff */
+  forceFullOnRemoval?: boolean
   /** 调用方已拆好的纯内容行数组（如 buildA11yTree 返回的 lines），传入时跳过剥离围栏与重复拆行 */
   lines?: string[]
 }
@@ -111,7 +113,7 @@ export class PageStateCache {
    * @param options 可选强制全量与预拆分行数组配置
    */
   update(url: string, yaml: string, options: StateCacheUpdateOptions = {}): DiffResult {
-    const { forceFull = false, lines } = options
+    const { forceFull = false, forceFullOnRemoval = false, lines } = options
 
     const prevSnapshot = this.prev
     const prevUrl = prevSnapshot?.url ?? ''
@@ -151,6 +153,10 @@ export class PageStateCache {
 
     if (isDiffTooLarge) {
       return this.makeFullResult(nextRev, 'diff_too_large', prevUrl, addedLines, removedLines)
+    }
+
+    if (forceFullOnRemoval && removedLines > 0) {
+      return this.makeFullResult(nextRev, 'forced', prevUrl, addedLines, removedLines)
     }
 
     return {
