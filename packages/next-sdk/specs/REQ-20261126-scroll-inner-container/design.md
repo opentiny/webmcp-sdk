@@ -9,7 +9,9 @@ flowchart TD
   A[scroll] --> B{带 index?}
   B -->|是| C[findScrollableAncestor 从元素自身向上]
   C -->|找到| D[滚动该元素]
-  C -->|到 body 仍未找到| W[滚动 window]
+  C -->|到 body 仍未找到| H{文档不能滚动且元素自身 overflow:hidden 且内容超出?}
+  H -->|是| D
+  H -->|否| W[滚动 window]
   B -->|否| E{文档能沿该方向滚动?}
   E -->|能| W
   E -->|不能| F[pageElementFromPoint 视口中心 → findScrollableAncestor]
@@ -34,16 +36,19 @@ flowchart TD
 无新公开类型。「可滚动」的判定：
 
 ```typescript
-function canScroll(el: Element, vertical: boolean): boolean {
+function canScroll(el: Element, vertical: boolean, allowHidden = false): boolean {
   const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el)
-  if (!/(auto|scroll|overlay)/.test(vertical ? style.overflowY : style.overflowX)) return false
+  const overflow = vertical ? style.overflowY : style.overflowX
+  if (!(allowHidden ? /^(auto|scroll|overlay|hidden)$/ : /^(auto|scroll|overlay)$/).test(overflow)) return false
   return vertical ? el.scrollHeight > el.clientHeight + 1 : el.scrollWidth > el.clientWidth + 1
 }
 ```
 
-- `findScrollableAncestor(el, vertical)`：从 `el` 自身开始沿 `parentElement` 向上，遇到 shadow root 时跳到 `host`；到达 `body` / `html` 时返回 `null`，由调用方滚动 `window`。
-- `pageElementFromPoint(x, y)`：取 `elementsFromPoint` 中第一个不在 SDK 操作遮罩（`#page-agent-runtime_simulator-mask`）和高亮层（`#webmcpcli-highlight-container`）内的元素。Agent 执行动作期间遮罩覆盖整个视口，`elementFromPoint` 会命中遮罩，导致视口中央找不到可滚动祖先。
-- `findLargestScrollContainer(vertical)`：遍历 `body` 下的元素，先用 `scrollHeight` / `clientHeight` 粗筛，再取计算样式，返回与视口交集面积最大的可滚动元素。
+`overflow: hidden` 的元素脚本也能滚动，但行内截断文本（line-clamp、固定高度卡片）同样是 `overflow: hidden` 且内容超出（Chromium 158 实测：两者 `scrollHeight > clientHeight`，`scrollBy` 能改变 `scrollTop`）。自动查找只认 `auto` / `scroll` / `overlay`；`allowHidden` 只用于带 `index` 时的最后一步：祖先里没有可滚动元素、文档也不能沿该方向滚动，才滚动元素自身（轮播、自绘滚动条容器）。
+
+- `findScrollableAncestor(el, vertical)`：从 `el` 自身开始向上，下一步依次取 `assignedSlot`、`parentElement`、所在 shadow root 的 `host`；分配到 slot 的元素渲染在 slot 处，`parentElement` 指向 shadow host 会跳过 shadow root 里的滚动容器。到达 `body` / `html` 时返回 `null`，由调用方决定后续目标。
+- `pageElementFromPoint(x, y)`：取 `elementsFromPoint` 中第一个不在 SDK 操作遮罩（`#page-agent-runtime_simulator-mask`）和高亮层（`HIGHLIGHT_CONTAINER_ID`）内的元素。Agent 执行动作期间遮罩覆盖整个视口，`elementFromPoint` 会命中遮罩，导致视口中央找不到可滚动祖先。
+- `findLargestScrollContainer(vertical)`：用 `deepQuerySelectorAll` 遍历 `body` 下的元素（含 open shadow root），先用 `scrollHeight` / `clientHeight` 粗筛，再取计算样式，跳过 `visibility: hidden`（保留布局尺寸，按面积会排在可见面板前面），返回与视口交集面积最大的可滚动元素。
 
 ## 依赖变更
 
@@ -53,16 +58,18 @@ function canScroll(el: Element, vertical: boolean): boolean {
 
 | 符号或行为                             | 变更类型 | 说明                                                                   |
 | -------------------------------------- | -------- | ---------------------------------------------------------------------- |
-| `scroll`（带 `index`）                 | 修改     | 滚动元素自身或最近的可滚动祖先                                         |
+| `scroll`（带 `index`）                 | 修改     | 滚动元素自身或最近的可滚动祖先；都不能滚动且文档也不能滚动时，滚动 `overflow: hidden` 且内容超出的元素自身 |
 | `scroll`（不带 `index`，文档不能滚动） | 修改     | 滚动视口中央所在容器，回落到可见面积最大的容器                         |
-| `scroll` 结果文案                      | 修改     | 追加「（滚动的是所在容器 …）」或「（页面本身不能滚动，已滚动容器 …）」 |
+| `scroll` 结果文案                      | 修改     | 追加「（滚动的是所在容器 …）」或「（页面本身不能滚动，滚动的是容器 …）」；容器已在边界、没有位移时也追加，所以文案只说明滚动目标 |
 | `numPages` 换算                        | 修改     | 乘以实际滚动目标的可视高度                                             |
 
 ## 风险与兼容
 
 - `findLargestScrollContainer` 遍历全部元素，只在文档不能滚动、视口中心也不在可滚动容器内时执行；粗筛条件过滤掉大多数元素后才取计算样式。
 - 页面上有多个可滚动面板时，不带 `index` 只会滚动其中一个；结果文案注明了容器，Agent 可以改传其他面板内元素的编号。
-- 「文档能否滚动」按 `window` 的 `scrollY` 与文档高度判断；文档还能滚时行为与现状一致。
+- 「文档能否滚动」按 `window` 的 `scrollY` 与文档高度判断；文档还能滚时行为与现状一致。文档高度取 `html` 与 `body` 的 `scrollHeight` 较大值，`html` 为 `overflow: hidden`、`body` 自身滚动的布局会被判定为文档能滚，不覆盖。
+- 带 `index` 指向 `overflow: hidden` 的元素、文档还能沿该方向滚动时，滚动 `window` 而不是该元素。
+- `elementsFromPoint` 对 shadow root 内的节点返回 shadow host；视口中央的元素完全在 shadow root 内时，从 host 向上查找，找不到时由按面积回落覆盖。
 
 ## 备选方案（未采用）
 

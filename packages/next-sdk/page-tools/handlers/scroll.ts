@@ -1,4 +1,5 @@
 import {
+  canScroll,
   describeScrollContainer,
   findLargestScrollContainer,
   findScrollableAncestor,
@@ -17,24 +18,28 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   // 改为滚动视口中央所在的可滚动容器（后台管理布局、聊天窗口常把 body 设为 overflow:hidden，内容在内部面板里滚动）
   const vertical = args.right === undefined
   const forward = vertical ? args.down : args.right
+  const page = getScrollInfo(window)
+  const pageCanMove = vertical ? (forward ? !page.atBottom : !page.atTop) : forward ? !page.atRight : !page.atLeft
   let scrollTarget: Element | Window = window
   let containerNote = ''
   if (args.index !== undefined) {
     const resolved = await ctx.resolveRefOrError('scroll', args.index)
     if (!resolved.ok) return resolved.error
-    scrollTarget = findScrollableAncestor(resolved.el, vertical) ?? window
-    if (scrollTarget !== window && scrollTarget !== resolved.el)
-      containerNote = `（滚动的是所在容器 ${describeScrollContainer(scrollTarget as Element)}）`
-  } else {
-    const page = getScrollInfo(window)
-    const pageCanMove = vertical ? (forward ? !page.atBottom : !page.atTop) : forward ? !page.atRight : !page.atLeft
-    if (!pageCanMove) {
-      const center = pageElementFromPoint(window.innerWidth / 2, window.innerHeight / 2)
-      const container = findScrollableAncestor(center, vertical) ?? findLargestScrollContainer(vertical)
-      if (container) {
-        scrollTarget = container
-        containerNote = `（页面本身不能滚动，已滚动容器 ${describeScrollContainer(container)}）`
-      }
+    const ancestor = findScrollableAncestor(resolved.el, vertical)
+    if (ancestor) {
+      scrollTarget = ancestor
+      if (ancestor !== resolved.el)
+        containerNote = `（滚动的是所在容器 ${describeScrollContainer(ancestor)}）`
+    } else if (!pageCanMove && canScroll(resolved.el, vertical, true)) {
+      // 祖先和文档都滚不动时，才滚动 overflow:hidden 的元素本身（轮播、自绘滚动条容器）
+      scrollTarget = resolved.el
+    }
+  } else if (!pageCanMove) {
+    const center = pageElementFromPoint(window.innerWidth / 2, window.innerHeight / 2)
+    const container = findScrollableAncestor(center, vertical) ?? findLargestScrollContainer(vertical)
+    if (container) {
+      scrollTarget = container
+      containerNote = `（页面本身不能滚动，滚动的是容器 ${describeScrollContainer(container)}）`
     }
   }
   const pageSize = scrollTarget === window ? window.innerHeight : (scrollTarget as Element).clientHeight

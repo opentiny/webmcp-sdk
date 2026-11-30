@@ -1,3 +1,6 @@
+import { HIGHLIGHT_CONTAINER_ID } from '../page-agent-highlight'
+import { deepQuerySelectorAll } from './dom'
+
 // ─── 辅助：获取滚动目标的当前位置信息（仿 page-agent getPageInfo）────────
 // 同时支持 window（文档滚动）和任意 Element（容器滚动）
 export function getScrollInfo(target: Window | Element = window) {
@@ -57,15 +60,21 @@ export function waitForScrollEnd(target: Window | Element, timeout = 2000): Prom
   })
 }
 
-function canScroll(el: Element, vertical: boolean): boolean {
+/**
+ * 元素能否沿指定方向滚动：overflow 允许滚动且内容超出可视区域。
+ * overflow:hidden 的元素脚本也能滚动，但行内截断文本（line-clamp、固定高度卡片）同样是 hidden 且内容超出，
+ * 默认不算可滚动；只有调用方明确要滚动这个元素本身时才传 allowHidden。
+ */
+export function canScroll(el: Element, vertical: boolean, allowHidden = false): boolean {
   const view = el.ownerDocument.defaultView ?? window
   const style = view.getComputedStyle(el)
-  if (!/(auto|scroll|overlay)/.test(vertical ? style.overflowY : style.overflowX)) return false
+  const overflow = vertical ? style.overflowY : style.overflowX
+  if (!(allowHidden ? /^(auto|scroll|overlay|hidden)$/ : /^(auto|scroll|overlay)$/).test(overflow)) return false
   return vertical ? el.scrollHeight > el.clientHeight + 1 : el.scrollWidth > el.clientWidth + 1
 }
 
 // SDK 自己的操作遮罩与高亮层盖在页面最上层，命中测试要跳过它们
-const SDK_OVERLAY_SELECTOR = '#page-agent-runtime_simulator-mask, #webmcpcli-highlight-container'
+const SDK_OVERLAY_SELECTOR = `#page-agent-runtime_simulator-mask, #${HIGHLIGHT_CONTAINER_ID}`
 
 /** 坐标处最上层的页面元素，跳过 SDK 遮罩与高亮层 */
 export function pageElementFromPoint(x: number, y: number): Element | null {
@@ -73,14 +82,15 @@ export function pageElementFromPoint(x: number, y: number): Element | null {
 }
 
 /**
- * 从 el 自身开始向上找能沿指定方向滚动的元素，穿过 shadow root 边界。
+ * 从 el 自身开始沿渲染层级向上找能沿指定方向滚动的元素，穿过 shadow root 边界。
  * 到达 body / html 仍未找到时返回 null，由调用方滚动 window。
  */
 export function findScrollableAncestor(el: Element | null, vertical: boolean): Element | null {
   let cur = el
   while (cur && cur !== cur.ownerDocument.body && cur !== cur.ownerDocument.documentElement) {
     if (canScroll(cur, vertical)) return cur
-    cur = cur.parentElement ?? ((cur.getRootNode() as ShadowRoot).host ?? null)
+    // 分配到 slot 的元素渲染在 slot 所在位置，parentElement 指向 shadow host 会跳过 shadow root 里的滚动容器
+    cur = cur.assignedSlot ?? cur.parentElement ?? ((cur.getRootNode() as ShadowRoot).host ?? null)
   }
   return null
 }
@@ -91,14 +101,16 @@ export function describeScrollContainer(el: Element): string {
   return `<${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}>${label ? ` "${label}"` : ''}`
 }
 
-/** 视口内可见面积最大、能沿指定方向滚动的元素；中心点不在任何滚动容器内时的回落 */
+/** 视口内可见面积最大、能沿指定方向滚动的元素（含 shadow root 内）；中心点不在任何滚动容器内时的回落 */
 export function findLargestScrollContainer(vertical: boolean): Element | null {
   let best: Element | null = null
   let bestArea = 0
-  for (const el of document.body.querySelectorAll('*')) {
+  for (const el of deepQuerySelectorAll('*', document.body)) {
     // 先用布局尺寸粗筛，避免对每个元素取计算样式
     if (vertical ? el.scrollHeight <= el.clientHeight + 1 : el.scrollWidth <= el.clientWidth + 1) continue
     if (!canScroll(el, vertical)) continue
+    // visibility:hidden 的容器保留布局尺寸，按面积会排在可见面板前面
+    if ((el.ownerDocument.defaultView ?? window).getComputedStyle(el).visibility === 'hidden') continue
     const r = el.getBoundingClientRect()
     const w = Math.min(r.right, window.innerWidth) - Math.max(r.left, 0)
     const h = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0)

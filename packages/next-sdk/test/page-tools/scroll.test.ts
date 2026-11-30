@@ -17,16 +17,16 @@ beforeEach(() => {
     const top = typeof opts === 'object' ? (opts.top ?? 0) : 0
     const max = this.scrollHeight - this.clientHeight
     this.scrollTop = Math.max(0, Math.min(max, this.scrollTop + top))
-    this.dispatchEvent(new Event('scrollend'))
+    // handleScroll 在 scrollBy 之后才订阅 scrollend，事件放到微任务里派发，避免每个用例等满超时
+    queueMicrotask(() => this.dispatchEvent(new Event('scrollend')))
   } as Element['scrollBy']
-  // 文档本身不可滚动（jsdom 下 scrollHeight 为 0），window.scrollBy 不产生位移
-  window.scrollBy = (() => document.dispatchEvent(new Event('scrollend'))) as typeof window.scrollBy
+  // 文档本身不可滚动（jsdom 下 scrollHeight 为 0），window.scrollBy 不产生位移；文档滚动的 scrollend 派发到 document
+  window.scrollBy = (() => queueMicrotask(() => document.dispatchEvent(new Event('scrollend')))) as typeof window.scrollBy
 })
 
 afterEach(() => {
   document.body.innerHTML = ''
   // 用例直接在 document 上桩命中测试，还原为 jsdom 原状（未实现）
-  Reflect.deleteProperty(document, 'elementFromPoint')
   Reflect.deleteProperty(document, 'elementsFromPoint')
 })
 
@@ -53,6 +53,62 @@ describe('handleScroll - 内容在内部滚动容器里', () => {
     expect(res.content[0].text).toContain('滚动的是所在容器 <div>')
   })
 
+  it('编号指向 shadow root 里的一行时，跨过 shadow host 滚动外层容器', async () => {
+    const scroller = makeScrollable(document.createElement('div'))
+    scroller.id = 'outer'
+    const host = document.createElement('my-list')
+    scroller.append(host)
+    document.body.append(scroller)
+    const row = document.createElement('p')
+    host.attachShadow({ mode: 'open' }).append(row)
+    expect(row.parentElement).toBeNull()
+
+    const res = await handleScroll({ index: 0, down: true, pixels: 300 }, contextFor([row]))
+
+    expect(scroller.scrollTop).toBe(300)
+    expect(res.content[0].text).toContain('滚动的是所在容器 <div#outer>')
+  })
+
+  it('编号指向分配到 slot 的一行时，滚动 shadow root 里包着该 slot 的容器', async () => {
+    const host = document.createElement('my-panel')
+    document.body.append(host)
+    const inner = makeScrollable(document.createElement('div'))
+    inner.id = 'inner'
+    inner.append(document.createElement('slot'))
+    host.attachShadow({ mode: 'open' }).append(inner)
+    const row = document.createElement('p')
+    host.append(row)
+
+    const res = await handleScroll({ index: 0, down: true, pixels: 300 }, contextFor([row]))
+
+    expect(inner.scrollTop).toBe(300)
+    expect(res.content[0].text).toContain('滚动的是所在容器 <div#inner>')
+  })
+
+  it('编号指向 overflow:hidden 但内容超出的容器、页面和祖先都不能滚动时，滚动该容器本身', async () => {
+    const carousel = makeScrollable(document.createElement('div'))
+    carousel.style.overflowY = 'hidden'
+    document.body.append(carousel)
+
+    const res = await handleScroll({ index: 0, down: true, pixels: 300 }, contextFor([carousel]))
+
+    expect(carousel.scrollTop).toBe(300)
+    expect(res.content[0].text).toContain('垂直滚动 300px')
+  })
+
+  it('编号指向的行自身 overflow:hidden 且内容被截断时，滚动外层可滚动面板而不是行内文本', async () => {
+    const panel = makeScrollable(document.createElement('div'))
+    const row = makeScrollable(document.createElement('p'), { scrollHeight: 540, clientHeight: 45 })
+    row.style.overflowY = 'hidden'
+    panel.append(row)
+    document.body.append(panel)
+
+    await handleScroll({ index: 0, down: true, pixels: 300 }, contextFor([row]))
+
+    expect(panel.scrollTop).toBe(300)
+    expect(row.scrollTop).toBe(0)
+  })
+
   it('复现：body 不能滚动、内容在面板里；步骤 scroll 不带编号；期望滚动视口中央所在的可滚动容器', async () => {
     const box = makeScrollable(document.createElement('div'))
     box.id = 'feed'
@@ -69,18 +125,22 @@ describe('handleScroll - 内容在内部滚动容器里', () => {
     expect(res.content[0].text).toContain('#feed')
   })
 
-  it('视口中央最上层是 SDK 操作遮罩时，滚动遮罩下面那一行所在的容器，不按面积另选容器', async () => {
+  it.each([
+    ['操作遮罩', 'page-agent-runtime_simulator-mask'],
+    ['高亮层', 'webmcpcli-highlight-container']
+  ])('视口中央最上层是 SDK %s时，滚动遮罩下面那一行所在的容器，不按面积另选容器', async (_name, overlayId) => {
     const feed = makeScrollable(document.createElement('div'), { scrollHeight: 2000, clientHeight: 200 })
     feed.id = 'feed'
     const row = document.createElement('p')
     feed.append(row)
     const sidebar = makeScrollable(document.createElement('div'), { scrollHeight: 5000, clientHeight: 600 })
     sidebar.id = 'sidebar'
-    const mask = document.createElement('div')
-    mask.id = 'page-agent-runtime_simulator-mask'
-    document.body.append(feed, sidebar, mask)
-    document.elementFromPoint = () => mask
-    document.elementsFromPoint = () => [mask, row, feed]
+    const overlay = document.createElement('div')
+    overlay.id = overlayId
+    const overlayChild = document.createElement('span')
+    overlay.append(overlayChild)
+    document.body.append(feed, sidebar, overlay)
+    document.elementsFromPoint = () => [overlayChild, overlay, row, feed]
 
     const res = await handleScroll({ down: true, pixels: 300 }, contextFor([]))
 
@@ -103,6 +163,52 @@ describe('handleScroll - 内容在内部滚动容器里', () => {
     expect(large.scrollTop).toBe(300)
     expect(small.scrollTop).toBe(0)
     expect(res.content[0].text).toContain('垂直滚动 300px')
+  })
+
+  it('视口中央的容器已在底部时，结果只说明滚动目标是该容器，不声称已滚动', async () => {
+    const box = makeScrollable(document.createElement('div'), { scrollHeight: 2000, clientHeight: 200 })
+    box.id = 'feed'
+    box.scrollTop = 1800
+    const row = document.createElement('p')
+    box.append(row)
+    document.body.append(box)
+    document.elementsFromPoint = () => [row]
+
+    const res = await handleScroll({ down: true, pixels: 300 }, contextFor([]))
+
+    expect(res.content[0].text).toContain('已到达底部')
+    expect(res.content[0].text).toContain('页面本身不能滚动，滚动的是容器 <div#feed>')
+    expect(res.content[0].text).not.toContain('已滚动')
+  })
+
+  it('按面积回落时也查找 shadow root 里的可滚动容器', async () => {
+    const host = document.createElement('my-feed')
+    const blank = document.createElement('p')
+    document.body.append(host, blank)
+    const inner = makeScrollable(document.createElement('div'))
+    inner.getBoundingClientRect = () => new DOMRect(0, 0, 800, 200)
+    host.attachShadow({ mode: 'open' }).append(inner)
+    document.elementsFromPoint = () => [blank]
+
+    await handleScroll({ down: true, pixels: 300 }, contextFor([]))
+
+    expect(inner.scrollTop).toBe(300)
+  })
+
+  it('按面积回落时跳过 visibility:hidden 的容器', async () => {
+    const hidden = makeScrollable(document.createElement('div'))
+    hidden.style.visibility = 'hidden'
+    hidden.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600)
+    const visible = makeScrollable(document.createElement('div'))
+    visible.getBoundingClientRect = () => new DOMRect(0, 0, 300, 100)
+    const blank = document.createElement('p')
+    document.body.append(hidden, visible, blank)
+    document.elementsFromPoint = () => [blank]
+
+    await handleScroll({ down: true, pixels: 300 }, contextFor([]))
+
+    expect(visible.scrollTop).toBe(300)
+    expect(hidden.scrollTop).toBe(0)
   })
 
   it('numPages 按实际滚动容器的可视高度换算', async () => {
