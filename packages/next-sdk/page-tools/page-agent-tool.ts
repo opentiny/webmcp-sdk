@@ -3,6 +3,7 @@ import { zodToJsonSchema } from 'zod-to-json-schema'
 import { resolvePageAgentToolDescription } from './tool-description'
 import { PageController } from '@page-agent/page-controller'
 import { buildA11yTree, ElementRefAllocator, type RefMap } from './a11y-tree'
+import { collectSensitiveFields } from './a11y/sensitive'
 import { PageStateCache, type SnapshotKind } from './page-state-cache'
 import { SimulatorMask } from './page-agent-mask/SimulatorMask'
 import { highlight, unhighlight, globalRemoveListener } from './page-agent-highlight'
@@ -128,10 +129,14 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
 
   // 当前最新快照中活跃的 ref 索引 → HTMLElement 映射（每次 buildA11yTree 后更新）
   let currentRefMap: RefMap = new Map()
+  // 与 stateCache 基线同步的敏感控件集合：出现集合外的敏感控件（原有控件转敏感或被替换出新元素）时，
+  // 含删除行的 Diff 改为 full，避免 `-` 行重复输出转敏感前的明文
+  let baselineSensitiveFields = new Set<Element>()
 
   function endTurn(): void {
     sessionGeneration++
     stateCache.invalidate()
+    baselineSensitiveFields = new Set<Element>()
   }
 
   function resetSession(): void {
@@ -139,6 +144,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
     stateCache.reset()
     refAllocator.reset()
     currentRefMap = new Map()
+    baselineSensitiveFields = new Set<Element>()
     unhighlight()
   }
 
@@ -186,6 +192,10 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         })
         currentRefMap = refMap
 
+        const sensitiveFields = collectSensitiveFields(document.documentElement)
+        const hasNewSensitiveField = Array.from(sensitiveFields).some((el) => !baselineSensitiveFields.has(el))
+        baselineSensitiveFields = sensitiveFields
+
         // 高亮交互元素，且增加全局移除高亮的监听（读取运行期生效的配置，支持 setPageAgentToolConfig 动态修改）
         if (getPageAgentToolConfig().enableHighlight) {
           highlight(refMap)
@@ -195,6 +205,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         // 直接传入预拆分的 lines，避免重复剥离围栏与按行拆分
         const diff = stateCache.update(url, yaml, {
           forceFull: responseMode === 'full',
+          forceFullOnRemoval: hasNewSensitiveField,
           lines
         })
 

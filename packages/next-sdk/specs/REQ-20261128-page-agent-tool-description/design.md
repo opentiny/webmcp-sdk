@@ -78,7 +78,7 @@ export function resolvePageAgentToolDescription(
 | `<intro>` | 自主 Agent 规则 |
 | `<input>` | 删除（工具调用中不存在这些结构） |
 | `<browser_state>`（删去「可交互元素总数」）、`<responseMode>`、`<browser_state_diff>` | 工具契约 |
-| `<browser_rules>`：`#N`、`REF_NOT_PRESENTED`、`SESSION_RESET`、操作后页面变化、滚动与 `numPages`、填写被打断、回车 / 搜索按钮、tooltip 与 hover、禁止插入 DOM、`[校验提示]`、无变化时先查错误 | 工具契约 |
+| `<browser_rules>`：`#N`、`REF_NOT_PRESENTED`、`SESSION_RESET`、操作后页面变化、滚动与 `numPages`、填写被打断、回车 / 搜索按钮、tooltip 与 hover、禁止插入 DOM、`value="[已脱敏]"` 的解读（见 [`REQ-20261126-sensitive-value-redaction`](../REQ-20261126-sensitive-value-redaction/)）、`[校验提示]`、无变化时先查错误 | 工具契约 |
 | `<browser_rules>`：验证码、缺少元素时导航回退、重复不超过 3 次、按用户请求应用过滤器、用户请求是最终目标、登录、两类任务 | 自主 Agent 规则 |
 | `<capability>`、`<task_completion_rules>` | 自主 Agent 规则 |
 

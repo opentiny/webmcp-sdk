@@ -8,26 +8,10 @@
 import { isTabbable } from 'tabbable'
 import { isEditingHost, resolveA11yRole, type ResolvedA11yConfig } from './config'
 import { deepQuerySelectorAll } from '../utils/dom'
+import { isHidden, isNonContentElement } from './visibility'
+import { collectTextExcludingSensitive, isInsideSensitiveControl, isSensitiveField } from './sensitive'
 
-/**
- * 非内容元素：不应进入无障碍树，其内部文本也不得被 AccName / textContent 兜底吸收。
- * 云控制台常见在 body 内联 `<style>@font-face { src: url(data:font/...;base64,...) }</style>`，
- * 若不剔除，整段 base64 会变成 generic 的 name，严重浪费 LLM token。
- */
-const NON_CONTENT_TAGS = new Set([
-  'script',
-  'style',
-  'noscript',
-  'template',
-  'link',
-  'meta',
-  'head',
-  'title',
-])
-
-export function isNonContentElement(el: Element): boolean {
-  return NON_CONTENT_TAGS.has(el.tagName.toLowerCase())
-}
+export { isHidden, isNonContentElement }
 
 /**
  * 判断元素是否"自身"呈现 cursor:pointer（而非从祖先继承而来）。
@@ -129,28 +113,6 @@ export function collectHoverPointerElements(root: Element): Set<Element> {
   return set
 }
 
-/** 判断元素是否应被跳过（不可见、非内容或在黑名单中） */
-export function isHidden(el: Element): boolean {
-  if (isNonContentElement(el)) return true
-  if (el.getAttribute('aria-hidden') === 'true') return true
-  if ((el as HTMLElement).hidden) return true
-  try {
-    const style = window.getComputedStyle(el as HTMLElement)
-    if (style.display === 'none' || style.visibility === 'hidden') return true
-    // opacity:0 是常见的视觉隐藏方式，元素对用户不可见
-    if (style.opacity === '0') return true
-    // 宽或高为 0 且有 overflow 裁剪时，子内容实际不可见（如折叠的侧边栏 width:0 !important）
-    // 若 overflow 为 visible，子内容仍然溢出可见，不能过滤
-    const isClipX = style.overflowX !== 'visible'
-    const isClipY = style.overflowY !== 'visible'
-    if (parseFloat(style.width) === 0 && isClipX) return true
-    if (parseFloat(style.height) === 0 && isClipY) return true
-  } catch {
-    // 忽略跨域 iframe 等无法访问 style 的场景
-  }
-  return false
-}
-
 
 /**
  * 收集元素自身或子孙节点的 title，用作图标按钮等无文本节点的名字兜底。
@@ -160,7 +122,11 @@ export function collectTitleLabel(el: Element): string {
   const selfTitle = el.getAttribute('title')?.trim()
   if (selfTitle) return selfTitle
 
-  const titled = el.querySelector('[title]')
+  // 跳过敏感控件内部节点（如敏感 <select> 的 <option title>），避免以 title 暴露选项
+  let titled = el.querySelector('[title]')
+  if (titled && isInsideSensitiveControl(titled)) {
+    titled = Array.from(el.querySelectorAll('[title]')).find((node) => !isInsideSensitiveControl(node)) ?? null
+  }
   const childTitle = titled?.getAttribute('title')?.trim()
   if (childTitle) return childTitle
 
@@ -173,6 +139,7 @@ export function collectTitleLabel(el: Element): string {
  * @param config 已规整的无障碍配置；传入后角色判断会尊重页面自定义 roles 规则
  */
 export function collectDescendantText(el: Element, config?: ResolvedA11yConfig): string {
+  if (isSensitiveField(el)) return ''
   let text = ''
   const walk = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
@@ -187,6 +154,7 @@ export function collectDescendantText(el: Element, config?: ResolvedA11yConfig):
 
       // 如果遇到嵌套的列表项或其他交互/语义节点，停止向下遍历该子树，避免兜底文本重复吸收
       if (element !== el) {
+        if (isSensitiveField(element)) return
         const tag = element.tagName.toLowerCase()
         const role = resolveA11yRole(element, config)
         const isInteractiveTag = ['button', 'a', 'input', 'select', 'textarea', 'li', 'option'].includes(tag)
@@ -209,6 +177,11 @@ export function collectDescendantText(el: Element, config?: ResolvedA11yConfig):
   return text.trim().replace(/\s+/g, ' ')
 }
 
+// 按 assignedElements 方法识别 <slot>，不用 instanceof：同源 iframe 内的节点属于另一个 realm
+function isSlotElement(node: Element): node is HTMLSlotElement {
+  return typeof (node as Partial<HTMLSlotElement>).assignedElements === 'function'
+}
+
 /**
  * 获取元素在 composed tree（组合树）中的有效子元素
  *
@@ -227,7 +200,7 @@ export function getComposedChildren(el: Element): Element[] {
   const source = el.shadowRoot ? el.shadowRoot.children : el.children
   const result: Element[] = []
   for (const node of Array.from(source)) {
-    if (node instanceof HTMLSlotElement) {
+    if (isSlotElement(node)) {
       const assigned = node.assignedElements({ flatten: true })
       // 有分配节点时用 slotted 内容；否则用 slot 的 fallback content
       result.push(...(assigned.length > 0 ? assigned : Array.from(node.children)))
@@ -258,13 +231,13 @@ export function extractTooltipText(el: Element): string {
     return title.trim().replace(/"/g, '\\"').substring(0, 200)
   }
 
-  // 2. aria-describedby → 查找引用元素的文本（即使隐藏也提取）
+  // 2. aria-describedby → 查找引用元素的文本（即使隐藏也提取，同时过滤敏感表单控件子树）
   const describedby = el.getAttribute('aria-describedby')
   if (describedby) {
     for (const id of describedby.split(/\s+/)) {
       const ref = document.getElementById(id)
       if (ref) {
-        const text = (ref.textContent || '').trim().replace(/\s+/g, ' ')
+        const text = collectTextExcludingSensitive(ref).trim().replace(/\s+/g, ' ')
         if (text) {
           return text.replace(/"/g, '\\"').substring(0, 200)
         }
@@ -287,7 +260,7 @@ export function extractTooltipText(el: Element): string {
     const helptipRoot = tag === 'tp-helptip' ? el : el.closest('tp-helptip')!
     const label = helptipRoot.querySelector('.tp-helptip-label, [class*="tp-helptip-label"]')
     if (label) {
-      const text = (label.textContent || '').trim()
+      const text = collectTextExcludingSensitive(label).trim()
       if (text) {
         return text.replace(/"/g, '\\"').substring(0, 200)
       }

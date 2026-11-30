@@ -11,6 +11,13 @@
  */
 
 import { TAG_ROLE_MAP, INPUT_TYPE_ROLE, DEFAULT_ERROR_SELECTORS, DEFAULT_WARNING_SELECTORS, DEFAULT_DIALOG_SELECTORS, DEFAULT_ROLE_OVERRIDES, DEFAULT_TOOLTIP_SELECTORS } from './constants'
+import {
+  REDACTED_VALUE,
+  SENSITIVE_EXPOSED_ATTRIBUTES,
+  collectEditingHostText,
+  hasNonEmptyControlValue,
+  isSensitiveField,
+} from './sensitive'
 
 // ─── 类型定义 ────────────────────────────────────────────────────────────
 
@@ -498,25 +505,34 @@ function computeStates(el: Element, resolved: ResolvedA11yConfig, resolvedRole?:
 
   // 记录输入元素的值，以便在 fill/输入后在 A11y 树中显示并产生 Diff
   const tag = el.tagName.toLowerCase()
+  const sensitive = isSensitiveField(el)
   if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-    const val = (el as HTMLInputElement).value
-    if (val !== undefined && val !== '') {
-      tokens.push(`value="${val}"`)
+    if (hasNonEmptyControlValue(el, tag, sensitive)) {
+      // 密码、卡号、验证码等字段的值不发给模型；保留占位，fill 后仍能从 Diff 看到「已填写」
+      tokens.push(sensitive ? `value="${REDACTED_VALUE}"` : `value="${(el as HTMLInputElement).value}"`)
     }
   }
-  // 编辑宿主：标记可填，并用可见文本作为 value（供 fill 后 Diff）
+  // 编辑宿主：标记可填，并用可见文本作为 value（供 fill 后 Diff）；跳过嵌套的敏感表单控件子树
   if (isEditingHost(el)) {
     const ce = (el as HTMLElement).contentEditable
     const rawCe = (el.getAttribute('contenteditable') ?? '').trim().toLowerCase()
     tokens.push(ce === 'plaintext-only' || rawCe === 'plaintext-only' ? 'contenteditable=plaintext-only' : 'contenteditable')
-    const text = ((el as HTMLElement).innerText ?? el.textContent ?? '').replace(/\s+/g, ' ').trim()
-    if (text) tokens.push(`value="${text}"`)
+    if (sensitive) {
+      if (hasNonEmptyControlValue(el, tag, true)) {
+        tokens.push(`value="${REDACTED_VALUE}"`)
+      }
+    } else {
+      const text = collectEditingHostText(el as HTMLElement)
+      if (text) tokens.push(`value="${text}"`)
+    }
   }
-  const valuenow = aria('aria-valuenow')
-  if (valuenow) tokens.push(`valuenow="${valuenow}"`)
-  // aria-valuetext 覆盖 aria-valuenow 的可读文案（如滑块显示"中"而非 50）
-  const valuetext = aria('aria-valuetext')
-  if (valuetext) tokens.push(`valuetext="${valuetext}"`)
+  if (!sensitive) {
+    const valuenow = aria('aria-valuenow')
+    if (valuenow) tokens.push(`valuenow="${valuenow}"`)
+    // aria-valuetext 覆盖 aria-valuenow 的可读文案（如滑块显示"中"而非 50）
+    const valuetext = aria('aria-valuetext')
+    if (valuetext) tokens.push(`valuetext="${valuetext}"`)
+  }
 
   // link 元素：暴露原生 target 属性值，提示 Agent 该链接会在新标签页打开
   if (tag === 'a') {
@@ -539,8 +555,9 @@ function computeStates(el: Element, resolved: ResolvedA11yConfig, resolvedRole?:
     if (matchesAnyRule(el, states[key])) tokens.push(key)
   }
 
-  // 额外暴露的自定义属性白名单
+  // 额外暴露的自定义属性白名单（敏感控件跳过 value/aria-valuenow/aria-valuetext，避免原值旁路泄漏或残留虚假占位）
   for (const attr of resolved.exposedAttributes) {
+    if (sensitive && SENSITIVE_EXPOSED_ATTRIBUTES.has(attr.toLowerCase())) continue
     const val = el.getAttribute(attr)
     if (val !== null) tokens.push(`${attr}="${val}"`)
   }
