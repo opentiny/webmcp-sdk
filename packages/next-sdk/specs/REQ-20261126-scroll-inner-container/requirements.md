@@ -26,7 +26,7 @@ Agent 收到「已到达底部」后会停止滚动，或改用 `executeJavascri
 ### In Scope
 
 - 带 `index`：滚动该元素；元素在该轴上不可滚动时，滚动最近的可滚动祖先（穿过 shadow root；分配到 slot 的元素沿 slot 向上找）。祖先里没有可滚动元素、文档也不能沿该方向滚动时，元素自身是 `overflow: hidden` 且内容超出的，滚动该元素。
-- 不带 `index` 且文档不能沿该方向继续滚动：滚动视口中央所在的可滚动容器；找不到时滚动视口内可见面积最大的可滚动容器（包括 shadow root 内的容器，跳过 `visibility: hidden` 的容器）；仍找不到时保持现状（滚 `window` 并如实返回边界）。
+- 不带 `index` 且文档不能沿该方向继续滚动：滚动视口中央所在的可滚动容器（中央元素在 open shadow root 内时取 shadow root 里的元素）；找不到时滚动视口内可见面积最大的可滚动容器（包括 shadow root 内的容器，跳过 `visibility: hidden` 的容器，面积扣除 `overflow` 祖先的裁剪）；仍找不到时保持现状（滚 `window` 并如实返回边界）。
 - 实际滚动的不是文档或 `index` 元素本身时，结果文案注明容器（标签名、`id`、`aria-label`）。
 - `numPages` 按实际滚动目标的可视高度换算。
 - `schema.ts` 描述、用户文档、Skill 同步。
@@ -57,7 +57,9 @@ Agent 收到「已到达底部」后会停止滚动，或改用 `executeJavascri
    - 验收：shadow host 外层容器、或 shadow root 里包着 slot 的容器 `scrollTop` 增加。
 8. 编号指向 `overflow: hidden` 且内容超出的元素。
    - 验收：祖先和文档都不能滚动时，该元素 `scrollTop` 增加；外层有可滚动面板时滚动面板，该元素不动。
-9. 按面积回落时，候选包括 shadow root 内的容器，跳过 `visibility: hidden` 的容器。
+9. 按面积回落时，候选包括 shadow root 内的容器，跳过 `visibility: hidden` 的容器，被 `overflow: hidden` 祖先完全裁掉的容器面积为 0。
+10. 视口中央命中 shadow host 时，滚动 shadow root 里中央元素所在的容器。
+    - 验收：shadow root 里的容器 `scrollTop` 增加，面积更大的另一个容器不动。
 
 ## 非功能要求
 

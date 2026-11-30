@@ -149,6 +149,30 @@ describe('handleScroll - 内容在内部滚动容器里', () => {
     expect(res.content[0].text).toContain('#feed')
   })
 
+  it('视口中央命中 shadow host 时，进入 shadow root 取中央元素所在的容器，不按面积另选容器', async () => {
+    const host = document.createElement('my-feed')
+    const sidebar = makeScrollable(document.createElement('div'), { scrollHeight: 5000, clientHeight: 600 })
+    sidebar.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600)
+    const mask = document.createElement('div')
+    mask.id = 'page-agent-runtime_simulator-mask'
+    document.body.append(host, sidebar, mask)
+    const inner = makeScrollable(document.createElement('div'))
+    inner.id = 'inner'
+    const row = document.createElement('p')
+    inner.append(row)
+    const shadow = host.attachShadow({ mode: 'open' })
+    shadow.append(inner)
+    // 文档级命中测试对 shadow root 内的节点只返回 host；shadow root 的命中测试也包含 light DOM 的遮罩
+    document.elementsFromPoint = () => [mask, host]
+    shadow.elementsFromPoint = () => [mask, row, inner, host]
+
+    const res = await handleScroll({ down: true, pixels: 300 }, contextFor([]))
+
+    expect(inner.scrollTop).toBe(300)
+    expect(sidebar.scrollTop).toBe(0)
+    expect(res.content[0].text).toContain('滚动的是容器 <div#inner>')
+  })
+
   it('视口中央不在任何滚动容器内时，滚动视口里可见面积最大的可滚动容器', async () => {
     const small = makeScrollable(document.createElement('div'), { scrollHeight: 500, clientHeight: 100 })
     const large = makeScrollable(document.createElement('div'))
@@ -209,6 +233,28 @@ describe('handleScroll - 内容在内部滚动容器里', () => {
 
     expect(visible.scrollTop).toBe(300)
     expect(hidden.scrollTop).toBe(0)
+  })
+
+  it('按面积回落时按祖先裁剪后的可见面积排序，跳过被 overflow:hidden 祖先完全裁掉的容器', async () => {
+    // 折叠成 0×0 的宿主裁掉了 shadow root 里的大容器，但大容器自身的 getBoundingClientRect 仍是 800×600
+    const collapsed = document.createElement('my-drawer')
+    // jsdom 的计算样式不把 overflow 简写展开到 overflowX / overflowY，分别设置
+    collapsed.style.overflowX = 'hidden'
+    collapsed.style.overflowY = 'hidden'
+    collapsed.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0)
+    const clipped = makeScrollable(document.createElement('div'))
+    clipped.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600)
+    collapsed.attachShadow({ mode: 'open' }).append(clipped)
+    const visible = makeScrollable(document.createElement('div'))
+    visible.getBoundingClientRect = () => new DOMRect(0, 0, 300, 100)
+    const blank = document.createElement('p')
+    document.body.append(collapsed, visible, blank)
+    document.elementsFromPoint = () => [blank]
+
+    await handleScroll({ down: true, pixels: 300 }, contextFor([]))
+
+    expect(visible.scrollTop).toBe(300)
+    expect(clipped.scrollTop).toBe(0)
   })
 
   it('numPages 按实际滚动容器的可视高度换算', async () => {

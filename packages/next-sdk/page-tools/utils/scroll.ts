@@ -76,9 +76,23 @@ export function canScroll(el: Element, vertical: boolean, allowHidden = false): 
 // SDK 自己的操作遮罩与高亮层盖在页面最上层，命中测试要跳过它们
 const SDK_OVERLAY_SELECTOR = `#page-agent-runtime_simulator-mask, #${HIGHLIGHT_CONTAINER_ID}`
 
-/** 坐标处最上层的页面元素，跳过 SDK 遮罩与高亮层 */
+const firstPageElement = (hits: Element[]) => hits.find((el) => !el.closest(SDK_OVERLAY_SELECTOR)) ?? null
+
+/** 坐标处最上层的页面元素，跳过 SDK 遮罩与高亮层，并进入 open shadow root 取里面的元素 */
 export function pageElementFromPoint(x: number, y: number): Element | null {
-  return document.elementsFromPoint(x, y).find((el) => !el.closest(SDK_OVERLAY_SELECTOR)) ?? null
+  let el = firstPageElement(document.elementsFromPoint(x, y))
+  // 文档级命中测试对 shadow root 内的节点只返回 shadow host；shadow root 的命中测试也包含 light DOM 的遮罩，同样要跳过
+  while (el?.shadowRoot) {
+    const inner = firstPageElement(el.shadowRoot.elementsFromPoint(x, y))
+    if (!inner || inner === el) break
+    el = inner
+  }
+  return el
+}
+
+/** 渲染层级上的父元素：分配到 slot 的元素渲染在 slot 处，parentElement 指向 shadow host 会跳过 shadow root 里的元素 */
+function composedParent(el: Element): Element | null {
+  return el.assignedSlot ?? el.parentElement ?? ((el.getRootNode() as ShadowRoot).host ?? null)
 }
 
 /**
@@ -89,8 +103,7 @@ export function findScrollableAncestor(el: Element | null, vertical: boolean): E
   let cur = el
   while (cur && cur !== cur.ownerDocument.body && cur !== cur.ownerDocument.documentElement) {
     if (canScroll(cur, vertical)) return cur
-    // 分配到 slot 的元素渲染在 slot 所在位置，parentElement 指向 shadow host 会跳过 shadow root 里的滚动容器
-    cur = cur.assignedSlot ?? cur.parentElement ?? ((cur.getRootNode() as ShadowRoot).host ?? null)
+    cur = composedParent(cur)
   }
   return null
 }
@@ -99,6 +112,37 @@ export function findScrollableAncestor(el: Element | null, vertical: boolean): E
 export function describeScrollContainer(el: Element): string {
   const label = el.getAttribute('aria-label')
   return `<${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}>${label ? ` "${label}"` : ''}`
+}
+
+/**
+ * 元素在视口内实际可见的面积：边框盒与视口、以及各层 overflow 不为 visible 的祖先盒求交。
+ * getBoundingClientRect 不反映祖先裁剪，折叠成 0 宽高的抽屉里的容器仍报告完整尺寸。
+ * 不处理 position:fixed / absolute 脱离裁剪祖先的情况。
+ */
+function visibleArea(el: Element): number {
+  const r = el.getBoundingClientRect()
+  let left = Math.max(r.left, 0)
+  let top = Math.max(r.top, 0)
+  let right = Math.min(r.right, window.innerWidth)
+  let bottom = Math.min(r.bottom, window.innerHeight)
+  const { body, documentElement } = el.ownerDocument
+  for (let cur = composedParent(el); cur && cur !== body && cur !== documentElement; cur = composedParent(cur)) {
+    if (right <= left || bottom <= top) return 0
+    const style = (cur.ownerDocument.defaultView ?? window).getComputedStyle(cur)
+    const clipX = style.overflowX !== 'visible'
+    const clipY = style.overflowY !== 'visible'
+    if (!clipX && !clipY) continue
+    const c = cur.getBoundingClientRect()
+    if (clipX) {
+      left = Math.max(left, c.left)
+      right = Math.min(right, c.right)
+    }
+    if (clipY) {
+      top = Math.max(top, c.top)
+      bottom = Math.min(bottom, c.bottom)
+    }
+  }
+  return right > left && bottom > top ? (right - left) * (bottom - top) : 0
 }
 
 /** 视口内可见面积最大、能沿指定方向滚动的元素（含 shadow root 内）；中心点不在任何滚动容器内时的回落 */
@@ -111,10 +155,7 @@ export function findLargestScrollContainer(vertical: boolean): Element | null {
     if (!canScroll(el, vertical)) continue
     // visibility:hidden 的容器保留布局尺寸，按面积会排在可见面板前面
     if ((el.ownerDocument.defaultView ?? window).getComputedStyle(el).visibility === 'hidden') continue
-    const r = el.getBoundingClientRect()
-    const w = Math.min(r.right, window.innerWidth) - Math.max(r.left, 0)
-    const h = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0)
-    const area = w > 0 && h > 0 ? w * h : 0
+    const area = visibleArea(el)
     if (area > bestArea) {
       best = el
       bestArea = area

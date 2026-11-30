@@ -47,8 +47,8 @@ function canScroll(el: Element, vertical: boolean, allowHidden = false): boolean
 `overflow: hidden` 的元素脚本也能滚动，但行内截断文本（line-clamp、固定高度卡片）同样是 `overflow: hidden` 且内容超出（Chromium 158 实测：两者 `scrollHeight > clientHeight`，`scrollBy` 能改变 `scrollTop`）。自动查找只认 `auto` / `scroll` / `overlay`；`allowHidden` 只用于带 `index` 时的最后一步：祖先里没有可滚动元素、文档也不能沿该方向滚动，才滚动元素自身（轮播、自绘滚动条容器）。
 
 - `findScrollableAncestor(el, vertical)`：从 `el` 自身开始向上，下一步依次取 `assignedSlot`、`parentElement`、所在 shadow root 的 `host`；分配到 slot 的元素渲染在 slot 处，`parentElement` 指向 shadow host 会跳过 shadow root 里的滚动容器。到达 `body` / `html` 时返回 `null`，由调用方决定后续目标。
-- `pageElementFromPoint(x, y)`：取 `elementsFromPoint` 中第一个不在 SDK 操作遮罩（`#page-agent-runtime_simulator-mask`）和高亮层（`HIGHLIGHT_CONTAINER_ID`）内的元素。Agent 执行动作期间遮罩覆盖整个视口，`elementFromPoint` 会命中遮罩，导致视口中央找不到可滚动祖先。
-- `findLargestScrollContainer(vertical)`：用 `deepQuerySelectorAll` 遍历 `body` 下的元素（含 open shadow root），先用 `scrollHeight` / `clientHeight` 粗筛，再取计算样式，跳过 `visibility: hidden`（保留布局尺寸，按面积会排在可见面板前面），返回与视口交集面积最大的可滚动元素。
+- `pageElementFromPoint(x, y)`：取 `elementsFromPoint` 中第一个不在 SDK 操作遮罩（`#page-agent-runtime_simulator-mask`）和高亮层（`HIGHLIGHT_CONTAINER_ID`）内的元素。Agent 执行动作期间遮罩覆盖整个视口，`elementFromPoint` 会命中遮罩，导致视口中央找不到可滚动祖先。命中的元素有 open shadow root 时，用 `shadowRoot.elementsFromPoint` 逐层向下取里面的元素：文档级命中测试对 shadow root 内的节点只返回 host，shadow root 的命中测试结果也包含 light DOM 的遮罩，同样要跳过（Chromium 158 实测）。
+- `findLargestScrollContainer(vertical)`：用 `deepQuerySelectorAll` 遍历 `body` 下的元素（含 open shadow root），先用 `scrollHeight` / `clientHeight` 粗筛，再取计算样式，跳过 `visibility: hidden`（保留布局尺寸，按面积会排在可见面板前面），返回可见面积最大的可滚动元素。可见面积是边框盒与视口、以及沿 composed 父链各层 `overflow` 不为 `visible` 的祖先盒的交集：`getBoundingClientRect` 不反映祖先裁剪，折叠成 0 宽高的抽屉里的容器仍报告完整尺寸。
 
 ## 依赖变更
 
@@ -69,7 +69,8 @@ function canScroll(el: Element, vertical: boolean, allowHidden = false): boolean
 - 页面上有多个可滚动面板时，不带 `index` 只会滚动其中一个；结果文案注明了容器，Agent 可以改传其他面板内元素的编号。
 - 「文档能否滚动」按 `window` 的 `scrollY` 与文档高度判断；文档还能滚时行为与现状一致。文档高度取 `html` 与 `body` 的 `scrollHeight` 较大值，`html` 为 `overflow: hidden`、`body` 自身滚动的布局会被判定为文档能滚，不覆盖。
 - 带 `index` 指向 `overflow: hidden` 的元素、文档还能沿该方向滚动时，滚动 `window` 而不是该元素。
-- `elementsFromPoint` 对 shadow root 内的节点返回 shadow host；视口中央的元素完全在 shadow root 内时，从 host 向上查找，找不到时由按面积回落覆盖。
+- 可见面积只计算祖先的 `overflow` 裁剪，不处理 `position: fixed` / `absolute` 脱离裁剪祖先、`clip-path`、遮挡等情况。
+- 视口中央的元素在 closed shadow root 内时，取不到 shadow root，从 host 向上查找。
 
 ## 备选方案（未采用）
 
