@@ -238,6 +238,7 @@ describe('handleScroll - 内容在内部滚动容器里', () => {
   it('按面积回落时按祖先裁剪后的可见面积排序，跳过被 overflow:hidden 祖先完全裁掉的容器', async () => {
     // 折叠成 0×0 的宿主裁掉了 shadow root 里的大容器，但大容器自身的 getBoundingClientRect 仍是 800×600
     const collapsed = document.createElement('my-drawer')
+    collapsed.style.display = 'block'
     // jsdom 的计算样式不把 overflow 简写展开到 overflowX / overflowY，分别设置
     collapsed.style.overflowX = 'hidden'
     collapsed.style.overflowY = 'hidden'
@@ -256,6 +257,27 @@ describe('handleScroll - 内容在内部滚动容器里', () => {
     expect(visible.scrollTop).toBe(300)
     expect(clipped.scrollTop).toBe(0)
   })
+
+  it.each(['contents', 'inline'])(
+    '按面积回落时不按 display:%s 祖先的矩形裁剪，overflow 对它不生效',
+    async (display) => {
+      const wrapper = document.createElement('div')
+      wrapper.style.display = display
+      wrapper.style.overflowX = 'hidden'
+      wrapper.style.overflowY = 'hidden'
+      wrapper.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0)
+      const panel = makeScrollable(document.createElement('div'))
+      panel.getBoundingClientRect = () => new DOMRect(0, 0, 300, 100)
+      wrapper.append(panel)
+      const blank = document.createElement('p')
+      document.body.append(wrapper, blank)
+      document.elementsFromPoint = () => [blank]
+
+      await handleScroll({ down: true, pixels: 300 }, contextFor([]))
+
+      expect(panel.scrollTop).toBe(300)
+    }
+  )
 
   it('numPages 按实际滚动容器的可视高度换算', async () => {
     const box = makeScrollable(document.createElement('div'), { scrollHeight: 2000, clientHeight: 200 })

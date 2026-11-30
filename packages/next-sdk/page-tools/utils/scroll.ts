@@ -129,6 +129,8 @@ function visibleArea(el: Element): number {
   for (let cur = composedParent(el); cur && cur !== body && cur !== documentElement; cur = composedParent(cur)) {
     if (right <= left || bottom <= top) return 0
     const style = (cur.ownerDocument.defaultView ?? window).getComputedStyle(cur)
+    // overflow 不作用于不生成盒子（display:contents）和非替换行内盒（display:inline）的元素，它们的矩形不代表裁剪区域
+    if (style.display === 'contents' || style.display === 'inline') continue
     const clipX = style.overflowX !== 'visible'
     const clipY = style.overflowY !== 'visible'
     if (!clipX && !clipY) continue

@@ -48,7 +48,7 @@ function canScroll(el: Element, vertical: boolean, allowHidden = false): boolean
 
 - `findScrollableAncestor(el, vertical)`：从 `el` 自身开始向上，下一步依次取 `assignedSlot`、`parentElement`、所在 shadow root 的 `host`；分配到 slot 的元素渲染在 slot 处，`parentElement` 指向 shadow host 会跳过 shadow root 里的滚动容器。到达 `body` / `html` 时返回 `null`，由调用方决定后续目标。
 - `pageElementFromPoint(x, y)`：取 `elementsFromPoint` 中第一个不在 SDK 操作遮罩（`#page-agent-runtime_simulator-mask`）和高亮层（`HIGHLIGHT_CONTAINER_ID`）内的元素。Agent 执行动作期间遮罩覆盖整个视口，`elementFromPoint` 会命中遮罩，导致视口中央找不到可滚动祖先。命中的元素有 open shadow root 时，用 `shadowRoot.elementsFromPoint` 逐层向下取里面的元素：文档级命中测试对 shadow root 内的节点只返回 host，shadow root 的命中测试结果也包含 light DOM 的遮罩，同样要跳过（Chromium 158 实测）。
-- `findLargestScrollContainer(vertical)`：用 `deepQuerySelectorAll` 遍历 `body` 下的元素（含 open shadow root），先用 `scrollHeight` / `clientHeight` 粗筛，再取计算样式，跳过 `visibility: hidden`（保留布局尺寸，按面积会排在可见面板前面），返回可见面积最大的可滚动元素。可见面积是边框盒与视口、以及沿 composed 父链各层 `overflow` 不为 `visible` 的祖先盒的交集：`getBoundingClientRect` 不反映祖先裁剪，折叠成 0 宽高的抽屉里的容器仍报告完整尺寸。
+- `findLargestScrollContainer(vertical)`：用 `deepQuerySelectorAll` 遍历 `body` 下的元素（含 open shadow root），先用 `scrollHeight` / `clientHeight` 粗筛，再取计算样式，跳过 `visibility: hidden`（保留布局尺寸，按面积会排在可见面板前面），返回可见面积最大的可滚动元素。可见面积是边框盒与视口、以及沿 composed 父链各层 `overflow` 不为 `visible` 的祖先盒的交集：`getBoundingClientRect` 不反映祖先裁剪，折叠成 0 宽高的抽屉里的容器仍报告完整尺寸。`display: contents`（不生成盒子，矩形为 0×0）和 `display: inline` 的祖先跳过：`overflow` 对它们不生效，计算样式却仍报告 `hidden`（Chromium 158 实测，里面的容器可以命中）。
 
 ## 依赖变更
 
