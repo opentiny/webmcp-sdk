@@ -5,10 +5,11 @@
 默认说明拆成两个 Markdown 文件：`page-agent-prompt.md` 只保留工具契约，`page-agent-agent-rules.md` 存放自主 Agent 规则。新模块 `tool-description.ts` 导出两段文本，并根据注册选项计算最终说明：
 
 1. `promptMode` 决定默认说明：`'full'`（默认）为工具契约 + 自主 Agent 规则，`'toolOnly'` 只有工具契约。
-2. `description` 为字符串时整段替换默认说明；为函数时以默认说明与两段文本为参数，返回值作为说明。
-3. `enableExecuteJavascript` 为 `false` 时，在结果末尾追加禁用提示。
+2. 仅 `description === undefined` 时回退默认说明；`description` 为字符串时整段替换默认说明；为函数时以默认说明与两段文本为参数，返回值作为说明。
+3. 校验顺序：先校验 `options` 不能为 `null`/`undefined` 且须为对象（含可调用对象）或默认空对象，再执行回调（若为函数，宿主异常原样透传），随后校验结果必须为 `string`（`null` 与其他非字符串均抛出带 `[next-sdk]` 前缀的 `TypeError`），最后校验 `.trim()` 非空（为空或纯空白抛出带 `[next-sdk]` 前缀的 `TypeError`）。
+4. `enableExecuteJavascript` 为 `false` 时，在结果末尾追加禁用提示。
 
-说明只在注册时计算，且是注册的第一步：回调抛错或说明为空时直接抛出，此时尚未改动全局配置、也未注销已注册的工具。改说明要重新调用 `registerPageAgentTool`，这会同时重置页面快照缓存与 `#N` 分配器；宿主应在会话开始前确定说明。运行期切换 `enableExecuteJavascript` 不会更新已注册的说明。
+说明只在注册时计算，且是注册的第一步：上述任一异常或校验失败时直接抛出，此时尚未改动全局配置、也未注销已注册的工具。改说明要重新调用 `registerPageAgentTool`（页面中多次正常注册成功时，后一次注册的说明生效），这会同时重置页面快照缓存与 `#N` 分配器；宿主应在会话开始前确定说明。运行期 `setPageAgentToolConfig` 类型未定义说明选项且运行时不读取它们，运行期切换 `enableExecuteJavascript` 只影响执行、不会更新已注册的说明。
 
 ## 涉及模块 / 文件
 
@@ -67,13 +68,13 @@ export function resolvePageAgentToolDescription(
 | `resolvePageAgentToolDescription` | 新增导出 | 计算最终说明，供宿主预览或测试 |
 | 默认说明文本 | 修改 | 修正错误条款；`<browser_rules>` 中的策略条目移入自主 Agent 规则；`<intro>` 移入自主 Agent 规则；删除 `<input>` |
 | `inputSchema` 中 `action` 的描述 | 修改 | 改为「当前上下文没有有效 `#N` 时先调用 browserState 或 searchTree」 |
-| `setPageAgentToolConfig` | 不变 | 不接受说明选项；`resolvePatch` 只读取配置字段 |
+| `setPageAgentToolConfig` | 不变 | 类型未定义说明选项且运行时不读取它们；`resolvePatch` 只读取配置字段 |
 
 ## 默认文本的归属
 
 | 原段落 / 条目 | 新归属 |
 |---|---|
-| `## 角色`（改写，去掉「必须先调用 browserState」） | 工具契约 |
+| `## 角色`（改写，去掉「必须先调用 browserState」，限定需要 `#N` 的操作动作成功后返回页面状态） | 工具契约 |
 | `<intro>` | 自主 Agent 规则 |
 | `<input>` | 删除（工具调用中不存在这些结构） |
 | `<browser_state>`（删去「可交互元素总数」）、`<responseMode>`、`<browser_state_diff>` | 工具契约 |
@@ -86,7 +87,7 @@ export function resolvePageAgentToolDescription(
 ## 风险与兼容
 
 - 默认文本内容变化会影响不传新选项的宿主：删去的是错误或矛盾的条款，策略条目只移动位置、不删除。
-- 页面中多份 SDK 副本或页面自身晚于宿主调用 `registerPageAgentTool` 时，后注册者的说明生效（与配置的既有行为一致），宿主传入的 `promptMode` 会被覆盖。
+- 页面中多份 SDK 副本或页面自身晚于宿主调用 `registerPageAgentTool` 时，后一次正常注册成功者的说明生效（与配置的既有行为一致），宿主传入的 `promptMode` 会被覆盖。
 - `promptMode: 'toolOnly'` 去掉了重复上限、失败与结束条件；宿主需要在自己的系统提示或步数预算中提供对应约束。
 
 ## 备选方案

@@ -13,9 +13,10 @@ vi.mock('../../page-tools/page-agent-mask/SimulatorMask', () => ({
 }))
 
 import { zodToJsonSchema } from 'zod-to-json-schema'
+import { initializeBuiltinWebMCP } from '../../page-tools/initialize-builtin-WebMCP'
 import { registerPageAgentTool } from '../../page-tools/page-agent-tool'
 import { inputSchema } from '../../page-tools/schema'
-import { getPageAgentToolConfig } from '../../page-tools/tool-config'
+import { getPageAgentToolConfig, setPageAgentToolConfig } from '../../page-tools/tool-config'
 import {
   PAGE_AGENT_AGENT_RULES,
   PAGE_AGENT_TOOL_GUIDE,
@@ -32,6 +33,15 @@ function resetWindowGlobals() {
     }
     delete (window as any).__pageAgentToolAbortController
   }
+}
+
+function captureError(run: () => unknown): unknown {
+  try {
+    run()
+  } catch (err) {
+    return err
+  }
+  throw new Error('期望抛出异常，但未抛出')
 }
 
 async function registeredDescription(): Promise<string> {
@@ -92,11 +102,14 @@ describe('page-agent-tool 的说明', () => {
     expect(description).toContain('已经禁用 executeJavascript')
   })
 
-  it('说明选项不进入运行期配置', () => {
+  it('说明选项不进入运行期配置，且 setPageAgentToolConfig 忽略额外说明字段', async () => {
     registerPageAgentTool({ promptMode: 'toolOnly', description: 'x' })
+    setPageAgentToolConfig({ promptMode: 'full', description: 'y', enableHighlight: true } as any)
     const config = getPageAgentToolConfig() as unknown as Record<string, unknown>
     expect(config.promptMode).toBeUndefined()
     expect(config.description).toBeUndefined()
+    expect(config.enableHighlight).toBe(true)
+    expect(await registeredDescription()).toBe('x')
   })
 
   it('默认说明与 action 字段描述不含与工具行为不符的条款', () => {
@@ -163,5 +176,77 @@ describe('page-agent-tool 的说明', () => {
 
     expect(() => registerPageAgentTool({ description: '  ' })).toThrow()
     expect(await registeredDescription()).toBe(before)
+  })
+
+  it('页面中多次正常注册时，最后一次注册的说明生效（等待前一次完成）', async () => {
+    initializeBuiltinWebMCP()
+    const modelContext = (document as any).modelContext
+    const pendingRegistrations: Promise<unknown>[] = []
+    const originalRegisterTool = modelContext.registerTool
+    modelContext.registerTool = (tool: unknown, opts?: unknown) => {
+      const result = Promise.resolve(originalRegisterTool.call(modelContext, tool, opts))
+      pendingRegistrations.push(result)
+      return result
+    }
+
+    try {
+      registerPageAgentTool({ promptMode: 'toolOnly', enableExecuteJavascript: false })
+      await Promise.all(pendingRegistrations.splice(0))
+      expect(await registeredDescription()).toContain('已经禁用 executeJavascript')
+
+      registerPageAgentTool({ description: 'x' })
+      await Promise.all(pendingRegistrations.splice(0))
+      expect(await registeredDescription()).toBe('x')
+      expect(getPageAgentToolConfig().enableExecuteJavascript).toBe(true)
+    } finally {
+      modelContext.registerTool = originalRegisterTool
+    }
+  })
+
+  it('页面中同步连续注册时，最后一次注册的说明生效（含切回 full 与函数覆盖）', async () => {
+    registerPageAgentTool({ promptMode: 'toolOnly' })
+    registerPageAgentTool({
+      promptMode: 'full',
+      description: ({ defaultDescription }) => `${defaultDescription}\n第二次覆盖`
+    })
+
+    expect(await registeredDescription()).toBe(`${PAGE_AGENT_TOOL_GUIDE}${PAGE_AGENT_AGENT_RULES}\n第二次覆盖`)
+  })
+
+  it('复现：description 为 null、非字符串或带 trim 方法的非字符串对象时直接抛出 TypeError，且不注销旧工具或改动配置', async () => {
+    registerPageAgentTool({ promptMode: 'toolOnly', enableHighlight: true })
+    const before = await registeredDescription()
+
+    const invalidCases: Array<() => unknown> = [
+      () => registerPageAgentTool(null as any),
+      () => registerPageAgentTool(123 as any),
+      () => registerPageAgentTool({ description: null as any, enableHighlight: false }),
+      () => registerPageAgentTool({ description: 123 as any, enableHighlight: false }),
+      () => registerPageAgentTool({ description: () => undefined as any, enableHighlight: false }),
+      () => registerPageAgentTool({ description: () => null as any, enableHighlight: false }),
+      () => registerPageAgentTool({ description: () => ({ trim: () => '   ' }) as any, enableHighlight: false }),
+      () => registerPageAgentTool({ description: () => ({ trim: () => 'ok' }) as any, enableHighlight: false })
+    ]
+
+    for (const run of invalidCases) {
+      const error = captureError(run)
+      expect(error).toBeInstanceOf(TypeError)
+      expect((error as Error).message).toMatch(/\[next-sdk\]/)
+      expect(await registeredDescription()).toBe(before)
+      expect(getPageAgentToolConfig().enableHighlight).toBe(true)
+    }
+
+    const missingOptionsError = captureError(() => resolvePageAgentToolDescription(undefined as any, undefined))
+    expect(missingOptionsError).toBeInstanceOf(TypeError)
+    expect((missingOptionsError as Error).message).toMatch(/\[next-sdk\]/)
+
+    const callableOptions = Object.assign(() => {}, { description: '可调用对象说明' })
+    expect(resolvePageAgentToolDescription(callableOptions, undefined)).toBe('可调用对象说明')
+
+    const callbackNonStringError = captureError(() =>
+      resolvePageAgentToolDescription({ description: () => 42 as any }, undefined)
+    )
+    expect(callbackNonStringError).toBeInstanceOf(TypeError)
+    expect((callbackNonStringError as Error).message).toContain('必须是字符串')
   })
 })

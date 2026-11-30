@@ -86,13 +86,19 @@ function resolveShowCursor(kind: CursorKind, explicit?: boolean): boolean {
   return kind === 'pointer'
 }
 
-/** 在浏览器页面中注册 page-agent-tool, 用于页面的内容获取和操作，页面的动效 */
+/**
+ * 在浏览器页面中注册 `page-agent-tool`，提供页面无障碍树获取、元素操作与遮罩/光标控制。
+ *
+ * - 注册第一步即通过 {@link resolvePageAgentToolDescription} 解析工具说明；若 `options` 非法、`description` 回调抛错或结果为非字符串/空白，会立即抛出异常，不会改动运行期配置或注销已注册工具。
+ * - `promptMode` 与 `description` 仅在注册时生效，不进入运行期配置；成功重注册会替换旧工具（replace 语义）并重置页面快照缓存与 `#N` 引用映射。
+ * - 返回 {@link RegisteredPageAgentToolHandle} 句柄，提供 `showMask` / `hideMask` / `resetSession`。
+ */
 export function registerPageAgentTool(options: PageAgentToolOptions = {}): RegisteredPageAgentToolHandle {
-  // 先计算说明：宿主回调抛错或说明为空时直接抛出，此时尚未改动全局配置、也未注销已注册的工具。
+  // 先计算说明：宿主回调抛错或说明非法时直接抛出，此时尚未改动全局配置、也未注销已注册的工具。
   // replace 模式下生效值为 options 与默认配置合并后的结果
   const description = resolvePageAgentToolDescription(
     options,
-    options.enableExecuteJavascript ?? DEFAULT_PAGE_AGENT_TOOL_CONFIG.enableExecuteJavascript
+    options?.enableExecuteJavascript ?? DEFAULT_PAGE_AGENT_TOOL_CONFIG.enableExecuteJavascript
   )
 
   initializeBuiltinWebMCP()

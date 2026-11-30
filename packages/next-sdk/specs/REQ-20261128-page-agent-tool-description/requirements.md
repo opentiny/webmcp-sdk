@@ -6,9 +6,9 @@
 - 主责包：`packages/next-sdk`
 - 关联 Issue：无
 
-## 背景
+## 背景（变更前）
 
-`page-agent-tool` 的 `description` 是 `page-agent-prompt.md` 全文加上「已禁用 executeJavascript」提示。全文是为「自主页面 Agent」写的系统提示，混有两类内容：
+变更前，`page-agent-tool` 的 `description` 是 `page-agent-prompt.md` 全文加上「已禁用 executeJavascript」提示（仅在关闭 JS 时追加）。全文是为「自主页面 Agent」写的系统提示，混有两类内容：
 
 1. 工具契约：页面状态格式、`#N` 规则、`responseMode`、Diff 语义、错误码与恢复方式。
 2. 自主 Agent 的行为规则：人设（`<intro>`）、「你只能处理单页应用」「不要点击 `target=_blank` 链接」、失败哲学、反问用户、任务结束条件、验证码与登录策略等。
@@ -21,7 +21,7 @@
 - 「在执行页面操作之前，你必须先调用 browserState」与 `schema.ts` 中 `action` 的同义描述，和 `<responseMode>` 中「动作执行后自动返回 diff，无需再次调用 browserState」矛盾。
 - 参数名写为 `num_pages`，`inputSchema` 中为 `numPages`。
 - `<browser_state>` 列出「可交互元素总数」，返回的快照（`BrowserStateSnapshot`）没有该字段。
-- 「默认情况下，仅列出可见视口中的元素」与 `responseMode` 的「返回当前视口中完整的树」：无障碍树只过滤隐藏元素（`isHidden`）与配置排除的元素，不按视口裁剪。
+- 「默认情况下，仅列出可见视口中的元素」与 `responseMode` 的「返回当前视口中完整的树」：无障碍树不按视口裁剪，而是受隐藏元素（`isHidden`）、配置排除与无障碍树精简规则影响。
 - `numPages` 只对上下滚动生效，水平滚动按 `pixels`（默认 300）。
 
 ## 领域术语表
@@ -71,9 +71,9 @@
 4. 作为宿主，我关闭 `enableExecuteJavascript` 后覆盖了说明，以便说明与配置仍一致。
    - 验收：`enableExecuteJavascript` 为 `false` 时，无论是否覆盖，末尾都追加禁用提示；未传时按默认开启处理。
 5. 作为调用该工具的模型，我读到的说明与工具实际行为一致。
-   - 验收：默认说明与 `action` 字段描述不再要求「每次操作前必须先调用 browserState」，改为当前上下文没有有效 `#N` 时先调用 `browserState` 或 `searchTree`；参数名为 `numPages`；不再出现 `<agent_history>`、`<user_request>` 等不存在的结构、「可交互元素总数」与「仅列出可见视口中的元素」。
-6. 作为宿主，我的 `description` 回调出错时，页面上已注册的工具不受影响。
-   - 验收：回调抛错或说明正文为空时 `registerPageAgentTool` 抛出，已注册的 `page-agent-tool` 与运行期配置保持不变。
+   - 验收：默认说明与 `action` 字段描述不再要求「每次操作前必须先调用 browserState」，改为当前上下文没有有效 `#N` 时先调用 `browserState` 或 `searchTree`；明确需要 `#N` 的操作动作成功后自动返回页面状态（区别于 `clipboard` / `executeJavascript`）；参数名为 `numPages`；不再出现 `<agent_history>`、`<user_request>` 等不存在的结构、「可交互元素总数」与「仅列出可见视口中的元素」（改为说明页面树不按视口裁剪，仍受过滤与无障碍树精简规则影响）。
+6. 作为宿主，我的 `description` 参数或回调异常时，页面上已注册的工具不受影响。
+   - 验收：仅 `description === undefined` 回退默认说明；显式传入 `null`、其他非字符串、回调返回非字符串（含带 `trim` 方法的非字符串对象）、说明为空或纯空白、回调抛错，或传给 `resolvePageAgentToolDescription` 的 `options` 为 `null`/`undefined`/非对象且非函数时，在变更全局配置与注销旧工具之前直接抛出 `TypeError`（或宿主回调原异常），已注册的 `page-agent-tool` 与运行期配置保持不变。
 
 ## 非功能要求
 
