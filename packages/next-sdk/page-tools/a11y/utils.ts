@@ -177,6 +177,11 @@ export function collectDescendantText(el: Element, config?: ResolvedA11yConfig):
   return text.trim().replace(/\s+/g, ' ')
 }
 
+// 按 assignedElements 方法识别 <slot>，不用 instanceof：同源 iframe 内的节点属于另一个 realm
+function isSlotElement(node: Element): node is HTMLSlotElement {
+  return typeof (node as Partial<HTMLSlotElement>).assignedElements === 'function'
+}
+
 /**
  * 获取元素在 composed tree（组合树）中的有效子元素
  *
@@ -195,7 +200,7 @@ export function getComposedChildren(el: Element): Element[] {
   const source = el.shadowRoot ? el.shadowRoot.children : el.children
   const result: Element[] = []
   for (const node of Array.from(source)) {
-    if (node instanceof HTMLSlotElement) {
+    if (isSlotElement(node)) {
       const assigned = node.assignedElements({ flatten: true })
       // 有分配节点时用 slotted 内容；否则用 slot 的 fallback content
       result.push(...(assigned.length > 0 ? assigned : Array.from(node.children)))

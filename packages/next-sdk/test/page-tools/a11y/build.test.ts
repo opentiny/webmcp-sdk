@@ -883,3 +883,18 @@ function yamlHasDuplicateAccessibleName(lines: string[], name: string): boolean 
   const re = new RegExp(`"${escaped}"`)
   return lines.filter((l) => re.test(l)).length > 1
 }
+
+describe('buildA11yTree - Shadow DOM slot 分配内容', () => {
+  it('复现：同源 iframe 文档内 shadow host 的 slot 分配内容未进入无障碍树', () => {
+    const iframe = document.createElement('iframe')
+    document.body.appendChild(iframe)
+    const doc = iframe.contentDocument!
+    doc.body.innerHTML = '<div id="host"><input aria-label="用户名" value="iframe-user"></div>'
+    doc.getElementById('host')!.attachShadow({ mode: 'open' }).innerHTML = '<button>提交</button><slot></slot>'
+
+    const { yaml } = buildA11yTree(doc.body)
+
+    expect(yaml).toMatch(/button #\d+ "提交"/)
+    expect(yaml).toMatch(/textbox #\d+ \[value=\\"iframe-user\\"\] "用户名"/)
+  })
+})

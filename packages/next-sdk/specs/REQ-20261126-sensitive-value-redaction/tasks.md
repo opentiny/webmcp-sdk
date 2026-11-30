@@ -20,9 +20,12 @@
 - [x] Task 8: Prompt 与文档写明脱敏只按 `type` 与 `autocomplete` 识别
   - 产物：`packages/next-sdk/page-tools/page-agent-prompt.md`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`
 
+- [x] Task 9: `getComposedChildren` 改为按节点特征识别 `<slot>`，修复同源 iframe 内 shadow host 的分配内容不进入无障碍树；iframe 脱敏用例补充正向断言
+  - 产物：`packages/next-sdk/page-tools/a11y/utils.ts`、`packages/next-sdk/test/page-tools/a11y/build.test.ts`、`packages/next-sdk/test/page-tools/a11y/sensitive-values.test.ts`
+
 ## 依赖顺序
 
-1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
+1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9
 
 ## 验收命令
 

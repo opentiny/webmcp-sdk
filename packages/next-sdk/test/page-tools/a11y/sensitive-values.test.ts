@@ -334,6 +334,8 @@ describe('browserState 快照不输出敏感输入框的值', () => {
     shadow.innerHTML = '<button aria-labelledby="s" aria-label="确认">x</button><slot id="s"></slot>'
     const { yaml } = buildA11yTree(doc.body)
     expect(yaml).not.toContain('iframe-secret')
+    expect(yaml).toMatch(/button #\d+ "确认"/)
+    expect(yaml).toMatch(/textbox #\d+ \[value=\\"\[已脱敏\]\\"\]/)
   })
 
   it('复现：以敏感 select 或其 option 作为 buildA11yTree / searchA11yTree 的根 —— 不输出选项文本', () => {
