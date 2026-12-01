@@ -95,7 +95,7 @@ describe('handleFill - 禁用的输入框', () => {
 
     const res = await handleFill({ index: 0, text: '改写' }, contextFor(panel))
 
-    expect(res).toMatchObject({ isError: true })
+    expect(res).toMatchObject({ isError: true, content: [{ text: '填写结果: 元素 0 内的输入控件已禁用，不能填写' }] })
     expect(panel.querySelector('input')!.value).toBe('已锁定')
   })
 
@@ -153,7 +153,7 @@ describe('handleFill - 禁用的输入框', () => {
 
     const res = await handleFill({ index: 0, text: '改写' }, contextFor(el))
 
-    expect(res).toMatchObject({ isError: true })
+    expect(res).toMatchObject({ isError: true, content: [{ text: '填写结果: 元素 0 已禁用，不能填写' }] })
     expect(el.value).toBe('已锁定')
   })
 })

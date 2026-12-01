@@ -2,7 +2,7 @@
 
 ## 元信息
 
-- 状态：开发中
+- 状态：已交付
 - 主责包：`packages/next-sdk`
 - 关联 Issue：无
 - 依赖：[`REQ-20261126-scroll-inner-container`](../REQ-20261126-scroll-inner-container/)

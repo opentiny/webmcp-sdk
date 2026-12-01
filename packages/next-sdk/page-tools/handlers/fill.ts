@@ -21,8 +21,10 @@ export async function handleFill(args: any, ctx: ActionContext) {
   }
 
   // 编号可能指向容器（如滚动面板），上面会解析到其中的输入框；底层写入函数不检查禁用状态
-  if (isDisabledControl(targetEl))
-    return ctx.actionError(`${REF_ACTION_LABELS.fill}结果: 元素 ${args.index} 已禁用，不能填写`)
+  if (isDisabledControl(targetEl)) {
+    const subject = targetEl === el ? `元素 ${args.index} ` : `元素 ${args.index} 内的输入控件`
+    return ctx.actionError(`${REF_ACTION_LABELS.fill}结果: ${subject}已禁用，不能填写`)
+  }
 
   if (targetEl instanceof HTMLInputElement && targetEl.readOnly) {
     targetEl.value = args.text

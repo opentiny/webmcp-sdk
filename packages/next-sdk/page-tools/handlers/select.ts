@@ -25,8 +25,10 @@ export async function handleSelect(args: any, ctx: ActionContext) {
     return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 无法选择元素 ${args.index}，未找到对应的 <select> 元素`)
   }
 
-  if (isDisabledControl(targetSelect))
-    return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 元素 ${args.index} 已禁用，不能选择`)
+  if (isDisabledControl(targetSelect)) {
+    const subject = targetSelect === el ? `元素 ${args.index}` : `元素 ${args.index} 内的 <select>`
+    return ctx.actionError(`${REF_ACTION_LABELS.select}结果: ${subject} 已禁用，不能选择`)
+  }
 
   await selectOptionElement(targetSelect, args.text)
   // shadow DOM 内元素：补发 composed:true 的 change 事件
