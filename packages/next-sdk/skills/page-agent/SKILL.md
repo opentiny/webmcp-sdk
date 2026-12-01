@@ -68,7 +68,7 @@ import {
 - **scroll 目标**：带 `index` 时滚动该元素或其最近的可滚动祖先；不带 `index` 且文档不能滚动时，滚动视口中央所在的可滚动容器，再回落到可见面积最大的可滚动容器（`utils/scroll.ts` 的 `findScrollableAncestor` / `findLargestScrollContainer`）。见 [`REQ-20261126-scroll-inner-container`](../../specs/REQ-20261126-scroll-inner-container/)。
 - **可滚动区域编号**：`buildVNode` 为能原生滚动的元素分配 ref 并输出 `[scrollable="上方 x 屏，下方 y 屏"]`（`utils/scroll.ts` 的 `scrollContainerToken`）；`serializeVNode` 的唯一子节点合并跳过带 `scrollable` 的父节点或子节点。`fill` / `select` 写入前用 `utils/dom.ts` 的 `isDisabledControl` 拒绝禁用目标（编号可能指向滚动面板，handler 会解析到面板内的控件）。见 [`REQ-20261126-scrollable-container-ref`](../../specs/REQ-20261126-scrollable-container-ref/)。
 - **scroll 滚轮回落**：文档和容器都不能原生滚动、位移为 0 时，在目标元素上派发合成 `WheelEvent`（`utils/scroll.ts` 的 `dispatchWheel`），`dispatchWheel` 分别返回是否被 `preventDefault`、页面 DOM 是否有变化（观察 `body` 与所有 open shadow root，不计 SDK 遮罩与高亮层）；只拦截不变化时结果提示可能已到达边界。见 [`REQ-20261126-scroll-wheel-fallback`](../../specs/REQ-20261126-scroll-wheel-fallback/)。
-- **scroll 百分比**：`percent`（0–100）用 `scrollTo({ behavior: 'instant' })` 直接跳到可滚动范围的该比例处，位置没有变化时不等待 `scrollend`、结果说明已在目标位置；纵向结果附「位置 x%」；`percent` 模式不走滚轮回落。见 [`REQ-20261126-scroll-percent`](../../specs/REQ-20261126-scroll-percent/)。
+- **scroll 百分比**：`percent`（0–100）用 `scrollTo({ behavior: 'instant' })` 直接跳到可滚动范围的该比例处，位置没有变化时不等待 `scrollend`、结果说明已在目标位置；纵向结果附「位置 x%」；`percent` 模式不走滚轮回落。距离与目标位置都由 `getScrollInfo` 按视觉上下方向换算（`column-reverse` 等向上溢出容器的负 `scrollTop`；`window` 视口取 `scrollingElement` 不含滚动条的尺寸）。见 [`REQ-20261126-scroll-percent`](../../specs/REQ-20261126-scroll-percent/)。
 
 ## 测试落点
 

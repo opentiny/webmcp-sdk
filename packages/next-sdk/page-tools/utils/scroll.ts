@@ -1,6 +1,12 @@
 import { HIGHLIGHT_CONTAINER_ID } from '../page-agent-highlight'
 import { composedParent, deepQuerySelectorAll, waitForDomSettled } from './dom'
 
+/** 内容从底部开始排列、向上溢出：flex 主轴为 column-reverse，或横向排列且 wrap-reverse 让行从下往上换 */
+function overflowsUpward(style: CSSStyleDeclaration): boolean {
+  if (!/flex$/.test(style.display)) return false
+  return style.flexDirection === 'column-reverse' || (!style.flexDirection.startsWith('column') && style.flexWrap === 'wrap-reverse')
+}
+
 // ─── 辅助：获取滚动目标的当前位置信息（仿 page-agent getPageInfo）────────
 // 同时支持 window（文档滚动）和任意 Element（容器滚动）
 export function getScrollInfo(target: Window | Element = window) {
@@ -9,14 +15,17 @@ export function getScrollInfo(target: Window | Element = window) {
     const pageWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth)
     const scrollY = window.scrollY
     const scrollX = window.scrollX
-    const pixelsBelow = Math.max(0, pageHeight - (window.innerHeight + scrollY))
-    const pixelsRight = Math.max(0, pageWidth - (window.innerWidth + scrollX))
+    // innerHeight / innerWidth 含滚动条；scrollingElement（quirks 模式下为 body）的 client 尺寸是不含滚动条的视口
+    const viewHeight = document.scrollingElement?.clientHeight || window.innerHeight
+    const viewWidth = document.scrollingElement?.clientWidth || window.innerWidth
+    const pixelsBelow = Math.max(0, pageHeight - (viewHeight + scrollY))
+    const pixelsRight = Math.max(0, pageWidth - (viewWidth + scrollX))
     return {
       scrollY, scrollX,
       pixelsAbove: scrollY, pixelsBelow,
       pixelsLeft: scrollX, pixelsRight,
-      pagesAbove: window.innerHeight > 0 ? scrollY / window.innerHeight : 0,
-      pagesBelow: window.innerHeight > 0 ? pixelsBelow / window.innerHeight : 0,
+      pagesAbove: viewHeight > 0 ? scrollY / viewHeight : 0,
+      pagesBelow: viewHeight > 0 ? pixelsBelow / viewHeight : 0,
       atTop: scrollY <= 1,
       atBottom: pixelsBelow <= 1,
       atLeft: scrollX <= 1,
@@ -26,7 +35,13 @@ export function getScrollInfo(target: Window | Element = window) {
     const el = target as Element
     const scrollTop = el.scrollTop
     const scrollLeft = el.scrollLeft
-    const pixelsBelow = el.scrollHeight - el.clientHeight - scrollTop
+    const maxScrollTop = el.scrollHeight - el.clientHeight
+    // 向上溢出的容器（聊天窗口常用的 column-reverse）scrollTop 从 0（最底端）向负值增长，换算成到上边缘的距离。
+    // 按计算样式识别；其他来源（如纵向书写模式）离开初始位置后由 scrollTop < 0 识别
+    const upward =
+      scrollTop < 0 || (maxScrollTop > 0 && overflowsUpward((el.ownerDocument.defaultView ?? window).getComputedStyle(el)))
+    const pixelsAbove = upward ? maxScrollTop + scrollTop : scrollTop
+    const pixelsBelow = maxScrollTop - pixelsAbove
     const maxScrollLeft = el.scrollWidth - el.clientWidth
     // RTL 容器的 scrollLeft 从 0（最右端）向负值增长，换算成到左边缘的距离
     const rtl = maxScrollLeft > 0 && (el.ownerDocument.defaultView ?? window).getComputedStyle(el).direction === 'rtl'
@@ -34,11 +49,11 @@ export function getScrollInfo(target: Window | Element = window) {
     const pixelsRight = maxScrollLeft - pixelsLeft
     return {
       scrollY: scrollTop, scrollX: scrollLeft,
-      pixelsAbove: scrollTop, pixelsBelow: Math.max(0, pixelsBelow),
+      pixelsAbove: Math.max(0, pixelsAbove), pixelsBelow: Math.max(0, pixelsBelow),
       pixelsLeft: Math.max(0, pixelsLeft), pixelsRight: Math.max(0, pixelsRight),
-      pagesAbove: el.clientHeight > 0 ? scrollTop / el.clientHeight : 0,
+      pagesAbove: el.clientHeight > 0 ? Math.max(0, pixelsAbove) / el.clientHeight : 0,
       pagesBelow: el.clientHeight > 0 ? Math.max(0, pixelsBelow) / el.clientHeight : 0,
-      atTop: scrollTop <= 1,
+      atTop: pixelsAbove <= 1,
       atBottom: pixelsBelow <= 1,
       atLeft: pixelsLeft <= 1,
       atRight: pixelsRight <= 1,

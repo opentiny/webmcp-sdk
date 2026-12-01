@@ -24,7 +24,7 @@
 
 - `browserState` 快照中，能沿任一轴原生滚动的元素（不含 `body` / `html`）分配 `#N` 编号，并输出 `[scrollable="上方 x 屏，下方 y 屏"]`；只能水平滚动时输出「左侧 / 右侧」。「可滚动」的判定与 `scroll` 相同：该轴计算样式 `overflow` 为 `auto` / `scroll` / `overlay`，且内容超出可视区域。
 - 每个可滚动元素在快照中单独占一行，编号指向它自己，带它自己的 `scrollable` token。序列化的唯一子节点合并（父节点输出子节点的编号）不作用于可滚动的父节点或子节点。
-- RTL 容器的左侧 / 右侧屏数按物理方向计算；`scroll` 水平滚动时的左右边界判断同样按物理方向。
+- RTL 容器的左侧 / 右侧屏数按物理方向计算；`scroll` 水平滚动时的左右边界判断同样按物理方向。向上溢出的容器（如 `column-reverse`）的上方 / 下方屏数与上下边界同样按物理方向，见 [`REQ-20261126-scroll-percent`](../REQ-20261126-scroll-percent/design.md)。
 - 可滚动面板有编号后，`fill` / `select` 传面板编号会解析到面板内的控件。写入目标为原生禁用（含 disabled `<fieldset>` 内），或目标自身、渲染层级上的祖先（跨 shadow root）带 `aria-disabled="true"` 时，`fill` / `select` 返回错误，不写入。
 - `page-agent-prompt.md` 的 token 说明与 `schema.ts` 的 `scroll` 描述说明可以传该编号滚动。
 

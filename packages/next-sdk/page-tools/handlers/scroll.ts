@@ -71,14 +71,10 @@ export async function handleScroll(args: any, ctx: ActionContext) {
 
   if (percent !== undefined) {
     // 长列表的目标位置可能在几万像素之外，直接跳转，不播放平滑滚动动画。
-    // 不传 behavior 时按 auto 处理，会沿用目标 CSS 的 scroll-behavior: smooth
-    const range = scrollTarget === window
-      ? Math.max(document.documentElement.scrollHeight, document.body.scrollHeight) - window.innerHeight
-      : (scrollTarget as Element).scrollHeight - (scrollTarget as Element).clientHeight
-    scrollTarget.scrollTo({
-      top: Math.round((Math.min(100, Math.max(0, percent)) / 100) * Math.max(0, range)),
-      behavior: 'instant'
-    })
+    // 不传 behavior 时按 auto 处理，会沿用目标 CSS 的 scroll-behavior: smooth。
+    // 目标位置按到上边缘的距离换算，再折回 scrollTop：向上溢出的容器 scrollTop 取值范围是 [-范围, 0]
+    const offset = (Math.min(100, Math.max(0, percent)) / 100) * (before.pixelsAbove + before.pixelsBelow)
+    scrollTarget.scrollTo({ top: Math.round(before.scrollY + offset - before.pixelsAbove), behavior: 'instant' })
   } else if (args.right !== undefined) {
     const pixels = args.pixels ?? 300
     scrollTarget.scrollBy({ left: args.right ? pixels : -pixels, behavior: 'smooth' })

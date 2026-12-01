@@ -546,6 +546,75 @@ describe('handleScroll - percent 跳到指定位置', () => {
     expect(res.content[0].text).toContain('没有可按百分比定位的滚动区域')
   })
 
+  // 仿浏览器的 column-reverse 容器：scrollTop 从 0（视觉底部）向负值增长，范围 [-(scrollHeight - clientHeight), 0]
+  function makeReverseScrollable() {
+    const box = makeScrollable(document.createElement('div'))
+    box.style.display = 'flex'
+    box.style.flexDirection = 'column-reverse'
+    const clamp = (top: number) => Math.max(box.clientHeight - box.scrollHeight, Math.min(0, top))
+    const move = (top: number) => {
+      const prev = box.scrollTop
+      box.scrollTop = clamp(top)
+      if (box.scrollTop !== prev) queueMicrotask(() => box.dispatchEvent(new Event('scrollend')))
+    }
+    box.scrollBy = ((opts: ScrollToOptions) => move(box.scrollTop + (opts.top ?? 0))) as Element['scrollBy']
+    box.scrollTo = ((opts: ScrollToOptions) => move(opts.top ?? 0)) as Element['scrollTo']
+    const row = document.createElement('p')
+    box.append(row)
+    document.body.append(box)
+    return { box, row }
+  }
+
+  it('复现：聊天窗口为 column-reverse，从视觉底部向上滚 450px；步骤 scroll(down=false)；期望报位置 75%，不报已到达顶部', async () => {
+    const { row } = makeReverseScrollable()
+
+    const res = await handleScroll({ index: 0, down: false, pixels: 450 }, contextFor([row]))
+
+    // 范围 1800px，到视觉顶部还剩 1350px：1350 / 1800 = 75%
+    expect(res.content[0].text).toContain('垂直滚动 -450px')
+    expect(res.content[0].text).toContain('位置 75%')
+    expect(res.content[0].text).not.toContain('已到达顶部')
+  })
+
+  it('复现：聊天窗口为 column-reverse，停在视觉底部；步骤 scroll(percent=50)；期望跳到视觉中部 scrollTop=-900', async () => {
+    const { box, row } = makeReverseScrollable()
+
+    const res = await handleScroll({ index: 0, percent: 50 }, contextFor([row]))
+
+    expect(box.scrollTop).toBe(-900)
+    expect(res.content[0].text).toContain('垂直滚动 -900px')
+    expect(res.content[0].text).toContain('位置 50%')
+  })
+
+  it('复现：页面有 15px 高的横向滚动条；步骤 scroll(percent=100)；期望滚到文档真实底部', async () => {
+    // Chromium 158 实测：innerHeight 776 含横向滚动条，scrollingElement.clientHeight 761 不含；文档高 5000
+    const saved = (['innerHeight', 'scrollY', 'scrollTo'] as const).map(
+      (key) => [key, Object.getOwnPropertyDescriptor(window, key)] as const
+    )
+    const root = document.documentElement
+    Object.defineProperty(root, 'scrollHeight', { configurable: true, value: 5000 })
+    Object.defineProperty(root, 'clientHeight', { configurable: true, value: 761 })
+    Object.defineProperty(document, 'scrollingElement', { configurable: true, value: root })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 776 })
+    let scrollY = 0
+    Object.defineProperty(window, 'scrollY', { configurable: true, get: () => scrollY })
+    window.scrollTo = ((opts: ScrollToOptions) => {
+      const prev = scrollY
+      scrollY = Math.max(0, Math.min(5000 - 761, opts.top ?? 0))
+      if (scrollY !== prev) queueMicrotask(() => document.dispatchEvent(new Event('scrollend')))
+    }) as typeof window.scrollTo
+    try {
+      const res = await handleScroll({ percent: 100 }, contextFor([]))
+
+      expect(scrollY).toBe(5000 - 761)
+      expect(res.content[0].text).toContain('位置 100%')
+    } finally {
+      for (const [key, desc] of saved) if (desc) Object.defineProperty(window, key, desc)
+      for (const key of ['scrollHeight', 'clientHeight']) Reflect.deleteProperty(root, key)
+      Reflect.deleteProperty(document, 'scrollingElement')
+    }
+  })
+
   it('普通滚动的结果也附带当前位置的百分比', async () => {
     const box = makeScrollable(document.createElement('div'))
     const row = document.createElement('p')
