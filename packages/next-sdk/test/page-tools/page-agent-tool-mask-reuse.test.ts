@@ -8,7 +8,7 @@ function visibleMasks() {
   return document.querySelectorAll('.webmcp-page-agent-wrapper.visible')
 }
 
-/** SimulatorMask 构造时注入的样式标签 */
+/** SimulatorMask 首次 show() 时注入的样式标签 */
 function maskStyles() {
   return [...document.head.querySelectorAll('style')].filter((el) =>
     el.textContent?.includes('.webmcp-page-agent-wrapper')
@@ -66,8 +66,9 @@ describe('registerPageAgentTool - 重复注册时的遮罩实例', () => {
     expect(visibleMasks()).toHaveLength(1)
   })
 
-  it('复现：遮罩元素被移出文档后再次注册，先前句柄关不掉新遮罩 —— 步骤 注册 A，移除遮罩元素，注册 B，B.showMask()，A.hideMask()；期望 页面上没有可见遮罩，旧遮罩实例已释放', async () => {
+  it('复现：遮罩元素被移出文档后再次注册，先前句柄关不掉新遮罩 —— 步骤 注册 A 并 showMask() 挂载，移除遮罩元素，注册 B，B.showMask()，A.hideMask()；期望 页面上没有可见遮罩，旧遮罩实例已释放', async () => {
     const handleA = registerPageAgentTool({ removeMaskAfterToolCall: false })
+    await handleA.showMask()
     const detachedMask = window.__pageAgentSimulatorMask!
     const onDispose = vi.fn()
     detachedMask.addEventListener('dispose', onDispose)
@@ -84,21 +85,48 @@ describe('registerPageAgentTool - 重复注册时的遮罩实例', () => {
     expect(onDispose).toHaveBeenCalledTimes(1)
   })
 
-  it('复现：遮罩元素反复被移出文档后再次注册，head 中累积遮罩样式 —— 步骤 注册，移除遮罩元素，再注册，重复两次；期望 遮罩样式数量与首次注册后相同', () => {
-    registerPageAgentTool()
+  it('复现：遮罩元素反复被移出文档后再次注册，head 中累积遮罩样式 —— 步骤 注册并 showMask() 挂载，移除遮罩元素，再注册并 showMask()，重复两次；期望 遮罩样式数量与首次挂载后相同', async () => {
+    const handle = registerPageAgentTool()
+    await handle.showMask()
     const stylesAfterFirst = maskStyles().length
 
     for (let i = 0; i < 2; i++) {
       window.__pageAgentSimulatorMask!.wrapper.remove()
-      registerPageAgentTool()
+      const next = registerPageAgentTool()
+      await next.showMask()
     }
 
     expect(maskStyles()).toHaveLength(stylesAfterFirst)
   })
 
-  it('复现：重复调用 registerPageAgentTool 会在页面上留下多个遮罩元素 —— 步骤 连续注册两次；期望 页面上只有一个遮罩 wrapper', () => {
+  it('复现：调用 registerPageAgentTool 就往页面插入遮罩节点与样式 —— 步骤 注册但不调用 showMask()；期望 body 中无遮罩 wrapper、head 中无遮罩样式，首次 showMask() 后才出现且只有一个', async () => {
+    const handle = registerPageAgentTool()
+
+    expect(document.querySelectorAll('.webmcp-page-agent-wrapper')).toHaveLength(0)
+    expect(maskStyles()).toHaveLength(0)
+
+    await handle.showMask()
+
+    expect(document.querySelectorAll('.webmcp-page-agent-wrapper')).toHaveLength(1)
+    expect(maskStyles()).toHaveLength(1)
+  })
+
+  it('尚未 showMask 时重复注册复用同一遮罩实例，不释放重建', () => {
     registerPageAgentTool()
+    const first = window.__pageAgentSimulatorMask!
+    const onDispose = vi.fn()
+    first.addEventListener('dispose', onDispose)
+
     registerPageAgentTool()
+
+    expect(window.__pageAgentSimulatorMask).toBe(first)
+    expect(onDispose).not.toHaveBeenCalled()
+  })
+
+  it('复现：重复调用 registerPageAgentTool 会在页面上留下多个遮罩元素 —— 步骤 连续注册两次后 showMask()；期望 页面上只有一个遮罩 wrapper', async () => {
+    registerPageAgentTool()
+    const handle = registerPageAgentTool()
+    await handle.showMask()
 
     expect(document.querySelectorAll('.webmcp-page-agent-wrapper')).toHaveLength(1)
   })

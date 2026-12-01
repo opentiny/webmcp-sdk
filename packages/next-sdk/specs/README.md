@@ -20,6 +20,7 @@
 
 | Spec                                                                                      | 说明                                                                                                        |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [`REQ-20261201-mask-lazy-mount`](./REQ-20261201-mask-lazy-mount/)                         | SimulatorMask 首次 `show()` 才注入样式 / 插入 wrapper / 创建 Motion；注册不改动页面 DOM                       |
 | [`REQ-20261128-page-agent-tool-description`](./REQ-20261128-page-agent-tool-description/) | 工具说明拆为工具契约与自主 Agent 规则；注册选项 `promptMode` / `description`；修正与工具行为不符的条款      |
 | [`REQ-20261126-sensitive-value-redaction`](./REQ-20261126-sensitive-value-redaction/)     | `browserState` 对密码、验证码、银行卡输入框的值输出 `[已脱敏]`                                              |
 | [`REQ-20261126-scroll-inner-container`](./REQ-20261126-scroll-inner-container/)           | `scroll` 在文档不能滚动时滚动内部面板；带编号时滚动最近的可滚动祖先                                         |

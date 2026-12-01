@@ -18,7 +18,7 @@
 
 ## 遮罩实例复用（验收标准 3）
 
-`registerPageAgentTool` 通过 `acquireSimulatorMask()` 获取遮罩：`window.__pageAgentSimulatorMask` 存在且其 `wrapper` 仍在文档中时直接复用，否则对旧实例调用 `dispose()`（移除其 `window` 监听与注入的样式，并停止动画循环），再新建并写回。句柄方法在每次调用时读取 `window.__pageAgentSimulatorMask`，因此遮罩被替换后，先前句柄仍作用于当前实例。`SimulatorMask` 记录 `hide()` 的淡出定时器，`show()` 与 `dispose()` 会取消它，避免共用遮罩在淡出期间被重新显示后又被定时器隐藏。
+`registerPageAgentTool` 通过 `acquireSimulatorMask()` 获取遮罩：`window.__pageAgentSimulatorMask` 存在，且「尚未挂载（`mounted === false`，见 [REQ-20261201-mask-lazy-mount](../REQ-20261201-mask-lazy-mount/)）或其 `wrapper` 仍在文档中」时直接复用，否则对旧实例调用 `dispose()`（移除其 `window` 监听与注入的样式，并停止动画循环），再新建并写回。句柄方法在每次调用时读取 `window.__pageAgentSimulatorMask`，因此遮罩被替换后，先前句柄仍作用于当前实例。`SimulatorMask` 记录 `hide()` 的淡出定时器，`show()` 与 `dispose()` 会取消它，避免共用遮罩在淡出期间被重新显示后又被定时器隐藏。
 
 实例挂在 `window` 而不是模块作用域，是为了让页面中多份 SDK 副本（页面自身打包一份、宿主再注入一份）共用同一个遮罩。
 

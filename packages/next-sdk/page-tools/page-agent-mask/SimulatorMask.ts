@@ -81,6 +81,7 @@ export class SimulatorMask extends EventTarget {
   motion: Motion | null = null
 
   #disposed = false
+  #mounted = false
   #rafId?: number
   #cursorRafId?: number
   #hideTimer?: ReturnType<typeof setTimeout>
@@ -94,33 +95,19 @@ export class SimulatorMask extends EventTarget {
   #targetCursorX = 0
   #targetCursorY = 0
 
+  /** 样式与 wrapper 是否已插入文档；构造后为 false，第一次 show() 挂载后为 true */
+  get mounted(): boolean {
+    return this.#mounted
+  }
+
   constructor() {
     super()
-    // 注入样式，防止打包失败
+    // 只在内存中准备样式与 DOM；注入 head / 插入 body / 创建 Motion 推迟到第一次 show()
     this.#style.textContent = injectStyles
-    document.head.appendChild(this.#style)
     this.wrapper.id = 'page-agent-runtime_simulator-mask'
     this.wrapper.className = 'webmcp-page-agent-wrapper'
     this.wrapper.setAttribute('data-browser-use-ignore', 'true')
     this.wrapper.setAttribute('data-page-agent-ignore', 'true')
-
-    try {
-      const motion = new Motion({
-        mode: isPageDark() ? 'dark' : 'light',
-        styles: {
-          position: 'fixed',
-          inset: '0'
-        },
-        colors: ['rgb(65, 205, 252)', 'rgb(137, 237, 24)', 'rgb(254, 76, 70)', 'rgb(240, 36, 233)'],
-        borderWidth: 8, // 边框厚度（默认：8）
-        glowWidth: 60 // 发光效果宽度（默认：200）
-      })
-      this.motion = motion
-      this.wrapper.appendChild(motion.element)
-      motion.autoResize(this.wrapper)
-    } catch (e) {
-      console.warn('[SimulatorMask] Motion overlay unavailable:', e)
-    }
 
     const stopEvent = (e: Event) => {
       e.stopPropagation()
@@ -131,9 +118,6 @@ export class SimulatorMask extends EventTarget {
     )
     // Create AI cursor
     this.#createCursor()
-    // this.show()
-
-    document.body.appendChild(this.wrapper)
 
     // global events
     // @note Mask should be isolated from the rest of the code.
@@ -164,6 +148,36 @@ export class SimulatorMask extends EventTarget {
       window.removeEventListener('PageAgent::EnablePassThrough', enablePassThroughListener)
       window.removeEventListener('PageAgent::DisablePassThrough', disablePassThroughListener)
     })
+  }
+
+  /** 首次 show() 时挂载：注入样式、插入 wrapper、创建呼吸灯 Motion；幂等，后续调用为 no-op */
+  #mount() {
+    if (this.#mounted || this.#disposed) return
+
+    // 注入样式，防止打包失败
+    document.head.appendChild(this.#style)
+    document.body.appendChild(this.wrapper)
+
+    try {
+      const motion = new Motion({
+        mode: isPageDark() ? 'dark' : 'light',
+        styles: {
+          position: 'fixed',
+          inset: '0'
+        },
+        colors: ['rgb(65, 205, 252)', 'rgb(137, 237, 24)', 'rgb(254, 76, 70)', 'rgb(240, 36, 233)'],
+        borderWidth: 8, // 边框厚度（默认：8）
+        glowWidth: 60 // 发光效果宽度（默认：200）
+      })
+      this.motion = motion
+      this.wrapper.appendChild(motion.element)
+      motion.autoResize(this.wrapper)
+    } catch (e) {
+      console.warn('[SimulatorMask] Motion overlay unavailable:', e)
+    }
+
+    // 节点已挂载；Motion 创建失败不影响遮罩本身的显隐
+    this.#mounted = true
   }
 
   #createCursor() {
@@ -249,6 +263,8 @@ export class SimulatorMask extends EventTarget {
 
   show(options?: { showCursor?: boolean }) {
     if (this.#disposed) return
+    // 第一次 show 时才把样式 / wrapper 插入页面并创建 Motion
+    this.#mount()
     // 淡出期间重新显示时取消挂起的隐藏，否则定时器会在 shown 为 true 时移除 visible
     this.#clearHideTimer()
 
