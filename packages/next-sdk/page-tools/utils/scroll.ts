@@ -1,5 +1,5 @@
 import { HIGHLIGHT_CONTAINER_ID } from '../page-agent-highlight'
-import { deepQuerySelectorAll } from './dom'
+import { composedParent, deepQuerySelectorAll } from './dom'
 
 // ─── 辅助：获取滚动目标的当前位置信息（仿 page-agent getPageInfo）────────
 // 同时支持 window（文档滚动）和任意 Element（容器滚动）
@@ -27,16 +27,20 @@ export function getScrollInfo(target: Window | Element = window) {
     const scrollTop = el.scrollTop
     const scrollLeft = el.scrollLeft
     const pixelsBelow = el.scrollHeight - el.clientHeight - scrollTop
-    const pixelsRight = el.scrollWidth - el.clientWidth - scrollLeft
+    const maxScrollLeft = el.scrollWidth - el.clientWidth
+    // RTL 容器的 scrollLeft 从 0（最右端）向负值增长，换算成到左边缘的距离
+    const rtl = maxScrollLeft > 0 && (el.ownerDocument.defaultView ?? window).getComputedStyle(el).direction === 'rtl'
+    const pixelsLeft = rtl ? maxScrollLeft + scrollLeft : scrollLeft
+    const pixelsRight = maxScrollLeft - pixelsLeft
     return {
       scrollY: scrollTop, scrollX: scrollLeft,
       pixelsAbove: scrollTop, pixelsBelow: Math.max(0, pixelsBelow),
-      pixelsLeft: scrollLeft, pixelsRight: Math.max(0, pixelsRight),
+      pixelsLeft: Math.max(0, pixelsLeft), pixelsRight: Math.max(0, pixelsRight),
       pagesAbove: el.clientHeight > 0 ? scrollTop / el.clientHeight : 0,
       pagesBelow: el.clientHeight > 0 ? Math.max(0, pixelsBelow) / el.clientHeight : 0,
       atTop: scrollTop <= 1,
       atBottom: pixelsBelow <= 1,
-      atLeft: scrollLeft <= 1,
+      atLeft: pixelsLeft <= 1,
       atRight: pixelsRight <= 1,
     }
   }
@@ -66,11 +70,30 @@ export function waitForScrollEnd(target: Window | Element, timeout = 2000): Prom
  * 默认不算可滚动；只有调用方明确要滚动这个元素本身时才传 allowHidden。
  */
 export function canScroll(el: Element, vertical: boolean, allowHidden = false): boolean {
+  // 先比较尺寸再取计算样式：快照遍历每个元素都会调用，多数元素内容不超出
+  if (vertical ? el.scrollHeight <= el.clientHeight + 1 : el.scrollWidth <= el.clientWidth + 1) return false
   const view = el.ownerDocument.defaultView ?? window
   const style = view.getComputedStyle(el)
   const overflow = vertical ? style.overflowY : style.overflowX
-  if (!(allowHidden ? /^(auto|scroll|overlay|hidden)$/ : /^(auto|scroll|overlay)$/).test(overflow)) return false
-  return vertical ? el.scrollHeight > el.clientHeight + 1 : el.scrollWidth > el.clientWidth + 1
+  return (allowHidden ? /^(auto|scroll|overlay|hidden)$/ : /^(auto|scroll|overlay)$/).test(overflow)
+}
+
+/**
+ * 快照中可滚动区域的 token，如 `scrollable="上方 1.0 屏，下方 3.0 屏"`；不能滚动时返回 undefined。
+ * 文档本身的滚动位置由 scroll 结果报告，不在这里标出。
+ */
+export function scrollContainerToken(el: Element): string | undefined {
+  if (el === el.ownerDocument.body || el === el.ownerDocument.documentElement) return undefined
+  const vertical = canScroll(el, true)
+  if (!vertical && !canScroll(el, false)) return undefined
+  const info = getScrollInfo(el)
+  const parts = vertical
+    ? [`上方 ${info.pagesAbove.toFixed(1)} 屏`, `下方 ${info.pagesBelow.toFixed(1)} 屏`]
+    : [
+        `左侧 ${(el.clientWidth > 0 ? info.pixelsLeft / el.clientWidth : 0).toFixed(1)} 屏`,
+        `右侧 ${(el.clientWidth > 0 ? info.pixelsRight / el.clientWidth : 0).toFixed(1)} 屏`
+      ]
+  return `scrollable="${parts.join('，')}"`
 }
 
 // SDK 自己的操作遮罩与高亮层盖在页面最上层，命中测试要跳过它们
@@ -88,11 +111,6 @@ export function pageElementFromPoint(x: number, y: number): Element | null {
     el = inner
   }
   return el
-}
-
-/** 渲染层级上的父元素：分配到 slot 的元素渲染在 slot 处，parentElement 指向 shadow host 会跳过 shadow root 里的元素 */
-function composedParent(el: Element): Element | null {
-  return el.assignedSlot ?? el.parentElement ?? ((el.getRootNode() as ShadowRoot).host ?? null)
 }
 
 /**

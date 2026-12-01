@@ -86,3 +86,74 @@ describe('handleFill - 依赖 change / blur 的表单', () => {
     expect(await fillInShadowDom('input')).toEqual(['input', 'change', 'blur'])
   })
 })
+
+describe('handleFill - 禁用的输入框', () => {
+  it('复现：编号指向滚动面板，面板里只有一个 disabled 输入框；步骤 fill(面板)；期望返回错误，输入框的值不变', async () => {
+    const panel = document.createElement('div')
+    panel.innerHTML = '<p>备注</p><input disabled value="已锁定">'
+    document.body.append(panel)
+
+    const res = await handleFill({ index: 0, text: '改写' }, contextFor(panel))
+
+    expect(res).toMatchObject({ isError: true, content: [{ text: '填写结果: 元素 0 内的输入控件已禁用，不能填写' }] })
+    expect(panel.querySelector('input')!.value).toBe('已锁定')
+  })
+
+  // WAI-ARIA 1.2：aria-disabled 作用于元素自身及其所有可聚焦后代
+  it('复现：编号指向滚动面板，输入框位于 aria-disabled="true" 的容器里；步骤 fill(面板)；期望返回错误，输入框的值不变', async () => {
+    const panel = document.createElement('div')
+    panel.innerHTML = '<p>备注</p><div aria-disabled="true"><input value="已锁定"></div>'
+    document.body.append(panel)
+
+    const res = await handleFill({ index: 0, text: '改写' }, contextFor(panel))
+
+    expect(res).toMatchObject({ isError: true })
+    expect(panel.querySelector('input')!.value).toBe('已锁定')
+  })
+
+  // aria-disabled 的后代按渲染树计算，shadow root 里的输入框也是外层容器的后代
+  it('复现：编号指向自定义输入组件，输入框在它的 shadow root 里，组件位于 aria-disabled="true" 的容器里；步骤 fill(组件)；期望返回错误，输入框的值不变', async () => {
+    const group = document.createElement('div')
+    group.setAttribute('aria-disabled', 'true')
+    const host = document.createElement('div')
+    const input = document.createElement('input')
+    input.value = '已锁定'
+    host.attachShadow({ mode: 'open' }).append(input)
+    group.append(host)
+    document.body.append(group)
+
+    const res = await handleFill({ index: 0, text: '改写' }, contextFor(host))
+
+    expect(res).toMatchObject({ isError: true })
+    expect(input.value).toBe('已锁定')
+  })
+
+  it.each([
+    [
+      'disabled 的 textarea',
+      (el: HTMLTextAreaElement) => {
+        el.disabled = true
+      }
+    ],
+    ['aria-disabled 的 textarea', (el: HTMLTextAreaElement) => el.setAttribute('aria-disabled', 'true')],
+    [
+      'disabled fieldset 里的 textarea',
+      (el: HTMLTextAreaElement) => {
+        const fieldset = document.createElement('fieldset')
+        fieldset.disabled = true
+        document.body.append(fieldset)
+        fieldset.append(el)
+      }
+    ]
+  ])('复现：编号指向%s；步骤 fill；期望返回错误，值不变', async (_name, disable) => {
+    const el = document.createElement('textarea')
+    el.value = '已锁定'
+    document.body.append(el)
+    disable(el)
+
+    const res = await handleFill({ index: 0, text: '改写' }, contextFor(el))
+
+    expect(res).toMatchObject({ isError: true, content: [{ text: '填写结果: 元素 0 已禁用，不能填写' }] })
+    expect(el.value).toBe('已锁定')
+  })
+})

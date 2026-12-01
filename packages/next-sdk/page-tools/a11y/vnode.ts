@@ -19,6 +19,7 @@ import {
   hasOwnPointerCursor,
   extractTooltipText,
 } from './utils'
+import { scrollContainerToken } from '../utils/scroll'
 import {
   buildSensitiveTreeContext,
   isNameSourceTainted,
@@ -87,6 +88,9 @@ export function buildVNode(
     tokens.push(`tooltip="${tooltipText}"`)
   }
   const hasTooltip = tokens.some(t => t.startsWith('tooltip='))
+  // 可滚动区域分配编号，scroll 传该编号即可滚动它（后台面板、列表常没有名称和可交互角色）
+  const scrollToken = scrollContainerToken(el)
+  if (scrollToken) tokens.push(scrollToken)
 
   // 规则声明名优先于 AccName 内容汇总，保证 landmark 等布局节点输出稳定分区名；
   // 存在受污染引用或内嵌敏感控件时跳过直接调用 computeAccessibleName，避免 W3C Step 2E 读出 .value
@@ -205,7 +209,8 @@ export function buildVNode(
     // 禁用编辑宿主不得借 title/tooltip 拿到 ref，否则 fill 可定位 aria-disabled 编辑区。
     (hasTooltip && !(isDisabled && isEditingHost(el))) ||
     // 编辑宿主可 fill，即使显式 role 不是 textbox（如 combobox）也要暴露 ref
-    (!isDisabled && isEditingHost(el))
+    (!isDisabled && isEditingHost(el)) ||
+    !!scrollToken
 
   let ref: number | undefined
   if (interactive) {
@@ -522,6 +527,8 @@ function hasInteractiveDescendant(vnode: VNode): boolean {
   return vnode.children.some(c => c.ref !== undefined || hasInteractiveDescendant(c))
 }
 
+const isScrollContainerVNode = (v: VNode) => v.tokens.some((t) => t.startsWith('scrollable='))
+
 /**
  * 找到子树中恰好唯一一个有 ref 的节点，若有多个则返回 null。
  * 用于判断是否可将该子节点与父节点合并输出。
@@ -677,7 +684,10 @@ export function serializeVNode(
       singleChild &&
       singleChild.role === 'generic' &&
       !hasInteractiveDescendant(singleChild) &&
-      staticChildren.length === 0
+      staticChildren.length === 0 &&
+      // 合并行用子节点 ref、父节点 tokens：任一方是滚动容器时 scrollable 与编号会对应到不同元素
+      !isScrollContainerVNode(vnode) &&
+      !isScrollContainerVNode(singleChild)
     ) {
       const mergedName = outputName.trim() || singleChild.name.trim()
       // 合并输出时使用子节点 ref，避免 refMap 中的 #N 在 YAML 里丢失
