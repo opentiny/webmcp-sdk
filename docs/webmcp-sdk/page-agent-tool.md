@@ -121,6 +121,7 @@ registerPageAgentTool({
 
 `registerPageAgentTool` 返回 `{ showMask, hideMask, resetSession }`。遮罩（呼吸灯锁屏）与 AI 鼠标光标是两套视觉：
 
+- **懒挂载**：注册本身不改动页面 DOM。遮罩样式、全屏遮罩节点与呼吸灯动效在**第一次** `showMask()`（或首次执行工具动作展示遮罩）时才插入页面；此后重复 show/hide 复用同一节点，`hideMask()` 只隐藏、不移除节点。
 - **接管态**（宿主 `showMask()`、感知/滚动类 action）：默认只出呼吸灯，不出光标。
 - **操作类**（`click` / `fill` / `select` / `hover`）：步骤期间出光标；结束后若遮罩仍开着且 `cursorMode !== 'always'`，则自动收起光标。
 
