@@ -10,7 +10,7 @@
 | ------------------------------------------------- | -------------------------------------------- |
 | `packages/next-sdk/page-tools/schema.ts`          | 新增 `percent` 参数                          |
 | `packages/next-sdk/page-tools/handlers/scroll.ts` | 按百分比跳转；位置百分比；无滚动范围时的提示 |
-| `packages/next-sdk/page-tools/utils/scroll.ts`    | `getScrollInfo` 按视觉上下方向换算距离       |
+| `packages/next-sdk/page-tools/utils/scroll.ts`    | `getScrollInfo` 按视觉方向换算距离；`reversedScrollAxes` 判断滚动原点 |
 | `docs/webmcp-sdk/page-agent-tool.md`              | 用户文档                                     |
 | `packages/next-sdk/skills/page-agent/SKILL.md`    | 编码 Agent Skill                             |
 
@@ -18,7 +18,9 @@
 
 - 距离来自 `getScrollInfo`：`pixelsAbove` / `pixelsBelow` 是到视觉上边缘 / 下边缘的距离，可滚动范围 = 两者之和。
   - `window`：视口高度取 `document.scrollingElement.clientHeight`（不含滚动条；quirks 模式下 `scrollingElement` 为 `body`），取不到时用 `innerHeight`。`innerHeight` 含横向滚动条，按它计算时 `percent: 100` 会停在真实底部之上一个滚动条高度（Chromium 158 实测差 15px）。宽度同理。
-  - 容器：向上溢出时 `scrollTop` 从 0（视觉底部）向负值增长，取值 [−范围, 0]（Chromium 158 实测 `column-reverse` 与横向 `wrap-reverse` 均如此），`pixelsAbove = 范围 + scrollTop`。按计算样式识别（flex 容器的 `column-reverse`，或非 column 方向的 `wrap-reverse`），其他来源（如纵向书写模式）在 `scrollTop < 0` 时识别。`atTop` / `atBottom` / 屏数都按换算后的距离计算。
+  - 容器：滚动原点在视觉底端时 `scrollTop` 从 0 向负值增长，取值 [−范围, 0]，`pixelsAbove = 范围 + scrollTop`；原点在最右端时 `scrollLeft` 同理，`pixelsLeft = 范围 + scrollLeft`。`atTop` / `atBottom` / `atLeft` / `atRight` 与屏数都按换算后的距离计算。
+  - 原点由 `reversedScrollAxes` 按计算样式判断，只在内容超出时读取一次：行内方向在横排时从左往右、竖排时从上往下，`direction: rtl` 与 `writing-mode: sideways-lr` 各反转一次；块方向在横排时从上往下，`vertical-rl` / `sideways-rl` 从右往左，`vertical-lr` / `sideways-lr` 从左往右。flex 容器改用主轴（`row` 为行内方向、`column` 为块方向，`*-reverse` 反转）与交叉轴（另一方向，`wrap-reverse` 反转）。竖直方向的轴反向即原点在底端，水平方向的轴反向即原点在右端。Chromium 159 与 Firefox 148 实测 5 种书写模式 × 2 种 `direction` × 16 种布局（block、grid、各 flex 方向与换行组合）共 160 种组合全部与判断一致。
+  - `scrollTop` / `scrollLeft` 已为负值时直接按反向处理，覆盖计算样式之外的来源。
 - 目标 `scrollTop` = 当前 `scrollTop` +（范围 × `percent` / 100 − `pixelsAbove`），`percent` 先限制在 0–100。普通容器与 `window` 上等于范围 × `percent` / 100，向上溢出的容器上落在 [−范围, 0]。
 - 判定页面能否滚动：页面本身有纵向滚动范围（不同时处于顶部和底部）即可滚动，不区分方向。不带 `index` 时页面能滚动就滚动页面，否则按现有规则找视口中央或可见面积最大的可滚动容器；带 `index` 且没有可滚动祖先时，同样按这一判定决定是否改为滚动 `overflow: hidden` 的元素本身。
 - 提供 `percent` 时跳过 [`REQ-20261126-scroll-wheel-fallback`](../REQ-20261126-scroll-wheel-fallback/) 的合成滚轮回退：`percent` 没有方向和距离，无法换算成 `deltaY`。
@@ -37,7 +39,7 @@
 | ----------------------- | -------- | --------------------------- |
 | `scroll` 参数 `percent` | 新增     | 0–100，可选                 |
 | `scroll` 纵向结果       | 修改     | 位置信息末尾追加「位置 x%」 |
-| `getScrollInfo` 纵向距离 | 修改     | 向上溢出的容器按视觉方向换算；`window` 视口不含滚动条。`scrollable` 标注与 `scroll` 边界判断随之按视觉方向计算 |
+| `getScrollInfo` 距离 | 修改     | 滚动原点在底端 / 右端的容器按视觉方向换算上下、左右距离；`window` 视口不含滚动条。`scrollable` 标注与 `scroll` 边界判断随之按视觉方向计算 |
 
 ## 风险与兼容
 

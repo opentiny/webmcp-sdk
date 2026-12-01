@@ -8,13 +8,13 @@
 
 - `serializeVNode` 的唯一子节点合并输出子节点的编号和父节点的 tokens。父节点或子节点带 `scrollable` token 时不合并，否则编号与 `scrollable` 会对应到不同元素，或 `scrollable` 丢失。
 - `fill` / `select` 的编号指向容器时会用 `querySelector` 解析到容器内的控件，`@page-agent/page-controller` 的写入函数不检查禁用状态。两个 handler 在写入前用 `isDisabledControl` 检查最终目标：原生禁用，或目标自身、渲染层级上的祖先带 `aria-disabled="true"`（WAI-ARIA 1.2 规定 `aria-disabled` 作用于元素自身及其所有可聚焦后代）。向上查找用 `composedParent`，跨过 shadow root 与 slot。检查放在 handler 而不是分配编号处：面板本身未禁用，面板编号仍会解析到面板内的禁用控件。
-- `getScrollInfo` 的元素分支把 RTL 容器的 `scrollLeft`（从 0 向负值增长）换算成到左边缘的距离，`scrollContainerToken` 与 `handleScroll` 的左右边界判断共用该结果。
+- `getScrollInfo` 的元素分支把滚动原点在最右端的容器（如 RTL 容器）的 `scrollLeft`（从 0 向负值增长）换算成到左边缘的距离，`scrollContainerToken` 与 `handleScroll` 的左右边界判断共用该结果。原点判断见 [`REQ-20261126-scroll-percent`](../REQ-20261126-scroll-percent/design.md)。
 
 ## 涉及模块 / 文件
 
 | 路径                                                                  | 职责                                                                                    |
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `packages/next-sdk/page-tools/utils/scroll.ts`                        | `scrollContainerToken`；`canScroll` 改为先比较尺寸；`getScrollInfo` 按 RTL 换算左右距离 |
+| `packages/next-sdk/page-tools/utils/scroll.ts`                        | `scrollContainerToken`；`canScroll` 改为先比较尺寸；`getScrollInfo` 按物理方向换算左右距离 |
 | `packages/next-sdk/page-tools/a11y/vnode.ts`                          | 输出 token，可滚动元素分配编号；唯一子节点合并跳过可滚动元素                            |
 | `packages/next-sdk/page-tools/utils/dom.ts`                           | `isDisabledControl`；`composedParent`（从 `scroll.ts` 移入，两处共用）                  |
 | `packages/next-sdk/page-tools/handlers/fill.ts`、`handlers/select.ts` | 写入前拒绝禁用目标                                                                      |
@@ -38,8 +38,9 @@ function scrollContainerToken(el: Element): string | undefined {
 ```typescript
 // getScrollInfo 元素分支
 const maxScrollLeft = el.scrollWidth - el.clientWidth
-const rtl = maxScrollLeft > 0 && getComputedStyle(el).direction === 'rtl'
-const pixelsLeft = rtl ? maxScrollLeft + scrollLeft : scrollLeft
+// reversedScrollAxes 按书写模式、direction 与 flex 方向判断滚动原点是否在最右端
+const leftward = scrollLeft < 0 || (maxScrollLeft > 0 && reversedScrollAxes(getComputedStyle(el)).left)
+const pixelsLeft = leftward ? maxScrollLeft + scrollLeft : scrollLeft
 const pixelsRight = maxScrollLeft - pixelsLeft
 
 // fill / select 解析出最终写入目标后

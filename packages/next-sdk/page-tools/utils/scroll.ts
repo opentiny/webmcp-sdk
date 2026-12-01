@@ -1,10 +1,31 @@
 import { HIGHLIGHT_CONTAINER_ID } from '../page-agent-highlight'
 import { composedParent, deepQuerySelectorAll, waitForDomSettled } from './dom'
 
-/** 内容从底部开始排列、向上溢出：flex 主轴为 column-reverse，或横向排列且 wrap-reverse 让行从下往上换 */
-function overflowsUpward(style: CSSStyleDeclaration): boolean {
-  if (!/flex$/.test(style.display)) return false
-  return style.flexDirection === 'column-reverse' || (!style.flexDirection.startsWith('column') && style.flexWrap === 'wrap-reverse')
+/**
+ * 容器的滚动原点是否在视觉底端 / 最右端：是时 scrollTop / scrollLeft 从 0 向负值增长。
+ * 原点由行内方向与块方向的物理朝向决定；flex 容器改由主轴（*-reverse 反向）与交叉轴（wrap-reverse 反向）决定。
+ */
+function reversedScrollAxes(style: CSSStyleDeclaration): { up: boolean; left: boolean } {
+  const mode = style.writingMode
+  const verticalWriting = mode.startsWith('vertical') || mode.startsWith('sideways')
+  // 行内方向：横排从左往右、竖排从上往下，direction: rtl 与 sideways-lr 各反转一次
+  const inline = { vertical: verticalWriting, reversed: (style.direction === 'rtl') !== (mode === 'sideways-lr') }
+  // 块方向：横排从上往下；vertical-rl / sideways-rl 从右往左，vertical-lr / sideways-lr 从左往右
+  const block = { vertical: !verticalWriting, reversed: mode === 'vertical-rl' || mode === 'sideways-rl' }
+  let axes = [inline, block]
+  if (/flex$/.test(style.display)) {
+    const column = style.flexDirection.startsWith('column')
+    const main = column ? block : inline
+    const cross = column ? inline : block
+    axes = [
+      { vertical: main.vertical, reversed: main.reversed !== style.flexDirection.endsWith('-reverse') },
+      { vertical: cross.vertical, reversed: cross.reversed !== (style.flexWrap === 'wrap-reverse') }
+    ]
+  }
+  return {
+    up: axes.some((a) => a.vertical && a.reversed),
+    left: axes.some((a) => !a.vertical && a.reversed)
+  }
 }
 
 // ─── 辅助：获取滚动目标的当前位置信息（仿 page-agent getPageInfo）────────
@@ -36,16 +57,18 @@ export function getScrollInfo(target: Window | Element = window) {
     const scrollTop = el.scrollTop
     const scrollLeft = el.scrollLeft
     const maxScrollTop = el.scrollHeight - el.clientHeight
-    // 向上溢出的容器（聊天窗口常用的 column-reverse）scrollTop 从 0（最底端）向负值增长，换算成到上边缘的距离。
-    // 按计算样式识别；其他来源（如纵向书写模式）离开初始位置后由 scrollTop < 0 识别
-    const upward =
-      scrollTop < 0 || (maxScrollTop > 0 && overflowsUpward((el.ownerDocument.defaultView ?? window).getComputedStyle(el)))
+    const maxScrollLeft = el.scrollWidth - el.clientWidth
+    // 滚动原点在底端 / 右端的容器（聊天窗口的 column-reverse、RTL 横向条带等），scrollTop / scrollLeft 从 0 向负值增长，
+    // 换算成到上边缘 / 左边缘的距离。只在内容超出时读取计算样式；已出现负值时直接按反向处理
+    const reversed =
+      maxScrollTop > 0 || maxScrollLeft > 0
+        ? reversedScrollAxes((el.ownerDocument.defaultView ?? window).getComputedStyle(el))
+        : { up: false, left: false }
+    const upward = scrollTop < 0 || (maxScrollTop > 0 && reversed.up)
     const pixelsAbove = upward ? maxScrollTop + scrollTop : scrollTop
     const pixelsBelow = maxScrollTop - pixelsAbove
-    const maxScrollLeft = el.scrollWidth - el.clientWidth
-    // RTL 容器的 scrollLeft 从 0（最右端）向负值增长，换算成到左边缘的距离
-    const rtl = maxScrollLeft > 0 && (el.ownerDocument.defaultView ?? window).getComputedStyle(el).direction === 'rtl'
-    const pixelsLeft = rtl ? maxScrollLeft + scrollLeft : scrollLeft
+    const leftward = scrollLeft < 0 || (maxScrollLeft > 0 && reversed.left)
+    const pixelsLeft = leftward ? maxScrollLeft + scrollLeft : scrollLeft
     const pixelsRight = maxScrollLeft - pixelsLeft
     return {
       scrollY: scrollTop, scrollX: scrollLeft,

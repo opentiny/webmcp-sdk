@@ -320,6 +320,28 @@ describe('handleScroll - 内容在内部滚动容器里', () => {
     expect(strip.scrollLeft).toBe(0)
     expect(res.content[0].text).toContain('水平滚动 200px，已到达右边界')
   })
+
+  it('复现：LTR 页面里 flex-direction: row-reverse 的横向条带停在最右端；步骤 scroll(right=false, pixels=300)；期望不报已到达左边界', async () => {
+    const strip = document.createElement('div')
+    strip.style.overflowX = 'auto'
+    strip.style.display = 'flex'
+    strip.style.flexDirection = 'row-reverse'
+    Object.defineProperty(strip, 'scrollWidth', { configurable: true, value: 1000 })
+    Object.defineProperty(strip, 'clientWidth', { configurable: true, value: 200 })
+    Object.defineProperty(strip, 'scrollLeft', { configurable: true, writable: true, value: 0 })
+    // Chromium 159 / Firefox 148 实测：主轴从右往左时 scrollLeft 的取值范围是 [-800, 0]，0 为最右端
+    strip.scrollBy = function (this: HTMLElement, opts?: ScrollToOptions | number) {
+      const left = typeof opts === 'object' ? (opts.left ?? 0) : 0
+      this.scrollLeft = Math.max(-800, Math.min(0, this.scrollLeft + left))
+      queueMicrotask(() => this.dispatchEvent(new Event('scrollend')))
+    } as Element['scrollBy']
+    document.body.append(strip)
+
+    const res = await handleScroll({ index: 0, right: false, pixels: 300 }, contextFor([strip]))
+
+    expect(res.content[0].text).toContain('水平滚动 -300px')
+    expect(res.content[0].text).not.toContain('已到达左边界')
+  })
 })
 
 describe('handleScroll - 自行处理滚轮的区域', () => {
@@ -546,11 +568,10 @@ describe('handleScroll - percent 跳到指定位置', () => {
     expect(res.content[0].text).toContain('没有可按百分比定位的滚动区域')
   })
 
-  // 仿浏览器的 column-reverse 容器：scrollTop 从 0（视觉底部）向负值增长，范围 [-(scrollHeight - clientHeight), 0]
-  function makeReverseScrollable() {
+  // 仿浏览器的向上溢出容器（默认 column-reverse）：scrollTop 从 0（视觉底部）向负值增长，范围 [-(scrollHeight - clientHeight), 0]
+  function makeReverseScrollable(css: Partial<CSSStyleDeclaration> = { display: 'flex', flexDirection: 'column-reverse' }) {
     const box = makeScrollable(document.createElement('div'))
-    box.style.display = 'flex'
-    box.style.flexDirection = 'column-reverse'
+    Object.assign(box.style, css)
     const clamp = (top: number) => Math.max(box.clientHeight - box.scrollHeight, Math.min(0, top))
     const move = (top: number) => {
       const prev = box.scrollTop
@@ -583,6 +604,31 @@ describe('handleScroll - percent 跳到指定位置', () => {
 
     expect(box.scrollTop).toBe(-900)
     expect(res.content[0].text).toContain('垂直滚动 -900px')
+    expect(res.content[0].text).toContain('位置 50%')
+  })
+
+  it('复现：纵向书写模式且 direction: rtl 的容器停在视觉底部；步骤 scroll(percent=50)；期望跳到视觉中部 scrollTop=-900', async () => {
+    // Chromium 159 / Firefox 148 实测：纵向书写模式下行内轴竖直，rtl 让行内方向从下往上，scrollTop 取值 [-1800, 0]
+    const { box, row } = makeReverseScrollable({ writingMode: 'vertical-rl', direction: 'rtl' })
+
+    const res = await handleScroll({ index: 0, percent: 50 }, contextFor([row]))
+
+    expect(box.scrollTop).toBe(-900)
+    expect(res.content[0].text).toContain('位置 50%')
+  })
+
+  it('复现：纵向书写模式下 flex-wrap: wrap-reverse 的容器停在顶部；步骤 scroll(percent=50)；期望跳到 scrollTop=900，不误判为向上溢出', async () => {
+    // 纵向书写模式下 row 的交叉轴是水平方向，wrap-reverse 只反转水平方向，纵向仍从上往下，scrollTop 取值 [0, 1800]
+    const box = makeScrollable(document.createElement('div'))
+    Object.assign(box.style, { writingMode: 'vertical-rl', display: 'flex', flexWrap: 'wrap-reverse' })
+    stubScrollTo(box)
+    const row = document.createElement('p')
+    box.append(row)
+    document.body.append(box)
+
+    const res = await handleScroll({ index: 0, percent: 50 }, contextFor([row]))
+
+    expect(box.scrollTop).toBe(900)
     expect(res.content[0].text).toContain('位置 50%')
   })
 

@@ -99,7 +99,7 @@ registerPageAgentTool({
 
 `scroll` 的滚动目标：带 `index` 时滚动该元素；元素本身在该轴上不可滚动（`overflow` 不是 `auto` / `scroll` / `overlay`，或内容没有超出可视区域）时，滚动其最近的可滚动祖先（穿过 shadow root 与 slot）；祖先也不能滚动、文档也不能沿该方向滚动时，元素自身是 `overflow: hidden` 且内容超出的，滚动该元素。不带 `index` 时滚动文档，文档本身不能沿该方向滚动时（如 `body` 设为 `overflow: hidden`、内容在内部面板里滚动的后台布局），改为滚动视口中央所在的可滚动容器，找不到时取视口内可见面积最大的可滚动容器（包括 shadow root 内的容器，跳过 `visibility: hidden` 的容器）。滚动的不是文档或 `index` 元素本身时，结果文案注明容器（标签名、`id`、`aria-label`）。`numPages` 按实际滚动目标的可视高度换算。
 
-`browserState` 快照为能原生滚动的元素（不含 `body` / `html`）分配 `#N`，并输出 `[scrollable="上方 x 屏，下方 y 屏"]`（只能水平滚动时为左侧 / 右侧；RTL 容器按物理左右方向计算，`flex-direction: column-reverse` 等内容向上溢出的容器按物理上下方向计算）。没有名称的列表面板、侧栏也会出现在快照里，`scroll` 传它的编号即可滚动该区域。每个可滚动元素单独占一行、带自己的编号：嵌套的可滚动区域，以及外层只包着一个可滚动区域或可滚动区域只包着一个可点击元素时，都不合并为一行。
+`browserState` 快照为能原生滚动的元素（不含 `body` / `html`）分配 `#N`，并输出 `[scrollable="上方 x 屏，下方 y 屏"]`（只能水平滚动时为左侧 / 右侧；屏数按物理方向计算，RTL、`flex-direction: row-reverse` / `column-reverse`、`flex-wrap: wrap-reverse` 与纵向书写模式等滚动原点在底端或右端的容器同样适用）。没有名称的列表面板、侧栏也会出现在快照里，`scroll` 传它的编号即可滚动该区域。每个可滚动元素单独占一行、带自己的编号：嵌套的可滚动区域，以及外层只包着一个可滚动区域或可滚动区域只包着一个可点击元素时，都不合并为一行。
 
 文档和容器都不能沿该方向原生滚动、位移为 0 时，`scroll` 会在目标元素（带 `index` 时为该元素，否则为视口中央最上层的页面元素）上派发一次合成 `wheel` 事件，供页面脚本自行处理滚轮的区域（自绘列表、时间线、地图）使用。距离为 `pixels`，或 `numPages` × 最近的 `overflow: hidden` 祖先的可视高度。派发后页面 DOM 有变化（含 open shadow root 内，不含 SDK 遮罩与高亮层）时，结果说明派发位置、距离和「页面内容有变化」；DOM 没有变化但事件被 `preventDefault` 时，结果提示该区域可能已到达边界；两者都没有时保留边界提示并说明页面没有变化。合成事件的 `isTrusted` 为 `false`，检查该属性的页面不会响应。
 

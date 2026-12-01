@@ -21,7 +21,7 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   const mode = args.responseMode ?? 'diff'
   const percent: number | undefined = args.percent
   if (args.down === undefined && args.right === undefined && percent === undefined)
-    return ctx.errContent(`${REF_ACTION_LABELS.scroll}结果: 缺少滚动方向参数`)
+    return ctx.errContent(`${REF_ACTION_LABELS.scroll}结果: 缺少滚动参数，需要提供 down、right 或 percent`)
 
   // 确定滚动目标：有 index 时滚动该元素或其最近的可滚动祖先；没有 index 且文档本身不能沿该方向滚动时，
   // 改为滚动视口中央所在的可滚动容器（后台管理布局、聊天窗口常把 body 设为 overflow:hidden，内容在内部面板里滚动）
