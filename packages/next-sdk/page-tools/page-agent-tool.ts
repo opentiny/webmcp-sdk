@@ -65,12 +65,15 @@ declare global {
 
 /**
  * 重复注册时复用页面上已有的遮罩，使先前返回的句柄仍能控制当前显示的遮罩。
- * 遮罩懒挂载：尚未首次 show() 的实例（wrapper 未插入文档）同样复用；
+ * 遮罩懒挂载：尚未首次 show() 的实例（mounted === false，wrapper 未插入文档）同样复用；
  * 已挂载实例的元素被移出文档或实例已被 dispose 时，释放旧实例的全局监听与动画循环后重新创建。
+ * mounted 用严格 === false 判定：旧版本 SDK 副本的实例无该属性（undefined），
+ * 其 show() 不会重新插入 wrapper，不能按未挂载复用，仍按 wrapper 是否连接文档判定。
  */
 function acquireSimulatorMask(): SimulatorMask {
   const existing = window.__pageAgentSimulatorMask
-  if (existing && (!existing.mounted || existing.wrapper?.isConnected)) return existing
+  if (existing && !existing.disposed && (existing.mounted === false || existing.wrapper?.isConnected))
+    return existing
   existing?.dispose()
   const mask = new SimulatorMask()
   window.__pageAgentSimulatorMask = mask

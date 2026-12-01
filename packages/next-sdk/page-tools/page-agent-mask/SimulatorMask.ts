@@ -100,6 +100,11 @@ export class SimulatorMask extends EventTarget {
     return this.#mounted
   }
 
+  /** 是否已 dispose()；供 acquireSimulatorMask 复用判定排除已释放实例（#disposed 为私有） */
+  get disposed(): boolean {
+    return this.#disposed
+  }
+
   constructor() {
     super()
     // 只在内存中准备样式与 DOM；注入 head / 插入 body / 创建 Motion 推迟到第一次 show()

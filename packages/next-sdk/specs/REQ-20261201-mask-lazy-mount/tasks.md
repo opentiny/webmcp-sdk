@@ -17,10 +17,15 @@
   - 核对 `specs/REQ-20260903-mask-cursor-lifecycle/`：其「光标初始隐藏 / 帧回调构造时不启动」等描述在懒挂载后仍与实现一致，无需改动
 - [x] Task 4：回归验证
   - 命令：`pnpm -F @opentiny/next-sdk test`
+- [x] Task 5：PR #588 检视意见修复（复用判定两处缺陷）
+  - 输入：CodeRabbit 两条行级意见（`page-agent-tool.ts:73`）
+  - 产物：`SimulatorMask` 新增只读 `disposed`；复用条件改为 `existing && !existing.disposed && (existing.mounted === false || existing.wrapper?.isConnected)`（旧版本副本 `mounted === undefined` 不命中懒挂载分支；已 dispose 实例不复用）
+  - [x] 测试：`packages/next-sdk/test/page-tools/page-agent-tool-mask-reuse.test.ts` 新增两条中文「复现：」用例（旧副本 detached 实例不复用；未挂载 dispose 后重建可显示）；红绿验证：还原旧条件时两用例失败，修复后 22/22 通过
+  - [x] 文档：本 Spec requirements/design、`REQ-20260722-mask-handle/design.md`、`skills/page-agent/SKILL.md` 同步复用判定描述
 
 ## 依赖顺序
 
-1 → 2 → 3 → 4
+1 → 2 → 3 → 4 → 5
 
 ## 验收命令
 

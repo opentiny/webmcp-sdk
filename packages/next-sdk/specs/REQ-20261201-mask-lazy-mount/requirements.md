@@ -40,8 +40,8 @@
 
 - `SimulatorMask` 构造函数不再注入样式、不插入 wrapper、不创建 Motion。
 - 第一次 `show()` 时一次性完成挂载（样式 → wrapper → Motion），后续 `show()` / `hide()` 不重复挂载。
-- 新增公开只读属性 `mounted` 表示是否已挂载。
-- `acquireSimulatorMask()` 复用判定兼容「已存在但尚未挂载」的实例（不再仅看 `wrapper.isConnected`）。
+- 新增公开只读属性 `mounted` 表示是否已挂载、`disposed` 表示是否已释放。
+- `acquireSimulatorMask()` 复用判定兼容「已存在但尚未挂载」的实例（不再仅看 `wrapper.isConnected`），且排除已 dispose 的实例；对无 `mounted` 属性的旧版本 SDK 副本实例（`undefined`）不误判为未挂载，仍按 `wrapper.isConnected` 判定（PR #588 检视意见）。
 - 对应单元测试、既有 Spec / 用户文档 / Skill 的一致性回写。
 
 ### Out of Scope
@@ -60,12 +60,14 @@
    - 验收：多次 `show()` / `hide()` 后页面上仍只有一个 wrapper 与一份遮罩样式；`hide()` 后节点保留（仅去掉 `visible`），再次 `show()` 立即可见。
 4. 作为宿主，重复注册仍共用同一遮罩，先前句柄能控制当前遮罩（保持 REQ-20260722 验收 3）。
    - 验收：连续注册两次后 `window.__pageAgentSimulatorMask` 为同一实例；尚未 `show()` 时重复注册不新建实例；已挂载实例的 wrapper 被移出文档后再次注册，释放旧实例并新建。
-5. 作为宿主，`dispose()` 无论是否挂载过都能安全释放。
+   - 验收（PR #588 检视意见）：全局实例来自无 `mounted` 属性的旧版本副本且 wrapper 已脱离文档时，再次注册不复用该实例，释放后新建，新实例 `showMask()` 能正常显示。
+5. 作为宿主，`dispose()` 无论是否挂载过都能安全释放；已释放实例不会被后续注册复用。
    - 验收：未挂载即 `dispose()` 不抛错、不残留节点与 `window` 监听；已挂载则移除 wrapper 与本实例样式。
+   - 验收（PR #588 检视意见）：对未挂载实例 `dispose()` 后再次 `registerPageAgentTool()`，得到新实例且其 `showMask()` 能正常显示。
 
 ## 非功能要求
 
-- 公开 API 仅新增只读属性 `mounted`，不删除既有成员；`wrapper` 仍在构造后可访问（未连接文档）。
+- 公开 API 仅新增只读属性 `mounted` / `disposed`，不删除既有成员；`wrapper` 仍在构造后可访问（未连接文档）。
 - 首次 `show()` 的挂载在同步流程内完成，不引入额外异步等待。
 
 ## 完成定义

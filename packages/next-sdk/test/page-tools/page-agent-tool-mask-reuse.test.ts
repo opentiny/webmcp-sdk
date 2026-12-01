@@ -123,6 +123,39 @@ describe('registerPageAgentTool - 重复注册时的遮罩实例', () => {
     expect(onDispose).not.toHaveBeenCalled()
   })
 
+  it('复现：旧版本 SDK 副本的遮罩（无 mounted 属性）被移出文档后再次注册被误复用 —— 步骤 全局放入无 mounted/disposed 的旧实例且 wrapper 脱离文档，注册并 showMask()；期望 释放旧实例并新建，新遮罩可见（旧版 show 不会重新插入 wrapper）', async () => {
+    const legacyDispose = vi.fn()
+    const legacyMask = {
+      wrapper: document.createElement('div'),
+      shown: false,
+      show: vi.fn(),
+      hide: vi.fn(),
+      dispose: legacyDispose
+    }
+    // 旧版实例构造期已插入 wrapper；此处模拟其被宿主移出文档（未连接）
+    window.__pageAgentSimulatorMask = legacyMask as any
+
+    const handle = registerPageAgentTool({ removeMaskAfterToolCall: false })
+    await handle.showMask()
+
+    expect(legacyDispose).toHaveBeenCalledTimes(1)
+    expect(window.__pageAgentSimulatorMask).not.toBe(legacyMask)
+    expect(visibleMasks()).toHaveLength(1)
+  })
+
+  it('复现：未挂载遮罩被宿主 dispose 后再次注册仍复用已释放实例 —— 步骤 注册（不 showMask），dispose 全局实例，再注册并 showMask()；期望 得到新实例且遮罩可见', async () => {
+    registerPageAgentTool()
+    const disposedMask = window.__pageAgentSimulatorMask!
+    expect(disposedMask.mounted).toBe(false)
+    disposedMask.dispose()
+
+    const handle = registerPageAgentTool({ removeMaskAfterToolCall: false })
+    await handle.showMask()
+
+    expect(window.__pageAgentSimulatorMask).not.toBe(disposedMask)
+    expect(visibleMasks()).toHaveLength(1)
+  })
+
   it('复现：重复调用 registerPageAgentTool 会在页面上留下多个遮罩元素 —— 步骤 连续注册两次后 showMask()；期望 页面上只有一个遮罩 wrapper', async () => {
     registerPageAgentTool()
     const handle = registerPageAgentTool()

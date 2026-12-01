@@ -4,7 +4,7 @@
 
 把构造函数中的「挂载副作用」抽成私有 `#mount()`，构造时只在内存中组装 wrapper / cursor / 事件监听；第一次 `show()` 在 `#disposed` 检查之后、任何显隐逻辑之前调用 `#mount()`。`#mount()` 幂等：注入样式 → 插入 wrapper → 创建 Motion 并 `autoResize`。
 
-`acquireSimulatorMask()` 的复用判定由「wrapper 仍连接文档」放宽为「未挂载 或 wrapper 仍连接文档」，使尚未 show 的共用实例在重复注册时被复用而不是被 dispose 重建。
+`acquireSimulatorMask()` 的复用判定由「wrapper 仍连接文档」放宽为「未释放 且（未挂载 或 wrapper 仍连接文档）」，使尚未 show 的共用实例在重复注册时被复用而不是被 dispose 重建；已 dispose 的实例一律释放重建（PR #588 检视意见）。
 
 ## 涉及模块 / 文件
 
@@ -25,6 +25,7 @@ export class SimulatorMask extends EventTarget {
   wrapper: HTMLDivElement          // 构造后即存在；首次 show() 前不连接文档
   motion: Motion | null            // 首次 show() 前恒为 null
   get mounted(): boolean           // 新增：是否已把样式与 wrapper 插入文档
+  get disposed(): boolean          // 新增：是否已 dispose()（供复用判定读取，#disposed 为私有）
   show(options?: { showCursor?: boolean }): void  // 首次调用触发挂载
 }
 ```
@@ -39,9 +40,10 @@ export class SimulatorMask extends EventTarget {
 |---|---|---|
 | `SimulatorMask` 构造函数 | 修改 | 不再注入样式 / 插入 wrapper / 创建 Motion；仅组装内存 DOM 与监听 |
 | `SimulatorMask.mounted` | 新增 | 只读 getter，首次 `show()` 后为 `true` |
+| `SimulatorMask.disposed` | 新增 | 只读 getter，`dispose()` 后为 `true`；复用判定据此排除已释放实例 |
 | `SimulatorMask.show()` | 修改 | 首次调用先 `#mount()`（同步），其余显隐逻辑不变 |
 | `SimulatorMask.hide()` / `dispose()` | 不变 | `hide()` 仅去 `visible`，节点保留；`dispose()` 对未挂载实例同样安全（`remove()` 为 no-op） |
-| `acquireSimulatorMask()` | 修改 | 复用条件：`existing && (!existing.mounted || existing.wrapper.isConnected)` |
+| `acquireSimulatorMask()` | 修改 | 复用条件：`existing && !existing.disposed && (existing.mounted === false || existing.wrapper?.isConnected)` |
 
 ## 数据流 / 时序
 
@@ -80,8 +82,8 @@ sequenceDiagram
 ## 风险与兼容
 
 - **可观察差异（有意）**：注册后、首次 show 前，页面上不存在 `#page-agent-runtime_simulator-mask` 节点与遮罩样式；依赖「注册即存在该节点」的宿主代码需改为在 show 后查询。
-- 重复注册复用未挂载实例：旧句柄与新句柄操作同一实例，行为与已挂载复用一致。
-- 旧版本 SDK 副本写入 `window.__pageAgentSimulatorMask` 的实例没有 `mounted`（`undefined`，falsy）→ 判定走 `!existing.mounted` 分支被复用；其实例在构造期已挂载且 wrapper 连接文档时同样被复用，仅当其 wrapper 被移出文档时会被误判为未挂载而复用。跨副本共用本就要求各方为读写该全局的兼容版本（见 REQ-20260722），此边界不影响本版本副本间的行为。
+- 重复注册复用未挂载实例：旧句柄与新句柄操作同一实例，行为与已挂载复用一致；已 `dispose()` 的实例（含未挂载即 dispose）通过 `disposed` getter 排除，释放重建，避免复用到 `show()` 永久失效的实例（PR #588 检视意见 2）。
+- 旧版本 SDK 副本写入 `window.__pageAgentSimulatorMask` 的实例没有 `mounted` / `disposed`（均为 `undefined`）：`mounted` 用严格 `=== false` 判定，`undefined` 不命中懒挂载分支，回落到 `wrapper.isConnected`——旧实例 wrapper 脱离文档时被释放重建而不是被误复用（旧版 `show()` 不会重新插入 wrapper，复用即无法恢复显示，PR #588 检视意见 1）；`!existing.disposed` 对 `undefined` 为 `true`，不影响旧实例按连接状态复用。
 
 ## 备选方案
 
