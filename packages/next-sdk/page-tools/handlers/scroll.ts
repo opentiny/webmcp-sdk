@@ -1,6 +1,8 @@
 import {
   canScroll,
   describeScrollContainer,
+  dispatchWheel,
+  findClippingAncestor,
   findLargestScrollContainer,
   findScrollableAncestor,
   getScrollInfo,
@@ -22,9 +24,11 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   const pageCanMove = vertical ? (forward ? !page.atBottom : !page.atTop) : forward ? !page.atRight : !page.atLeft
   let scrollTarget: Element | Window = window
   let containerNote = ''
+  let indexEl: Element | null = null
   if (args.index !== undefined) {
     const resolved = await ctx.resolveRefOrError('scroll', args.index)
     if (!resolved.ok) return resolved.error
+    indexEl = resolved.el
     const ancestor = findScrollableAncestor(resolved.el, vertical)
     if (ancestor) {
       scrollTarget = ancestor
@@ -60,6 +64,27 @@ export async function handleScroll(args: any, ctx: ActionContext) {
 
   // 滚动后快照，计算实际位移
   const after = getScrollInfo(scrollTarget)
+
+  // 文档和容器都不能原生滚动：在目标元素（或视口中央的元素）上派发合成滚轮事件，供自行处理滚轮的区域使用
+  let wheelMsg = ''
+  let wheelNote = ''
+  if (scrollTarget === window && Math.abs(after.scrollY - before.scrollY) < 1 && Math.abs(after.scrollX - before.scrollX) < 1) {
+    const hit = indexEl ?? pageElementFromPoint(window.innerWidth / 2, window.innerHeight / 2)
+    if (hit) {
+      const clip = findClippingAncestor(hit, vertical)
+      const size = clip ? (vertical ? clip.clientHeight : clip.clientWidth) : vertical ? window.innerHeight : window.innerWidth
+      const amount = args.pixels ?? (vertical ? Math.round((args.numPages ?? 1) * size) : 300)
+      const delta = forward ? amount : -amount
+      const { prevented, mutated } = await dispatchWheel(hit, vertical ? { deltaY: delta } : { deltaX: delta })
+      // 命中的常是区域里的一行文字，同时写出所在的裁剪区域，便于模型定位
+      const where = clip && clip !== hit ? `${describeScrollContainer(clip)} 内的 ${describeScrollContainer(hit)}` : describeScrollContainer(hit)
+      const dispatched = `页面和容器都不能原生滚动，已向 ${where} 派发滚轮事件（${vertical ? 'deltaY' : 'deltaX'}=${delta}）`
+      const edge = vertical ? (forward ? '底部' : '顶部') : forward ? '右边界' : '左边界'
+      if (mutated) wheelMsg = `${dispatched}，页面内容有变化`
+      else if (prevented) wheelMsg = `${dispatched}，页面拦截了滚轮事件，但内容没有变化，该区域可能已到达${edge}`
+      else wheelNote = `；在${indexEl ? '该元素' : '视口中央的元素'}上派发滚轮事件后页面也没有变化`
+    }
+  }
   const deltaY = Math.round(after.scrollY - before.scrollY)
   const deltaX = Math.round(after.scrollX - before.scrollX)
   const isHorizontal = args.right !== undefined
@@ -90,7 +115,7 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   const posInfo = args.right !== undefined
     ? `当前水平滚动位置: scrollX=${Math.round(after.scrollX)}px，左侧 ${after.pagesAbove.toFixed(1)} 屏，右侧 ${after.pagesBelow.toFixed(1)} 屏`
     : `当前滚动位置: scrollY=${Math.round(after.scrollY)}px，上方 ${after.pagesAbove.toFixed(1)} 屏，下方 ${after.pagesBelow.toFixed(1)} 屏`
-  const scrollResult = `[滚动结果] ${scrollMsg}\n${posInfo}`
+  const scrollResult = wheelMsg ? `[滚动结果] ${wheelMsg}` : `[滚动结果] ${scrollMsg}${wheelNote}\n${posInfo}`
 
   const stateResult = await ctx.buildBrowserStateResponse(mode)
   stateResult.content[0].text = withStateFields(stateResult.content[0].text, { scrollResult })

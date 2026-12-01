@@ -321,3 +321,165 @@ describe('handleScroll - 内容在内部滚动容器里', () => {
     expect(res.content[0].text).toContain('水平滚动 200px，已到达右边界')
   })
 })
+
+describe('handleScroll - 自行处理滚轮的区域', () => {
+  it('页面与容器都不能原生滚动时，在视口中央的元素上派发滚轮事件，页面自绘的滚动区随之移动', async () => {
+    const timeline = document.createElement('div')
+    timeline.id = 'timeline'
+    timeline.style.overflowY = 'hidden'
+    Object.defineProperty(timeline, 'clientHeight', { configurable: true, value: 468 })
+    const row = document.createElement('p')
+    row.textContent = '请求 R-0001'
+    timeline.append(row)
+    let offset = 0
+    timeline.addEventListener('wheel', (e) => {
+      e.preventDefault()
+      offset += e.deltaY
+      row.textContent = `请求 R-${String(Math.floor(offset / 36) + 1).padStart(4, '0')}`
+    })
+    document.body.append(timeline)
+    document.elementsFromPoint = () => [row]
+
+    const res = await handleScroll({ down: true }, contextFor([]))
+
+    expect(row.textContent).toBe('请求 R-0014')
+    expect(res.content[0].text).toContain('已向 <div#timeline> 内的 <p> 派发滚轮事件（deltaY=468）')
+  })
+
+  it('派发滚轮事件后页面没有任何变化时如实说明', async () => {
+    const plain = document.createElement('p')
+    document.body.append(plain)
+    document.elementsFromPoint = () => [plain]
+
+    const res = await handleScroll({ down: true }, contextFor([]))
+
+    expect(res.content[0].text).toContain('已到达底部')
+    expect(res.content[0].text).toContain('派发滚轮事件后页面也没有变化')
+  })
+
+  it('视口中央最上层是 SDK 操作遮罩时，滚轮事件派发给遮罩下面的页面元素', async () => {
+    const timeline = document.createElement('div')
+    timeline.id = 'timeline'
+    timeline.style.overflowY = 'hidden'
+    Object.defineProperty(timeline, 'clientHeight', { configurable: true, value: 360 })
+    let moved = 0
+    timeline.addEventListener('wheel', (e) => {
+      e.preventDefault()
+      moved += e.deltaY
+    })
+    const mask = document.createElement('div')
+    mask.id = 'page-agent-runtime_simulator-mask'
+    const cursor = document.createElement('span')
+    mask.append(cursor)
+    // 遮罩自己的光标动画在派发期间也会改动 DOM，不能算作页面响应
+    mask.addEventListener('wheel', () => cursor.setAttribute('data-frame', '1'))
+    document.body.append(timeline, mask)
+    document.elementsFromPoint = () => [cursor, mask, timeline]
+
+    const res = await handleScroll({ down: true }, contextFor([]))
+
+    expect(moved).toBe(360)
+    expect(res.content[0].text).toContain('已向 <div#timeline> 派发滚轮事件')
+  })
+
+  it('带编号时在该元素上派发滚轮事件，距离按它最近的裁剪祖先换算', async () => {
+    const map = document.createElement('div')
+    map.id = 'map'
+    map.style.overflowY = 'hidden'
+    Object.defineProperty(map, 'clientHeight', { configurable: true, value: 300 })
+    const tile = document.createElement('span')
+    map.append(tile)
+    const deltas: number[] = []
+    map.addEventListener('wheel', (e) => {
+      e.preventDefault()
+      deltas.push(e.deltaY)
+    })
+    document.body.append(map)
+
+    const res = await handleScroll({ index: 0, down: false, numPages: 2 }, contextFor([tile]))
+
+    expect(deltas).toEqual([-600])
+    expect(res.content[0].text).toContain('已向 <div#map> 内的 <span> 派发滚轮事件（deltaY=-600）')
+  })
+  it('派发期间只有 SDK 遮罩自己的 DOM 有变化时，不算页面响应', async () => {
+    const plain = document.createElement('p')
+    const mask = document.createElement('div')
+    mask.id = 'page-agent-runtime_simulator-mask'
+    const cursor = document.createElement('span')
+    mask.append(cursor)
+    document.body.append(plain, mask)
+    // 模拟遮罩的光标动画：派发滚轮事件的同时改动遮罩内的节点
+    document.addEventListener('wheel', () => cursor.setAttribute('data-frame', '1'), { once: true })
+    document.elementsFromPoint = () => [cursor, mask, plain]
+
+    const res = await handleScroll({ down: true }, contextFor([]))
+
+    expect(res.content[0].text).not.toContain('页面内容有变化')
+    expect(res.content[0].text).toContain('派发滚轮事件后页面也没有变化')
+  })
+
+  it('复现：自绘列表已滚到末尾，滚轮处理仍调用 preventDefault 但不再更新内容；步骤 scroll(down)；期望提示可能已到达底部而不是报成功', async () => {
+    const timeline = document.createElement('div')
+    timeline.id = 'timeline'
+    timeline.style.overflowY = 'hidden'
+    Object.defineProperty(timeline, 'clientHeight', { configurable: true, value: 400 })
+    timeline.addEventListener('wheel', (e) => e.preventDefault())
+    document.body.append(timeline)
+    document.elementsFromPoint = () => [timeline]
+
+    const res = await handleScroll({ down: true }, contextFor([]))
+
+    expect(res.content[0].text).toContain(
+      '[滚动结果] 页面和容器都不能原生滚动，已向 <div#timeline> 派发滚轮事件（deltaY=400），页面拦截了滚轮事件，但内容没有变化，该区域可能已到达底部'
+    )
+    expect(res.content[0].text).not.toContain('页面内容有变化')
+  })
+
+  it('复现：等待期间另一个调用刷新、移除并重建高亮层；步骤 scroll(down)；期望不算页面响应', async () => {
+    const plain = document.createElement('p')
+    const highlight = document.createElement('div')
+    highlight.id = 'webmcpcli-highlight-container'
+    highlight.append(document.createElement('div'))
+    document.body.append(plain, highlight)
+    document.addEventListener(
+      'wheel',
+      () => {
+        // highlight() 清空已有高亮层；resetSession() 移除高亮层；下一次 highlight() 在 body 下重建
+        highlight.innerHTML = ''
+        highlight.remove()
+        const rebuilt = document.createElement('div')
+        rebuilt.id = 'webmcpcli-highlight-container'
+        document.body.append(rebuilt)
+      },
+      { once: true }
+    )
+    document.elementsFromPoint = () => [plain]
+
+    const res = await handleScroll({ down: true }, contextFor([]))
+
+    expect(res.content[0].text).toContain('派发滚轮事件后页面也没有变化')
+  })
+
+  it('复现：虚拟列表的行是 web component；步骤 scroll(index=列表) 且滚轮处理只更新各行 shadow DOM、不调用 preventDefault；期望报页面内容有变化', async () => {
+    const list = document.createElement('div')
+    list.id = 'virtual-list'
+    list.style.overflowY = 'hidden'
+    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 400 })
+    // 行元素复用不变，滚动时只改写每行 shadow root 里的文本
+    const labels = [1, 2, 3].map((n) => {
+      const row = document.createElement('log-row')
+      const label = document.createElement('span')
+      label.textContent = `第 ${n} 条`
+      row.attachShadow({ mode: 'open' }).append(label)
+      list.append(row)
+      return label
+    })
+    list.addEventListener('wheel', (e) => labels.forEach((label, i) => (label.textContent = `第 ${i + 1 + e.deltaY / 40} 条`)))
+    document.body.append(list)
+
+    const res = await handleScroll({ index: 0, down: true }, contextFor([list]))
+
+    expect(labels[0].textContent).toBe('第 11 条')
+    expect(res.content[0].text).toContain('页面内容有变化')
+  })
+})
