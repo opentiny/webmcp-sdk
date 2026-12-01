@@ -43,7 +43,7 @@ export class SimulatorMask extends EventTarget {
 | `SimulatorMask.disposed` | 新增 | 只读 getter，`dispose()` 后为 `true`；复用判定据此排除已释放实例 |
 | `SimulatorMask.show()` | 修改 | 首次调用先 `#mount()`（同步），其余显隐逻辑不变 |
 | `SimulatorMask.hide()` / `dispose()` | 不变 | `hide()` 仅去 `visible`，节点保留；`dispose()` 对未挂载实例同样安全（`remove()` 为 no-op） |
-| `acquireSimulatorMask()` | 修改 | 复用条件：`existing && !existing.disposed && (existing.mounted === false || existing.wrapper?.isConnected)` |
+| `acquireSimulatorMask()` | 修改 | 复用条件：`existing && !existing.disposed && (existing.mounted === false \|\| existing.wrapper?.isConnected)` |
 
 ## 数据流 / 时序
 
