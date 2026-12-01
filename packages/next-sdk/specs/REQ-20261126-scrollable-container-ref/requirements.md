@@ -25,7 +25,7 @@
 - `browserState` 快照中，能沿任一轴原生滚动的元素（不含 `body` / `html`）分配 `#N` 编号，并输出 `[scrollable="上方 x 屏，下方 y 屏"]`；只能水平滚动时输出「左侧 / 右侧」。「可滚动」的判定与 `scroll` 相同：该轴计算样式 `overflow` 为 `auto` / `scroll` / `overlay`，且内容超出可视区域。
 - 每个可滚动元素在快照中单独占一行，编号指向它自己，带它自己的 `scrollable` token。序列化的唯一子节点合并（父节点输出子节点的编号）不作用于可滚动的父节点或子节点。
 - RTL 容器的左侧 / 右侧屏数按物理方向计算；`scroll` 水平滚动时的左右边界判断同样按物理方向。
-- 可滚动面板有编号后，`fill` / `select` 传面板编号会解析到面板内的控件。写入目标为原生禁用（含 disabled `<fieldset>` 内）或 `aria-disabled="true"` 时，`fill` / `select` 返回错误，不写入。
+- 可滚动面板有编号后，`fill` / `select` 传面板编号会解析到面板内的控件。写入目标为原生禁用（含 disabled `<fieldset>` 内），或目标自身、渲染层级上的祖先（跨 shadow root）带 `aria-disabled="true"` 时，`fill` / `select` 返回错误，不写入。
 - `page-agent-prompt.md` 的 token 说明与 `schema.ts` 的 `scroll` 描述说明可以传该编号滚动。
 
 ### Out of Scope
@@ -43,7 +43,7 @@
 
 4. 嵌套的可滚动区域、可滚动区域只包着一个可点击元素、带 tooltip 的外层只包着一个可滚动区域时，每个可滚动区域的编号指向它自己，该行带它自己的 `scrollable`。
 5. RTL 容器（内容宽 1000、可视宽 200）`scrollLeft` 为 -200 时输出 `左侧 3.0 屏，右侧 1.0 屏`，为 0（初始位置，最右端）时输出 `左侧 4.0 屏，右侧 0.0 屏`；从该位置向右滚到 `scrollLeft` 为 0 时，`scroll` 结果注明已到达右边界。
-6. `fill` 的目标是 disabled、`aria-disabled`、disabled `<fieldset>` 内的 `textarea`，或编号指向的面板内只有 disabled 输入框时，返回错误且值不变；`select` 编号指向的面板内只有 disabled `<select>` 时，返回错误且选中项不变。
+6. `fill` 的目标是 disabled、`aria-disabled`、disabled `<fieldset>` 内的 `textarea`，或编号指向的面板内只有 disabled 输入框、输入框位于 `aria-disabled="true"` 容器里（含容器在 shadow root 外）时，返回错误且值不变；`select` 编号指向的面板内只有 disabled `<select>` 时，返回错误且选中项不变。
 
 ## 非功能要求
 

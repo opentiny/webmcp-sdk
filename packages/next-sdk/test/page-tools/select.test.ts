@@ -22,7 +22,7 @@ describe('handleSelect - 禁用的下拉框', () => {
 
     const res = await handleSelect({ index: 0, text: '华南' }, contextFor(panel))
 
-    expect(res.isError).toBe(true)
+    expect(res).toMatchObject({ isError: true })
     expect(panel.querySelector('select')!.value).toBe('华北')
   })
 

@@ -1,5 +1,5 @@
 import { HIGHLIGHT_CONTAINER_ID } from '../page-agent-highlight'
-import { deepQuerySelectorAll } from './dom'
+import { composedParent, deepQuerySelectorAll } from './dom'
 
 // ─── 辅助：获取滚动目标的当前位置信息（仿 page-agent getPageInfo）────────
 // 同时支持 window（文档滚动）和任意 Element（容器滚动）
@@ -111,11 +111,6 @@ export function pageElementFromPoint(x: number, y: number): Element | null {
     el = inner
   }
   return el
-}
-
-/** 渲染层级上的父元素：分配到 slot 的元素渲染在 slot 处，parentElement 指向 shadow host 会跳过 shadow root 里的元素 */
-function composedParent(el: Element): Element | null {
-  return el.assignedSlot ?? el.parentElement ?? ((el.getRootNode() as ShadowRoot).host ?? null)
 }
 
 /**

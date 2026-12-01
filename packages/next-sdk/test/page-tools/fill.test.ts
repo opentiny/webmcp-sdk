@@ -95,8 +95,37 @@ describe('handleFill - 禁用的输入框', () => {
 
     const res = await handleFill({ index: 0, text: '改写' }, contextFor(panel))
 
-    expect(res.isError).toBe(true)
+    expect(res).toMatchObject({ isError: true })
     expect(panel.querySelector('input')!.value).toBe('已锁定')
+  })
+
+  // WAI-ARIA 1.2：aria-disabled 作用于元素自身及其所有可聚焦后代
+  it('复现：编号指向滚动面板，输入框位于 aria-disabled="true" 的容器里；步骤 fill(面板)；期望返回错误，输入框的值不变', async () => {
+    const panel = document.createElement('div')
+    panel.innerHTML = '<p>备注</p><div aria-disabled="true"><input value="已锁定"></div>'
+    document.body.append(panel)
+
+    const res = await handleFill({ index: 0, text: '改写' }, contextFor(panel))
+
+    expect(res).toMatchObject({ isError: true })
+    expect(panel.querySelector('input')!.value).toBe('已锁定')
+  })
+
+  // aria-disabled 的后代按渲染树计算，shadow root 里的输入框也是外层容器的后代
+  it('复现：编号指向自定义输入组件，输入框在它的 shadow root 里，组件位于 aria-disabled="true" 的容器里；步骤 fill(组件)；期望返回错误，输入框的值不变', async () => {
+    const group = document.createElement('div')
+    group.setAttribute('aria-disabled', 'true')
+    const host = document.createElement('div')
+    const input = document.createElement('input')
+    input.value = '已锁定'
+    host.attachShadow({ mode: 'open' }).append(input)
+    group.append(host)
+    document.body.append(group)
+
+    const res = await handleFill({ index: 0, text: '改写' }, contextFor(host))
+
+    expect(res).toMatchObject({ isError: true })
+    expect(input.value).toBe('已锁定')
   })
 
   it.each([
@@ -124,7 +153,7 @@ describe('handleFill - 禁用的输入框', () => {
 
     const res = await handleFill({ index: 0, text: '改写' }, contextFor(el))
 
-    expect(res.isError).toBe(true)
+    expect(res).toMatchObject({ isError: true })
     expect(el.value).toBe('已锁定')
   })
 })

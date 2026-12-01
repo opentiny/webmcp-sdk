@@ -16,9 +16,21 @@ export function dispatchComposedEvents(el: Element, ...types: string[]) {
   }
 }
 
-/** 原生禁用（含 disabled fieldset 内的控件）或 aria-disabled 的表单控件 / 编辑宿主，fill、select 不得写入 */
+/** 渲染层级上的父元素：分配到 slot 的元素渲染在 slot 处，parentElement 指向 shadow host 会跳过 shadow root 里的元素 */
+export function composedParent(el: Element): Element | null {
+  return el.assignedSlot ?? el.parentElement ?? ((el.getRootNode() as ShadowRoot).host ?? null)
+}
+
+/**
+ * 原生禁用（含 disabled fieldset 内的控件），或自身、渲染层级上的祖先带 aria-disabled="true" 的表单控件 / 编辑宿主，
+ * fill、select 不得写入。WAI-ARIA 1.2：aria-disabled 作用于元素自身及其所有可聚焦后代；closest 不跨 shadow root。
+ */
 export function isDisabledControl(el: Element): boolean {
-  return el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true'
+  if (el.matches(':disabled')) return true
+  for (let cur: Element | null = el; cur; cur = composedParent(cur)) {
+    if (cur.getAttribute('aria-disabled') === 'true') return true
+  }
+  return false
 }
 
 // ─── 辅助：穿透 Shadow DOM 的查询 ─────────────────────────────────────────

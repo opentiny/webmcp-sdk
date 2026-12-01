@@ -15,6 +15,9 @@
 - [x] Task 5: `fill` / `select` 写入前拒绝禁用目标
   - 产物：`packages/next-sdk/page-tools/utils/dom.ts`、`packages/next-sdk/page-tools/handlers/fill.ts`、`packages/next-sdk/page-tools/handlers/select.ts`
   - [x] 测试：`packages/next-sdk/test/page-tools/fill.test.ts`、`packages/next-sdk/test/page-tools/select.test.ts`
+- [x] Task 8: `isDisabledControl` 沿渲染层级检查祖先的 `aria-disabled`；`composedParent` 移入 `utils/dom.ts`
+  - 产物：`packages/next-sdk/page-tools/utils/dom.ts`、`packages/next-sdk/page-tools/utils/scroll.ts`
+  - [x] 测试：`packages/next-sdk/test/page-tools/fill.test.ts`（面板内控件位于 `aria-disabled` 容器里；shadow root 内控件的宿主位于 `aria-disabled` 容器里）
 - [x] Task 6: `getScrollInfo` 按 RTL 换算左右距离
   - 产物：`packages/next-sdk/page-tools/utils/scroll.ts`
   - [x] 测试：`packages/next-sdk/test/page-tools/a11y/scroll-container.test.ts`（token，`scrollLeft` 为 -200 与 0）、`packages/next-sdk/test/page-tools/scroll.test.ts`（右边界）
@@ -23,7 +26,7 @@
 
 ## 依赖顺序
 
-1 → 2 → 3 → 4 / 5 / 6 → 7
+1 → 2 → 3 → 4 / 5 / 6 → 7 → 8
 
 ## 验收命令
 
