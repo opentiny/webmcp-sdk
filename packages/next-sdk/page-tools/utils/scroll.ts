@@ -1,6 +1,33 @@
 import { HIGHLIGHT_CONTAINER_ID } from '../page-agent-highlight'
 import { composedParent, deepQuerySelectorAll, waitForDomSettled } from './dom'
 
+/**
+ * 容器的滚动原点是否在视觉底端 / 最右端：是时 scrollTop / scrollLeft 从 0 向负值增长。
+ * 原点由行内方向与块方向的物理朝向决定；flex 容器改由主轴（*-reverse 反向）与交叉轴（wrap-reverse 反向）决定。
+ */
+function reversedScrollAxes(style: CSSStyleDeclaration): { up: boolean; left: boolean } {
+  const mode = style.writingMode
+  const verticalWriting = mode.startsWith('vertical') || mode.startsWith('sideways')
+  // 行内方向：横排从左往右、竖排从上往下，direction: rtl 与 sideways-lr 各反转一次
+  const inline = { vertical: verticalWriting, reversed: (style.direction === 'rtl') !== (mode === 'sideways-lr') }
+  // 块方向：横排从上往下；vertical-rl / sideways-rl 从右往左，vertical-lr / sideways-lr 从左往右
+  const block = { vertical: !verticalWriting, reversed: mode === 'vertical-rl' || mode === 'sideways-rl' }
+  let axes = [inline, block]
+  if (/flex$/.test(style.display)) {
+    const column = style.flexDirection.startsWith('column')
+    const main = column ? block : inline
+    const cross = column ? inline : block
+    axes = [
+      { vertical: main.vertical, reversed: main.reversed !== style.flexDirection.endsWith('-reverse') },
+      { vertical: cross.vertical, reversed: cross.reversed !== (style.flexWrap === 'wrap-reverse') }
+    ]
+  }
+  return {
+    up: axes.some((a) => a.vertical && a.reversed),
+    left: axes.some((a) => !a.vertical && a.reversed)
+  }
+}
+
 // ─── 辅助：获取滚动目标的当前位置信息（仿 page-agent getPageInfo）────────
 // 同时支持 window（文档滚动）和任意 Element（容器滚动）
 export function getScrollInfo(target: Window | Element = window) {
@@ -9,14 +36,17 @@ export function getScrollInfo(target: Window | Element = window) {
     const pageWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth)
     const scrollY = window.scrollY
     const scrollX = window.scrollX
-    const pixelsBelow = Math.max(0, pageHeight - (window.innerHeight + scrollY))
-    const pixelsRight = Math.max(0, pageWidth - (window.innerWidth + scrollX))
+    // innerHeight / innerWidth 含滚动条；scrollingElement（quirks 模式下为 body）的 client 尺寸是不含滚动条的视口
+    const viewHeight = document.scrollingElement?.clientHeight || window.innerHeight
+    const viewWidth = document.scrollingElement?.clientWidth || window.innerWidth
+    const pixelsBelow = Math.max(0, pageHeight - (viewHeight + scrollY))
+    const pixelsRight = Math.max(0, pageWidth - (viewWidth + scrollX))
     return {
       scrollY, scrollX,
       pixelsAbove: scrollY, pixelsBelow,
       pixelsLeft: scrollX, pixelsRight,
-      pagesAbove: window.innerHeight > 0 ? scrollY / window.innerHeight : 0,
-      pagesBelow: window.innerHeight > 0 ? pixelsBelow / window.innerHeight : 0,
+      pagesAbove: viewHeight > 0 ? scrollY / viewHeight : 0,
+      pagesBelow: viewHeight > 0 ? pixelsBelow / viewHeight : 0,
       atTop: scrollY <= 1,
       atBottom: pixelsBelow <= 1,
       atLeft: scrollX <= 1,
@@ -26,19 +56,27 @@ export function getScrollInfo(target: Window | Element = window) {
     const el = target as Element
     const scrollTop = el.scrollTop
     const scrollLeft = el.scrollLeft
-    const pixelsBelow = el.scrollHeight - el.clientHeight - scrollTop
+    const maxScrollTop = el.scrollHeight - el.clientHeight
     const maxScrollLeft = el.scrollWidth - el.clientWidth
-    // RTL 容器的 scrollLeft 从 0（最右端）向负值增长，换算成到左边缘的距离
-    const rtl = maxScrollLeft > 0 && (el.ownerDocument.defaultView ?? window).getComputedStyle(el).direction === 'rtl'
-    const pixelsLeft = rtl ? maxScrollLeft + scrollLeft : scrollLeft
+    // 滚动原点在底端 / 右端的容器（聊天窗口的 column-reverse、RTL 横向条带等），scrollTop / scrollLeft 从 0 向负值增长，
+    // 换算成到上边缘 / 左边缘的距离。只在内容超出时读取计算样式；已出现负值时直接按反向处理
+    const reversed =
+      maxScrollTop > 0 || maxScrollLeft > 0
+        ? reversedScrollAxes((el.ownerDocument.defaultView ?? window).getComputedStyle(el))
+        : { up: false, left: false }
+    const upward = scrollTop < 0 || (maxScrollTop > 0 && reversed.up)
+    const pixelsAbove = upward ? maxScrollTop + scrollTop : scrollTop
+    const pixelsBelow = maxScrollTop - pixelsAbove
+    const leftward = scrollLeft < 0 || (maxScrollLeft > 0 && reversed.left)
+    const pixelsLeft = leftward ? maxScrollLeft + scrollLeft : scrollLeft
     const pixelsRight = maxScrollLeft - pixelsLeft
     return {
       scrollY: scrollTop, scrollX: scrollLeft,
-      pixelsAbove: scrollTop, pixelsBelow: Math.max(0, pixelsBelow),
+      pixelsAbove: Math.max(0, pixelsAbove), pixelsBelow: Math.max(0, pixelsBelow),
       pixelsLeft: Math.max(0, pixelsLeft), pixelsRight: Math.max(0, pixelsRight),
-      pagesAbove: el.clientHeight > 0 ? scrollTop / el.clientHeight : 0,
+      pagesAbove: el.clientHeight > 0 ? Math.max(0, pixelsAbove) / el.clientHeight : 0,
       pagesBelow: el.clientHeight > 0 ? Math.max(0, pixelsBelow) / el.clientHeight : 0,
-      atTop: scrollTop <= 1,
+      atTop: pixelsAbove <= 1,
       atBottom: pixelsBelow <= 1,
       atLeft: pixelsLeft <= 1,
       atRight: pixelsRight <= 1,

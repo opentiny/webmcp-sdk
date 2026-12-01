@@ -25,6 +25,7 @@
 | [`REQ-20261126-scrollable-container-ref`](./REQ-20261126-scrollable-container-ref/)       | `browserState` 为可滚动区域分配编号并标出剩余屏数                                                           |
 | [`REQ-20261126-sensitive-value-redaction`](./REQ-20261126-sensitive-value-redaction/)     | `browserState` 对密码、验证码、银行卡输入框的值输出 `[已脱敏]`                                              |
 | [`REQ-20261126-scroll-wheel-fallback`](./REQ-20261126-scroll-wheel-fallback/)             | `scroll` 在文档和容器都不能原生滚动时派发合成滚轮事件，供自行处理滚轮的区域使用                             |
+| [`REQ-20261126-scroll-percent`](./REQ-20261126-scroll-percent/)                           | `scroll` 新增 `percent` 按比例跳转，纵向结果附位置百分比 |
 | [`REQ-20261126-scroll-inner-container`](./REQ-20261126-scroll-inner-container/)           | `scroll` 在文档不能滚动时滚动内部面板；带编号时滚动最近的可滚动祖先                                         |
 | [`REQ-20261123-stable-ref-diff`](./REQ-20261123-stable-ref-diff/)                         | 稳定 DOM 元素 `#ref` 绑定、结构化增量 Diff、阈值熔断回退、`rev`/`REF_NOT_PRESENTED`、单轮清空基线与会话重置 |
 | [`REQ-20260904-contenteditable-a11y-ref`](./REQ-20260904-contenteditable-a11y-ref/)       | `browserState` 将 contenteditable 编辑宿主标为可填：textbox + ref + token                                   |

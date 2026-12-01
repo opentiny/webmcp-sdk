@@ -29,7 +29,7 @@ flowchart TD
 
 ## 核心逻辑
 
-- 只在滚动目标仍是 `window` 时派发。带 `index` 且该元素自身是 `overflow: hidden`、内容超出、文档也不能滚动时，`scroll` 按 [`REQ-20261126-scroll-inner-container`](../REQ-20261126-scroll-inner-container/) 直接滚动该元素，不派发滚轮事件。
+- 只在滚动目标仍是 `window` 时派发；提供 `percent` 时不派发（见 [`REQ-20261126-scroll-percent`](../REQ-20261126-scroll-percent/)）。带 `index` 且该元素自身是 `overflow: hidden`、内容超出、文档也不能滚动时，`scroll` 按 [`REQ-20261126-scroll-inner-container`](../REQ-20261126-scroll-inner-container/) 直接滚动该元素，不派发滚轮事件。
 - `findClippingAncestor(el, vertical)`：从 `el` 自身沿渲染层级（`composedParent`，穿过 shadow root 与 slot）向上找该轴计算样式 `overflow` 为 `hidden` / `clip` 的元素，到 `body` 为止。自绘滚动区通常用它裁剪内容，它的可视高度就是「一屏」。
 - `dispatchWheel(target, delta)`：先用 `MutationObserver` 监听 `body` 子树和文档内每个 open shadow root（`body` 子树的观察不进入 shadow root，虚拟列表的行组件可能只改自己的 shadow DOM，变化不一定发生在目标的祖先链上），再派发 `bubbles`、`cancelable`、`composed` 的 `WheelEvent`（`deltaMode` 为像素，`clientX` / `clientY` 取目标中心），之后调用 `waitForDomSettled()` 等页面渲染，`disconnect` 前用 `takeRecords()` 取回未投递的记录。返回 `{ prevented, mutated }`。
 - 变化记录的过滤：`target` 在 SDK 遮罩或高亮层内的记录不计；`childList` 记录增删的节点全部是遮罩或高亮层（高亮层直接挂在 `body` 下，插入或移除它的记录 `target` 是 `body`）时也不计。被移除的节点已脱离文档，`closest` 只能匹配节点自身，所以遮罩内部的增删仍按 `target` 判断。

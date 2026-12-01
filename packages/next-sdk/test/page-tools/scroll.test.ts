@@ -320,6 +320,28 @@ describe('handleScroll - 内容在内部滚动容器里', () => {
     expect(strip.scrollLeft).toBe(0)
     expect(res.content[0].text).toContain('水平滚动 200px，已到达右边界')
   })
+
+  it('复现：LTR 页面里 flex-direction: row-reverse 的横向条带停在最右端；步骤 scroll(right=false, pixels=300)；期望不报已到达左边界', async () => {
+    const strip = document.createElement('div')
+    strip.style.overflowX = 'auto'
+    strip.style.display = 'flex'
+    strip.style.flexDirection = 'row-reverse'
+    Object.defineProperty(strip, 'scrollWidth', { configurable: true, value: 1000 })
+    Object.defineProperty(strip, 'clientWidth', { configurable: true, value: 200 })
+    Object.defineProperty(strip, 'scrollLeft', { configurable: true, writable: true, value: 0 })
+    // Chromium 159 / Firefox 148 实测：主轴从右往左时 scrollLeft 的取值范围是 [-800, 0]，0 为最右端
+    strip.scrollBy = function (this: HTMLElement, opts?: ScrollToOptions | number) {
+      const left = typeof opts === 'object' ? (opts.left ?? 0) : 0
+      this.scrollLeft = Math.max(-800, Math.min(0, this.scrollLeft + left))
+      queueMicrotask(() => this.dispatchEvent(new Event('scrollend')))
+    } as Element['scrollBy']
+    document.body.append(strip)
+
+    const res = await handleScroll({ index: 0, right: false, pixels: 300 }, contextFor([strip]))
+
+    expect(res.content[0].text).toContain('水平滚动 -300px')
+    expect(res.content[0].text).not.toContain('已到达左边界')
+  })
 })
 
 describe('handleScroll - 自行处理滚轮的区域', () => {
@@ -481,5 +503,173 @@ describe('handleScroll - 自行处理滚轮的区域', () => {
 
     expect(labels[0].textContent).toBe('第 11 条')
     expect(res.content[0].text).toContain('页面内容有变化')
+  })
+})
+
+describe('handleScroll - percent 跳到指定位置', () => {
+  // 仿浏览器：位置同步更新，只有位置变化时才派发 scrollend；记录每次调用的 behavior
+  function stubScrollTo(el: HTMLElement) {
+    const behaviors: (ScrollBehavior | undefined)[] = []
+    el.scrollTo = function (this: HTMLElement, opts?: ScrollToOptions | number) {
+      const options = typeof opts === 'object' ? opts : {}
+      behaviors.push(options.behavior)
+      const prev = this.scrollTop
+      this.scrollTop = Math.max(0, Math.min(this.scrollHeight - this.clientHeight, options.top ?? 0))
+      if (this.scrollTop !== prev) queueMicrotask(() => this.dispatchEvent(new Event('scrollend')))
+    } as Element['scrollTo']
+    return behaviors
+  }
+
+  it('percent 直接跳到容器的指定位置，不需要方向参数，结果报告当前位置的百分比', async () => {
+    const box = makeScrollable(document.createElement('div'))
+    const behaviors = stubScrollTo(box)
+    const row = document.createElement('p')
+    box.append(row)
+    document.body.append(box)
+
+    const res = await handleScroll({ index: 0, percent: 74 }, contextFor([row]))
+
+    // (scrollHeight 2000 - clientHeight 200) × 74% = 1332
+    expect(box.scrollTop).toBe(1332)
+    // 不传 behavior 时按 auto 处理，会沿用容器 CSS 的 scroll-behavior: smooth
+    expect(behaviors).toEqual(['instant'])
+    expect(res.content[0].text).toContain('垂直滚动 1332px')
+    expect(res.content[0].text).toContain('位置 74%')
+  })
+
+  it('复现：容器已在 50% 处；步骤 scroll(percent=50)；期望说明已在目标位置，不报已到达底部，也不等 scrollend 超时', async () => {
+    const box = makeScrollable(document.createElement('div'))
+    box.scrollTop = 900
+    stubScrollTo(box)
+    const row = document.createElement('p')
+    box.append(row)
+    document.body.append(box)
+
+    const start = Date.now()
+    const res = await handleScroll({ index: 0, percent: 50 }, contextFor([row]))
+
+    expect(res.content[0].text).toContain('已在目标位置')
+    expect(res.content[0].text).not.toContain('已到达')
+    expect(res.content[0].text).toContain('位置 50%')
+    // 位置没有变化时浏览器不派发 scrollend，waitForScrollEnd 的兜底超时为 2000ms
+    expect(Date.now() - start).toBeLessThan(1000)
+  })
+
+  it('没有可以原生滚动的页面或容器时，不报已到达底部，说明无法按百分比定位', async () => {
+    const plain = document.createElement('div')
+    plain.style.overflowY = 'hidden'
+    document.body.append(plain)
+    document.elementsFromPoint = () => [plain]
+
+    const res = await handleScroll({ percent: 75 }, contextFor([]))
+
+    expect(res.content[0].text).not.toContain('已到达底部')
+    expect(res.content[0].text).not.toContain('派发滚轮事件')
+    expect(res.content[0].text).toContain('没有可按百分比定位的滚动区域')
+  })
+
+  // 仿浏览器的向上溢出容器（默认 column-reverse）：scrollTop 从 0（视觉底部）向负值增长，范围 [-(scrollHeight - clientHeight), 0]
+  function makeReverseScrollable(css: Partial<CSSStyleDeclaration> = { display: 'flex', flexDirection: 'column-reverse' }) {
+    const box = makeScrollable(document.createElement('div'))
+    Object.assign(box.style, css)
+    const clamp = (top: number) => Math.max(box.clientHeight - box.scrollHeight, Math.min(0, top))
+    const move = (top: number) => {
+      const prev = box.scrollTop
+      box.scrollTop = clamp(top)
+      if (box.scrollTop !== prev) queueMicrotask(() => box.dispatchEvent(new Event('scrollend')))
+    }
+    box.scrollBy = ((opts: ScrollToOptions) => move(box.scrollTop + (opts.top ?? 0))) as Element['scrollBy']
+    box.scrollTo = ((opts: ScrollToOptions) => move(opts.top ?? 0)) as Element['scrollTo']
+    const row = document.createElement('p')
+    box.append(row)
+    document.body.append(box)
+    return { box, row }
+  }
+
+  it('复现：聊天窗口为 column-reverse，从视觉底部向上滚 450px；步骤 scroll(down=false)；期望报位置 75%，不报已到达顶部', async () => {
+    const { row } = makeReverseScrollable()
+
+    const res = await handleScroll({ index: 0, down: false, pixels: 450 }, contextFor([row]))
+
+    // 范围 1800px，到视觉顶部还剩 1350px：1350 / 1800 = 75%
+    expect(res.content[0].text).toContain('垂直滚动 -450px')
+    expect(res.content[0].text).toContain('位置 75%')
+    expect(res.content[0].text).not.toContain('已到达顶部')
+  })
+
+  it('复现：聊天窗口为 column-reverse，停在视觉底部；步骤 scroll(percent=50)；期望跳到视觉中部 scrollTop=-900', async () => {
+    const { box, row } = makeReverseScrollable()
+
+    const res = await handleScroll({ index: 0, percent: 50 }, contextFor([row]))
+
+    expect(box.scrollTop).toBe(-900)
+    expect(res.content[0].text).toContain('垂直滚动 -900px')
+    expect(res.content[0].text).toContain('位置 50%')
+  })
+
+  it('复现：纵向书写模式且 direction: rtl 的容器停在视觉底部；步骤 scroll(percent=50)；期望跳到视觉中部 scrollTop=-900', async () => {
+    // Chromium 159 / Firefox 148 实测：纵向书写模式下行内轴竖直，rtl 让行内方向从下往上，scrollTop 取值 [-1800, 0]
+    const { box, row } = makeReverseScrollable({ writingMode: 'vertical-rl', direction: 'rtl' })
+
+    const res = await handleScroll({ index: 0, percent: 50 }, contextFor([row]))
+
+    expect(box.scrollTop).toBe(-900)
+    expect(res.content[0].text).toContain('位置 50%')
+  })
+
+  it('复现：纵向书写模式下 flex-wrap: wrap-reverse 的容器停在顶部；步骤 scroll(percent=50)；期望跳到 scrollTop=900，不误判为向上溢出', async () => {
+    // 纵向书写模式下 row 的交叉轴是水平方向，wrap-reverse 只反转水平方向，纵向仍从上往下，scrollTop 取值 [0, 1800]
+    const box = makeScrollable(document.createElement('div'))
+    Object.assign(box.style, { writingMode: 'vertical-rl', display: 'flex', flexWrap: 'wrap-reverse' })
+    stubScrollTo(box)
+    const row = document.createElement('p')
+    box.append(row)
+    document.body.append(box)
+
+    const res = await handleScroll({ index: 0, percent: 50 }, contextFor([row]))
+
+    expect(box.scrollTop).toBe(900)
+    expect(res.content[0].text).toContain('位置 50%')
+  })
+
+  it('复现：页面有 15px 高的横向滚动条；步骤 scroll(percent=100)；期望滚到文档真实底部', async () => {
+    // Chromium 158 实测：innerHeight 776 含横向滚动条，scrollingElement.clientHeight 761 不含；文档高 5000
+    const saved = (['innerHeight', 'scrollY', 'scrollTo'] as const).map(
+      (key) => [key, Object.getOwnPropertyDescriptor(window, key)] as const
+    )
+    const root = document.documentElement
+    Object.defineProperty(root, 'scrollHeight', { configurable: true, value: 5000 })
+    Object.defineProperty(root, 'clientHeight', { configurable: true, value: 761 })
+    Object.defineProperty(document, 'scrollingElement', { configurable: true, value: root })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 776 })
+    let scrollY = 0
+    Object.defineProperty(window, 'scrollY', { configurable: true, get: () => scrollY })
+    window.scrollTo = ((opts: ScrollToOptions) => {
+      const prev = scrollY
+      scrollY = Math.max(0, Math.min(5000 - 761, opts.top ?? 0))
+      if (scrollY !== prev) queueMicrotask(() => document.dispatchEvent(new Event('scrollend')))
+    }) as typeof window.scrollTo
+    try {
+      const res = await handleScroll({ percent: 100 }, contextFor([]))
+
+      expect(scrollY).toBe(5000 - 761)
+      expect(res.content[0].text).toContain('位置 100%')
+    } finally {
+      for (const [key, desc] of saved) if (desc) Object.defineProperty(window, key, desc)
+      for (const key of ['scrollHeight', 'clientHeight']) Reflect.deleteProperty(root, key)
+      Reflect.deleteProperty(document, 'scrollingElement')
+    }
+  })
+
+  it('普通滚动的结果也附带当前位置的百分比', async () => {
+    const box = makeScrollable(document.createElement('div'))
+    const row = document.createElement('p')
+    box.append(row)
+    document.body.append(box)
+
+    const res = await handleScroll({ index: 0, down: true, pixels: 450 }, contextFor([row]))
+
+    // 450 / (2000 - 200) = 25%
+    expect(res.content[0].text).toContain('位置 25%')
   })
 })
