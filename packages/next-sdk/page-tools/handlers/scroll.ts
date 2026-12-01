@@ -70,11 +70,15 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   const before = getScrollInfo(scrollTarget)
 
   if (percent !== undefined) {
-    // 长列表的目标位置可能在几万像素之外，直接跳转，不播放平滑滚动动画
+    // 长列表的目标位置可能在几万像素之外，直接跳转，不播放平滑滚动动画。
+    // 不传 behavior 时按 auto 处理，会沿用目标 CSS 的 scroll-behavior: smooth
     const range = scrollTarget === window
       ? Math.max(document.documentElement.scrollHeight, document.body.scrollHeight) - window.innerHeight
       : (scrollTarget as Element).scrollHeight - (scrollTarget as Element).clientHeight
-    scrollTarget.scrollTo({ top: Math.round((Math.min(100, Math.max(0, percent)) / 100) * Math.max(0, range)) })
+    scrollTarget.scrollTo({
+      top: Math.round((Math.min(100, Math.max(0, percent)) / 100) * Math.max(0, range)),
+      behavior: 'instant'
+    })
   } else if (args.right !== undefined) {
     const pixels = args.pixels ?? 300
     scrollTarget.scrollBy({ left: args.right ? pixels : -pixels, behavior: 'smooth' })
@@ -83,8 +87,11 @@ export async function handleScroll(args: any, ctx: ActionContext) {
     scrollTarget.scrollBy({ top: args.down ? pixels : -pixels, behavior: 'smooth' })
   }
 
-  // 等待滚动动画完成后再采集状态（scrollend + 超时兜底）
-  await waitForScrollEnd(scrollTarget)
+  // 等待滚动动画完成后再采集状态（scrollend + 超时兜底）。
+  // percent 的 instant 跳转同步更新位置：位置变化时仍等 scrollend，让虚拟列表在 scroll 事件里渲染出新行；
+  // 位置没变时浏览器不派发 scrollend，直接采集，不等满超时
+  if (percent === undefined || Math.abs(getScrollInfo(scrollTarget).scrollY - before.scrollY) >= 1)
+    await waitForScrollEnd(scrollTarget)
 
   // 滚动后快照，计算实际位移
   const after = getScrollInfo(scrollTarget)
@@ -119,6 +126,9 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   if (percent !== undefined && before.atTop && before.atBottom) {
     // 目标没有纵向滚动范围，百分比无从换算；报「已到达底部」会让 Agent 以为内容已经看完
     scrollMsg = '⚠️ 没有可按百分比定位的滚动区域（页面和容器都不能原生滚动）'
+  } else if (percent !== undefined && Math.abs(deltaY) < 1) {
+    // percent 没有方向，目标位置就是当前位置时不能套用「已到达底部 / 顶部」
+    scrollMsg = `✅ 已在目标位置，未发生滚动${containerNote}`
   } else if (Math.abs(deltaY) < 1 && Math.abs(deltaX) < 1) {
     // 实际未发生位移，说明已到达边界
     if (isHorizontal) {

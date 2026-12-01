@@ -485,12 +485,22 @@ describe('handleScroll - 自行处理滚轮的区域', () => {
 })
 
 describe('handleScroll - percent 跳到指定位置', () => {
+  // 仿浏览器：位置同步更新，只有位置变化时才派发 scrollend；记录每次调用的 behavior
+  function stubScrollTo(el: HTMLElement) {
+    const behaviors: (ScrollBehavior | undefined)[] = []
+    el.scrollTo = function (this: HTMLElement, opts?: ScrollToOptions | number) {
+      const options = typeof opts === 'object' ? opts : {}
+      behaviors.push(options.behavior)
+      const prev = this.scrollTop
+      this.scrollTop = Math.max(0, Math.min(this.scrollHeight - this.clientHeight, options.top ?? 0))
+      if (this.scrollTop !== prev) queueMicrotask(() => this.dispatchEvent(new Event('scrollend')))
+    } as Element['scrollTo']
+    return behaviors
+  }
+
   it('percent 直接跳到容器的指定位置，不需要方向参数，结果报告当前位置的百分比', async () => {
     const box = makeScrollable(document.createElement('div'))
-    box.scrollTo = function (this: HTMLElement, opts?: ScrollToOptions | number) {
-      this.scrollTop = typeof opts === 'object' ? (opts.top ?? 0) : 0
-      queueMicrotask(() => this.dispatchEvent(new Event('scrollend')))
-    } as Element['scrollTo']
+    const behaviors = stubScrollTo(box)
     const row = document.createElement('p')
     box.append(row)
     document.body.append(box)
@@ -499,9 +509,30 @@ describe('handleScroll - percent 跳到指定位置', () => {
 
     // (scrollHeight 2000 - clientHeight 200) × 74% = 1332
     expect(box.scrollTop).toBe(1332)
+    // 不传 behavior 时按 auto 处理，会沿用容器 CSS 的 scroll-behavior: smooth
+    expect(behaviors).toEqual(['instant'])
     expect(res.content[0].text).toContain('垂直滚动 1332px')
     expect(res.content[0].text).toContain('位置 74%')
   })
+
+  it('复现：容器已在 50% 处；步骤 scroll(percent=50)；期望说明已在目标位置，不报已到达底部，也不等 scrollend 超时', async () => {
+    const box = makeScrollable(document.createElement('div'))
+    box.scrollTop = 900
+    stubScrollTo(box)
+    const row = document.createElement('p')
+    box.append(row)
+    document.body.append(box)
+
+    const start = Date.now()
+    const res = await handleScroll({ index: 0, percent: 50 }, contextFor([row]))
+
+    expect(res.content[0].text).toContain('已在目标位置')
+    expect(res.content[0].text).not.toContain('已到达')
+    expect(res.content[0].text).toContain('位置 50%')
+    // 位置没有变化时浏览器不派发 scrollend，waitForScrollEnd 的兜底超时为 2000ms
+    expect(Date.now() - start).toBeLessThan(1000)
+  })
+
   it('没有可以原生滚动的页面或容器时，不报已到达底部，说明无法按百分比定位', async () => {
     const plain = document.createElement('div')
     plain.style.overflowY = 'hidden'
