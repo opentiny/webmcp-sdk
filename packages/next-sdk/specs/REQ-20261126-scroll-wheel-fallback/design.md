@@ -10,9 +10,11 @@ flowchart TD
   B -->|否| R[现有结果文案]
   B -->|是| C[目标元素：index 元素，或 pageElementFromPoint 视口中心]
   C --> D[dispatchWheel：距离按 findClippingAncestor 的可视尺寸换算]
-  D --> E{preventDefault 或页面 DOM 有变化?}
-  E -->|是| F[结果：已在 … 上派发滚轮事件，页面内容有变化]
-  E -->|否| G[原边界提示 + 派发后页面也没有变化]
+  D --> E{页面 DOM 有变化?}
+  E -->|是| F[已向 … 派发滚轮事件，页面内容有变化]
+  E -->|否| H{preventDefault?}
+  H -->|是| I[页面拦截了滚轮事件但内容没有变化，可能已到达边界]
+  H -->|否| G[原边界提示 + 派发后页面也没有变化]
 ```
 
 ## 涉及模块 / 文件
@@ -29,7 +31,9 @@ flowchart TD
 
 - 只在滚动目标仍是 `window` 时派发。带 `index` 且该元素自身是 `overflow: hidden`、内容超出、文档也不能滚动时，`scroll` 按 [`REQ-20261126-scroll-inner-container`](../REQ-20261126-scroll-inner-container/) 直接滚动该元素，不派发滚轮事件。
 - `findClippingAncestor(el, vertical)`：从 `el` 自身沿渲染层级（`composedParent`，穿过 shadow root 与 slot）向上找该轴计算样式 `overflow` 为 `hidden` / `clip` 的元素，到 `body` 为止。自绘滚动区通常用它裁剪内容，它的可视高度就是「一屏」。
-- `dispatchWheel(target, delta)`：先用 `MutationObserver` 监听 `body` 子树，再派发 `bubbles`、`cancelable`、`composed` 的 `WheelEvent`（`deltaMode` 为像素，`clientX` / `clientY` 取目标中心），之后调用 `waitForDomSettled()` 等页面渲染。返回 `defaultPrevented` 或是否有不在 SDK 遮罩与高亮层内的变化记录。
+- `dispatchWheel(target, delta)`：先用 `MutationObserver` 监听 `body` 子树和文档内每个 open shadow root（`body` 子树的观察不进入 shadow root，虚拟列表的行组件可能只改自己的 shadow DOM，变化不一定发生在目标的祖先链上），再派发 `bubbles`、`cancelable`、`composed` 的 `WheelEvent`（`deltaMode` 为像素，`clientX` / `clientY` 取目标中心），之后调用 `waitForDomSettled()` 等页面渲染，`disconnect` 前用 `takeRecords()` 取回未投递的记录。返回 `{ prevented, mutated }`。
+- 变化记录的过滤：`target` 在 SDK 遮罩或高亮层内的记录不计；`childList` 记录增删的节点全部是遮罩或高亮层（高亮层直接挂在 `body` 下，插入或移除它的记录 `target` 是 `body`）时也不计。被移除的节点已脱离文档，`closest` 只能匹配节点自身，所以遮罩内部的增删仍按 `target` 判断。
+- `handleScroll` 优先按 `mutated` 报「页面内容有变化」；只有 `prevented` 时提示该区域可能已到达边界，因为自绘区域滚到末尾时通常仍会拦截滚轮，报成功会让 Agent 继续滚动。派发目标不是裁剪祖先时写成「<裁剪祖先> 内的 <目标>」。
 
 ## 依赖变更
 
@@ -47,3 +51,5 @@ flowchart TD
 - 合成事件 `isTrusted` 为 `false`，不会触发浏览器的原生滚动，只有页面脚本自己监听 `wheel` 的区域会响应，不会意外滚动其他容器。
 - 页面上与滚轮无关的定时更新（轮播、时钟）可能在等待期间改动 DOM，结果会报「页面内容有变化」。等待时间受 `waitForDomSettled` 的上限约束（600ms）。
 - 页面没有任何滚动区域时，多出一次派发和最多 600ms 等待。
+- 只观察 open shadow root；closed shadow root 内的变化观察不到，只能依靠 `preventDefault` 判断。
+- 页面在 `waitForDomSettled` 结束后才更新（防抖超过 150ms）时，结果按「拦截但内容没有变化」或「没有变化」报告。

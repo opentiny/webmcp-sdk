@@ -75,10 +75,13 @@ export async function handleScroll(args: any, ctx: ActionContext) {
       const size = clip ? (vertical ? clip.clientHeight : clip.clientWidth) : vertical ? window.innerHeight : window.innerWidth
       const amount = args.pixels ?? (vertical ? Math.round((args.numPages ?? 1) * size) : 300)
       const delta = forward ? amount : -amount
-      const responded = await dispatchWheel(hit, vertical ? { deltaY: delta } : { deltaX: delta })
-      const where = describeScrollContainer(clip ?? hit)
-      if (responded)
-        wheelMsg = `✅ 页面和容器都不能原生滚动，已在 ${where} 上派发滚轮事件（${vertical ? 'deltaY' : 'deltaX'}=${delta}），页面内容有变化`
+      const { prevented, mutated } = await dispatchWheel(hit, vertical ? { deltaY: delta } : { deltaX: delta })
+      // 命中的常是区域里的一行文字，同时写出所在的裁剪区域，便于模型定位
+      const where = clip && clip !== hit ? `${describeScrollContainer(clip)} 内的 ${describeScrollContainer(hit)}` : describeScrollContainer(hit)
+      const dispatched = `页面和容器都不能原生滚动，已向 ${where} 派发滚轮事件（${vertical ? 'deltaY' : 'deltaX'}=${delta}）`
+      const edge = vertical ? (forward ? '底部' : '顶部') : forward ? '右边界' : '左边界'
+      if (mutated) wheelMsg = `${dispatched}，页面内容有变化`
+      else if (prevented) wheelMsg = `${dispatched}，页面拦截了滚轮事件，但内容没有变化，该区域可能已到达${edge}`
       else wheelNote = `；在${indexEl ? '该元素' : '视口中央的元素'}上派发滚轮事件后页面也没有变化`
     }
   }

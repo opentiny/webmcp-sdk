@@ -106,6 +106,12 @@ const inSdkOverlay = (node: Node) => {
 
 const firstPageElement = (hits: Element[]) => hits.find((el) => !inSdkOverlay(el)) ?? null
 
+// 高亮层直接挂在 body 下，插入或移除它的记录 target 是 body，要按增删的节点判断。
+// 被移除的节点已脱离文档，closest 只能匹配节点自身，所以 target 在遮罩内的记录仍按 target 判断
+const isSdkOverlayRecord = (r: MutationRecord) =>
+  inSdkOverlay(r.target) ||
+  (r.type === 'childList' && [...Array.from(r.addedNodes), ...Array.from(r.removedNodes)].every(inSdkOverlay))
+
 /** 坐标处最上层的页面元素，跳过 SDK 遮罩与高亮层，并进入 open shadow root 取里面的元素 */
 export function pageElementFromPoint(x: number, y: number): Element | null {
   let el = firstPageElement(document.elementsFromPoint(x, y))
@@ -202,14 +208,23 @@ export function findClippingAncestor(el: Element | null, vertical: boolean): Ele
 
 /**
  * 在 target 上派发合成 wheel 事件。合成事件不会触发浏览器的原生滚动，但页面自己监听 wheel 平移内容的区域
- * （自绘列表、时间线、地图）会响应。事件被 preventDefault 或之后 DOM 有变化即视为页面响应了。
+ * （自绘列表、时间线、地图）会响应。分别返回事件是否被 preventDefault、等待期间页面 DOM 是否有变化
+ * （不含 SDK 遮罩与高亮层）：自绘区域滚到末尾时通常仍会 preventDefault，但内容不再变化。
  */
-export async function dispatchWheel(target: Element, delta: { deltaX?: number; deltaY?: number }): Promise<boolean> {
+export async function dispatchWheel(
+  target: Element,
+  delta: { deltaX?: number; deltaY?: number }
+): Promise<{ prevented: boolean; mutated: boolean }> {
   let mutated = false
-  const observer = new MutationObserver((records) => {
-    if (records.some((r) => !inSdkOverlay(r.target))) mutated = true
-  })
-  observer.observe(target.ownerDocument.body, { subtree: true, childList: true, attributes: true, characterData: true })
+  const check = (records: MutationRecord[]) => {
+    if (records.some((r) => !isSdkOverlayRecord(r))) mutated = true
+  }
+  const observer = new MutationObserver(check)
+  const options = { subtree: true, childList: true, attributes: true, characterData: true }
+  const { body } = target.ownerDocument
+  observer.observe(body, options)
+  // body 子树的观察不进入 shadow root；自绘列表的行组件可能只改自己的 shadow DOM，所以每个 open shadow root 都要观察
+  for (const el of deepQuerySelectorAll('*', body)) if (el.shadowRoot) observer.observe(el.shadowRoot, options)
   const rect = target.getBoundingClientRect()
   const event = new WheelEvent('wheel', {
     ...delta,
@@ -222,6 +237,8 @@ export async function dispatchWheel(target: Element, delta: { deltaX?: number; d
   })
   target.dispatchEvent(event)
   await waitForDomSettled()
+  // disconnect 会丢弃尚未投递给回调的记录
+  check(observer.takeRecords())
   observer.disconnect()
-  return event.defaultPrevented || mutated
+  return { prevented: event.defaultPrevented, mutated }
 }

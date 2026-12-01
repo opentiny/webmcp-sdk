@@ -67,7 +67,7 @@ import {
 - **敏感值脱敏**：原生 `input[type=password]` 与 `autocomplete`（按 ASCII 空白分隔且大小写不敏感匹配）为密码、验证码、银行卡字段的 `input`/`textarea`/`select`，`value` token 输出 `[已脱敏]`（`a11y/sensitive.ts` 的 `isSensitiveField`），并封堵 `aria-valuenow`/`valuetext`、`exposedAttributes`、兜底文本/Static-Lift、名称计算（引用链、关联 `<label>`、`<slot>`）、`select` 展开、`dialogs`/`validationErrors`/`tooltips`；出现新敏感控件且 Diff 含删除行时回退 `full`。见 [`REQ-20261126-sensitive-value-redaction`](../../specs/REQ-20261126-sensitive-value-redaction/)。
 - **scroll 目标**：带 `index` 时滚动该元素或其最近的可滚动祖先；不带 `index` 且文档不能滚动时，滚动视口中央所在的可滚动容器，再回落到可见面积最大的可滚动容器（`utils/scroll.ts` 的 `findScrollableAncestor` / `findLargestScrollContainer`）。见 [`REQ-20261126-scroll-inner-container`](../../specs/REQ-20261126-scroll-inner-container/)。
 - **可滚动区域编号**：`buildVNode` 为能原生滚动的元素分配 ref 并输出 `[scrollable="上方 x 屏，下方 y 屏"]`（`utils/scroll.ts` 的 `scrollContainerToken`）；`serializeVNode` 的唯一子节点合并跳过带 `scrollable` 的父节点或子节点。`fill` / `select` 写入前用 `utils/dom.ts` 的 `isDisabledControl` 拒绝禁用目标（编号可能指向滚动面板，handler 会解析到面板内的控件）。见 [`REQ-20261126-scrollable-container-ref`](../../specs/REQ-20261126-scrollable-container-ref/)。
-- **scroll 滚轮回落**：文档和容器都不能原生滚动、位移为 0 时，在目标元素上派发合成 `WheelEvent`（`utils/scroll.ts` 的 `dispatchWheel`），以 `preventDefault` 或 DOM 变化判断页面是否响应。见 [`REQ-20261126-scroll-wheel-fallback`](../../specs/REQ-20261126-scroll-wheel-fallback/)。
+- **scroll 滚轮回落**：文档和容器都不能原生滚动、位移为 0 时，在目标元素上派发合成 `WheelEvent`（`utils/scroll.ts` 的 `dispatchWheel`），`dispatchWheel` 分别返回是否被 `preventDefault`、页面 DOM 是否有变化（观察 `body` 与所有 open shadow root，不计 SDK 遮罩与高亮层）；只拦截不变化时结果提示可能已到达边界。见 [`REQ-20261126-scroll-wheel-fallback`](../../specs/REQ-20261126-scroll-wheel-fallback/)。
 
 ## 测试落点
 
