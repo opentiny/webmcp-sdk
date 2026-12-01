@@ -95,9 +95,11 @@ registerPageAgentTool({
 
 需要 `#N` 的动作（`click`、`fill`、`select`、`hover`）及按索引滚动须传入有效 `#N`：当前上下文还没有该页面的 `#N` 时先调用 `browserState` 或 `searchTree`；操作动作（`click`、`fill`、`select`、`hover`、`scroll`）成功后工具会返回最新页面状态。`clipboard` 不依赖 `index`，也不展示 SimulatorMask。
 
+`fill` / `select` 的编号指向容器时，写入容器内找到的第一个 `input` / `textarea` 或 `<select>`。写入目标是原生禁用（含 disabled `<fieldset>` 内的控件）或 `aria-disabled="true"` 时，返回错误，不写入。
+
 `scroll` 的滚动目标：带 `index` 时滚动该元素；元素本身在该轴上不可滚动（`overflow` 不是 `auto` / `scroll` / `overlay`，或内容没有超出可视区域）时，滚动其最近的可滚动祖先（穿过 shadow root 与 slot）；祖先也不能滚动、文档也不能沿该方向滚动时，元素自身是 `overflow: hidden` 且内容超出的，滚动该元素。不带 `index` 时滚动文档，文档本身不能沿该方向滚动时（如 `body` 设为 `overflow: hidden`、内容在内部面板里滚动的后台布局），改为滚动视口中央所在的可滚动容器，找不到时取视口内可见面积最大的可滚动容器（包括 shadow root 内的容器，跳过 `visibility: hidden` 的容器）。滚动的不是文档或 `index` 元素本身时，结果文案注明容器（标签名、`id`、`aria-label`）。`numPages` 按实际滚动目标的可视高度换算。
 
-`browserState` 快照为能原生滚动的元素（不含 `body` / `html`）分配 `#N`，并输出 `[scrollable="上方 x 屏，下方 y 屏"]`（只能水平滚动时为左侧 / 右侧）。没有名称的列表面板、侧栏也会出现在快照里，`scroll` 传它的编号即可滚动该区域。
+`browserState` 快照为能原生滚动的元素（不含 `body` / `html`）分配 `#N`，并输出 `[scrollable="上方 x 屏，下方 y 屏"]`（只能水平滚动时为左侧 / 右侧，RTL 容器同样按物理左右方向计算）。没有名称的列表面板、侧栏也会出现在快照里，`scroll` 传它的编号即可滚动该区域。每个可滚动元素单独占一行、带自己的编号：嵌套的可滚动区域，以及外层只包着一个可滚动区域或可滚动区域只包着一个可点击元素时，都不合并为一行。
 
 `browserState` 产出的无障碍树会把**编辑宿主**（元素自身声明 `contenteditable="true"` / `""` / `"plaintext-only"`，不含仅从祖先继承的子孙）识别为可填写控件：隐式角色 `textbox`（显式 `role` 与 `a11yConfig.roles` 优先），分配 `#N` ref，并带 `[contenteditable]` token（`plaintext-only` 时为 `[contenteditable=plaintext-only]`）。有可见文本时还会输出 `value="…"`，便于 `fill` 前后做 Diff。`contenteditable="false"` 与 `aria-disabled` 的编辑区不分配 ref。`fill` 使用该 `#N` 即可写入富文本框，无需再为每个站点单独配 whitelist。
 

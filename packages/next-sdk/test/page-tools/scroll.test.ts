@@ -299,4 +299,25 @@ describe('handleScroll - 内容在内部滚动容器里', () => {
 
     expect(res.content[0].text).toContain('已到达底部')
   })
+
+  it('复现：RTL 容器从 scrollLeft -200 向右滚到最右端；步骤 scroll(right)；期望结果注明已到达右边界', async () => {
+    const strip = document.createElement('div')
+    strip.dir = 'rtl'
+    strip.style.overflowX = 'auto'
+    Object.defineProperty(strip, 'scrollWidth', { configurable: true, value: 1000 })
+    Object.defineProperty(strip, 'clientWidth', { configurable: true, value: 200 })
+    Object.defineProperty(strip, 'scrollLeft', { configurable: true, writable: true, value: -200 })
+    // RTL 下 scrollLeft 的取值范围是 [-800, 0]，0 为最右端
+    strip.scrollBy = function (this: HTMLElement, opts?: ScrollToOptions | number) {
+      const left = typeof opts === 'object' ? (opts.left ?? 0) : 0
+      this.scrollLeft = Math.max(-800, Math.min(0, this.scrollLeft + left))
+      queueMicrotask(() => this.dispatchEvent(new Event('scrollend')))
+    } as Element['scrollBy']
+    document.body.append(strip)
+
+    const res = await handleScroll({ index: 0, right: true, pixels: 300 }, contextFor([strip]))
+
+    expect(strip.scrollLeft).toBe(0)
+    expect(res.content[0].text).toContain('水平滚动 200px，已到达右边界')
+  })
 })

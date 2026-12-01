@@ -527,6 +527,8 @@ function hasInteractiveDescendant(vnode: VNode): boolean {
   return vnode.children.some(c => c.ref !== undefined || hasInteractiveDescendant(c))
 }
 
+const isScrollContainerVNode = (v: VNode) => v.tokens.some((t) => t.startsWith('scrollable='))
+
 /**
  * 找到子树中恰好唯一一个有 ref 的节点，若有多个则返回 null。
  * 用于判断是否可将该子节点与父节点合并输出。
@@ -682,7 +684,10 @@ export function serializeVNode(
       singleChild &&
       singleChild.role === 'generic' &&
       !hasInteractiveDescendant(singleChild) &&
-      staticChildren.length === 0
+      staticChildren.length === 0 &&
+      // 合并行用子节点 ref、父节点 tokens：任一方是滚动容器时 scrollable 与编号会对应到不同元素
+      !isScrollContainerVNode(vnode) &&
+      !isScrollContainerVNode(singleChild)
     ) {
       const mergedName = outputName.trim() || singleChild.name.trim()
       // 合并输出时使用子节点 ref，避免 refMap 中的 #N 在 YAML 里丢失

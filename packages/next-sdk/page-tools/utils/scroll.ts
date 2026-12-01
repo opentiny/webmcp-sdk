@@ -27,16 +27,20 @@ export function getScrollInfo(target: Window | Element = window) {
     const scrollTop = el.scrollTop
     const scrollLeft = el.scrollLeft
     const pixelsBelow = el.scrollHeight - el.clientHeight - scrollTop
-    const pixelsRight = el.scrollWidth - el.clientWidth - scrollLeft
+    const maxScrollLeft = el.scrollWidth - el.clientWidth
+    // RTL 容器的 scrollLeft 从 0（最右端）向负值增长，换算成到左边缘的距离
+    const rtl = maxScrollLeft > 0 && (el.ownerDocument.defaultView ?? window).getComputedStyle(el).direction === 'rtl'
+    const pixelsLeft = rtl ? maxScrollLeft + scrollLeft : scrollLeft
+    const pixelsRight = maxScrollLeft - pixelsLeft
     return {
       scrollY: scrollTop, scrollX: scrollLeft,
       pixelsAbove: scrollTop, pixelsBelow: Math.max(0, pixelsBelow),
-      pixelsLeft: scrollLeft, pixelsRight: Math.max(0, pixelsRight),
+      pixelsLeft: Math.max(0, pixelsLeft), pixelsRight: Math.max(0, pixelsRight),
       pagesAbove: el.clientHeight > 0 ? scrollTop / el.clientHeight : 0,
       pagesBelow: el.clientHeight > 0 ? Math.max(0, pixelsBelow) / el.clientHeight : 0,
       atTop: scrollTop <= 1,
       atBottom: pixelsBelow <= 1,
-      atLeft: scrollLeft <= 1,
+      atLeft: pixelsLeft <= 1,
       atRight: pixelsRight <= 1,
     }
   }

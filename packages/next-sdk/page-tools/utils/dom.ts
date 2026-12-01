@@ -16,6 +16,11 @@ export function dispatchComposedEvents(el: Element, ...types: string[]) {
   }
 }
 
+/** 原生禁用（含 disabled fieldset 内的控件）或 aria-disabled 的表单控件 / 编辑宿主，fill、select 不得写入 */
+export function isDisabledControl(el: Element): boolean {
+  return el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true'
+}
+
 // ─── 辅助：穿透 Shadow DOM 的查询 ─────────────────────────────────────────
 export function deepQuerySelectorAll(selector: string, root: Document | Element | ShadowRoot = document): Element[] {
   const elements = Array.from(root.querySelectorAll(selector))

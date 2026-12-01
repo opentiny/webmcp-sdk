@@ -86,3 +86,45 @@ describe('handleFill - 依赖 change / blur 的表单', () => {
     expect(await fillInShadowDom('input')).toEqual(['input', 'change', 'blur'])
   })
 })
+
+describe('handleFill - 禁用的输入框', () => {
+  it('复现：编号指向滚动面板，面板里只有一个 disabled 输入框；步骤 fill(面板)；期望返回错误，输入框的值不变', async () => {
+    const panel = document.createElement('div')
+    panel.innerHTML = '<p>备注</p><input disabled value="已锁定">'
+    document.body.append(panel)
+
+    const res = await handleFill({ index: 0, text: '改写' }, contextFor(panel))
+
+    expect(res.isError).toBe(true)
+    expect(panel.querySelector('input')!.value).toBe('已锁定')
+  })
+
+  it.each([
+    [
+      'disabled 的 textarea',
+      (el: HTMLTextAreaElement) => {
+        el.disabled = true
+      }
+    ],
+    ['aria-disabled 的 textarea', (el: HTMLTextAreaElement) => el.setAttribute('aria-disabled', 'true')],
+    [
+      'disabled fieldset 里的 textarea',
+      (el: HTMLTextAreaElement) => {
+        const fieldset = document.createElement('fieldset')
+        fieldset.disabled = true
+        document.body.append(fieldset)
+        fieldset.append(el)
+      }
+    ]
+  ])('复现：编号指向%s；步骤 fill；期望返回错误，值不变', async (_name, disable) => {
+    const el = document.createElement('textarea')
+    el.value = '已锁定'
+    document.body.append(el)
+    disable(el)
+
+    const res = await handleFill({ index: 0, text: '改写' }, contextFor(el))
+
+    expect(res.isError).toBe(true)
+    expect(el.value).toBe('已锁定')
+  })
+})
