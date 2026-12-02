@@ -7,18 +7,39 @@ interface TrackedRequest {
   startedAt: number
 }
 
-// 进行中的 fetch / XHR，键为单调递增的请求编号
+// 进行中的 fetch / XHR，键为单调递增的请求编号；只登记动作进行期间开始的请求
 const inflight = new Map<number, TrackedRequest>()
 let seq = 0
 let installed = false
+// 进行中的动作数：从 beginAction() 到 settle() 结束
+let activeActions = 0
+// 正在读取的 fetch 响应副本，所有动作结束时取消
+const bodyReaders = new Map<number, ReadableStreamDefaultReader<Uint8Array>>()
 const xhrRequestInfo = new WeakMap<XMLHttpRequest, { method: string; url: string }>()
+// 每个 XHR 当前登记中的请求，值为结束登记的函数
+const xhrPending = new WeakMap<XMLHttpRequest, () => void>()
+// handler 在 beginAction() 之后提前返回或抛错时不会调用 settle()，超过该时间仍未结束的动作按已结束处理
+const ABANDONED_ACTION_MS = 10_000
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-function track(method: string, url: string): number {
+/** 没有进行中的动作时不登记，返回 undefined */
+function track(method: string, url: string): number | undefined {
+  if (activeActions === 0) return undefined
   const id = ++seq
   inflight.set(id, { method: method.toUpperCase(), url, startedAt: Date.now() })
   return id
+}
+
+function endAction() {
+  if (--activeActions > 0) return
+  // 之后的动作只等自己期间开始的请求，不再需要副本；
+  // 副本继续读取会让页面对响应体的 cancel() 无法传到源流，不结束的流还会一直下载
+  for (const [id, reader] of bodyReaders) {
+    reader.cancel().catch(() => undefined)
+    inflight.delete(id)
+  }
+  bodyReaders.clear()
 }
 
 function fetchTarget(args: Parameters<typeof fetch>): { method: string; url: string } {
@@ -29,19 +50,26 @@ function fetchTarget(args: Parameters<typeof fetch>): { method: string; url: str
 }
 
 /**
- * fetch 的 Promise 在响应头到达时就落定，页面要等响应体收完才能渲染结果，因此读完响应副本才算结束。
- * SSE 等流式响应不会结束，只计到响应头。
- * 不会 reject：它在包装后 fetch 的成功回调里执行，抛错会让页面拿到失败的 fetch。
+ * fetch 的 Promise 在响应头到达时就落定，页面要等响应体收完才能渲染结果，因此读完响应副本才算结束；
+ * 副本在所有动作结束时取消（endAction）。SSE 等流式响应不会结束，只计到响应头。
+ * 不抛错：它在包装后 fetch 的成功回调里执行，抛错会让页面拿到失败的 fetch。
  */
-function untilBodyDone(res: Response): Promise<void> {
+function trackBody(res: Response, id: number) {
+  const done = () => {
+    bodyReaders.delete(id)
+    inflight.delete(id)
+  }
   try {
-    if (!res.body || /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) return Promise.resolve()
+    if (!res.body || /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) return done()
     // 响应体已被读取或已锁定时 clone() 抛错（页面在包装之前安装的 fetch 封装可能这样返回），按已结束处理
     const reader = res.clone().body!.getReader()
+    bodyReaders.set(id, reader)
     const pump = (): Promise<void> => reader.read().then(({ done }) => (done ? undefined : pump()))
-    return pump().catch(() => undefined)
+    void pump()
+      .catch(() => undefined)
+      .then(done)
   } catch {
-    return Promise.resolve()
+    done()
   }
 }
 
@@ -53,9 +81,12 @@ function installRequestTracker() {
     window.fetch = function (this: unknown, ...args: Parameters<typeof fetch>) {
       const { method, url } = fetchTarget(args)
       const id = track(method, url)
-      return originalFetch.apply(this, args).then(
+      const result = originalFetch.apply(this, args)
+      // 动作之外的请求原样返回，不读取副本
+      if (id === undefined) return result
+      return result.then(
         (res) => {
-          void untilBodyDone(res).then(() => inflight.delete(id))
+          trackBody(res, id)
           return res
         },
         (err) => {
@@ -75,26 +106,44 @@ function installRequestTracker() {
     const originalSend = xhrProto.send
     xhrProto.send = function (this: XMLHttpRequest, ...args: Parameters<XMLHttpRequest['send']>) {
       const info = xhrRequestInfo.get(this) ?? { method: 'GET', url: '' }
+      // 同一个 XHR 再次 send 说明上一个请求已结束（open 会终止进行中的请求）
+      xhrPending.get(this)?.()
       const id = track(info.method, info.url)
-      this.addEventListener('loadend', () => inflight.delete(id), { once: true })
+      if (id === undefined) return originalSend.apply(this, args)
+      const finish = () => {
+        this.removeEventListener('loadend', onLoadEnd)
+        if (xhrPending.get(this) === finish) xhrPending.delete(this)
+        inflight.delete(id)
+      }
+      // 页面在 load / readystatechange 处理函数里复用该 XHR 再次 send 时，上一个请求的 loadend 在之后才派发，
+      // 此时状态不是 DONE，不属于本次请求；正常完成、abort、超时、出错时 loadend 派发时都是 DONE
+      const onLoadEnd = () => {
+        if (this.readyState === XMLHttpRequest.DONE) finish()
+      }
+      this.addEventListener('loadend', onLoadEnd)
+      xhrPending.set(this, finish)
       try {
         return originalSend.apply(this, args)
       } catch (err) {
         // 未 open、重复 send 时同步抛出 InvalidStateError，请求没有发出，不会触发 loadend
-        inflight.delete(id)
+        finish()
         throw err
       }
     }
   }
 }
 
+/**
+ * 请求地址不在页面上显示，查询串、hash 与用户信息常带 token、签名，不发给模型：
+ * 同源只显示路径，跨域显示 origin + 路径
+ */
 function displayUrl(url: string): string {
-  let shown = url
+  let shown: string
   try {
     const parsed = new URL(url, location.href)
-    shown = parsed.origin === location.origin ? parsed.pathname + parsed.search : parsed.href
+    shown = parsed.origin === location.origin ? parsed.pathname : parsed.origin + parsed.pathname
   } catch {
-    // 无法解析时按原样显示
+    shown = url.split(/[?#]/)[0]
   }
   return shown.length > 80 ? `${shown.slice(0, 77)}...` : shown
 }
@@ -129,25 +178,45 @@ function describePending(firstId: number, waitedMs: number): string | undefined 
   )
 }
 
+async function waitForRequests(firstId: number, maxWaitMs: number): Promise<string | undefined> {
+  const started = Date.now()
+  // 事件处理函数常在 await 之后才发请求，留一小段时间让请求登记
+  await sleep(30)
+  const deadline = started + maxWaitMs
+  const hasPending = () => [...inflight.keys()].some((id) => id >= firstId)
+  // 页面常在渲染加载态之后才发请求：DOM 稳定后再检查一次，上限内有新请求就继续等
+  do {
+    while (hasPending() && Date.now() < deadline) await sleep(50)
+    await waitForDomSettled()
+  } while (hasPending() && Date.now() < deadline)
+  return describePending(firstId, Date.now() - started)
+}
+
 /**
  * 在执行动作前调用，返回的 settle() 等待动作期间发起的 fetch / XHR 完成（最多 maxWaitMs），再等 DOM 稳定。
- * 动作开始前已在进行的请求（轮询、长连接）不计入，避免每次动作都等到上限。
+ * 只登记 beginAction() 到 settle() 结束之间开始的请求：动作开始前已在进行的请求（轮询、长连接）不计入，
+ * 动作之外的请求不读取响应副本。
  * 等待结束时仍有请求未完成，settle() 返回说明文字，由 withSettleNote 附加到工具结果。
  */
 export function beginAction(maxWaitMs = 2000) {
   installRequestTracker()
   const firstId = seq + 1
+  activeActions++
+  let ended = false
+  const end = () => {
+    if (ended) return
+    ended = true
+    clearTimeout(abandonTimer)
+    endAction()
+  }
+  const abandonTimer = setTimeout(end, ABANDONED_ACTION_MS)
   return {
     async settle(): Promise<string | undefined> {
-      const started = Date.now()
-      // 事件处理函数常在 await 之后才发请求，留一小段时间让请求登记
-      await sleep(30)
-      const deadline = started + maxWaitMs
-      while ([...inflight.keys()].some((id) => id >= firstId) && Date.now() < deadline) {
-        await sleep(50)
+      try {
+        return await waitForRequests(firstId, maxWaitMs)
+      } finally {
+        end()
       }
-      await waitForDomSettled()
-      return describePending(firstId, Date.now() - started)
     }
   }
 }

@@ -92,6 +92,9 @@ export async function handleScroll(args: any, ctx: ActionContext) {
     await waitForScrollEnd(scrollTarget)
   // 位移按滚动结束时的位置计算：之后等待请求期间，页面重渲染可能再次改变滚动位置
   const moved = getScrollInfo(scrollTarget)
+  // 滚动或滚轮常触发「加载更多」请求：派发滚轮时在 dispatchWheel 的观察期内等待，否则在下方等待，只执行一次
+  let settling: Promise<string | undefined> | undefined
+  const settle = () => (settling ??= action.settle())
 
   // 文档和容器都不能原生滚动：在目标元素（或视口中央的元素）上派发合成滚轮事件，供自行处理滚轮的区域使用。
   // percent 没有方向和距离，无法换算成滚轮增量，不派发
@@ -104,7 +107,8 @@ export async function handleScroll(args: any, ctx: ActionContext) {
       const size = clip ? (vertical ? clip.clientHeight : clip.clientWidth) : vertical ? window.innerHeight : window.innerWidth
       const amount = args.pixels ?? (vertical ? Math.round((args.numPages ?? 1) * size) : 300)
       const delta = forward ? amount : -amount
-      const { prevented, mutated } = await dispatchWheel(hit, vertical ? { deltaY: delta } : { deltaX: delta })
+      // 观察 DOM 变化到请求等待结束：滚轮处理函数常拦截事件后等请求返回才渲染新内容
+      const { prevented, mutated } = await dispatchWheel(hit, vertical ? { deltaY: delta } : { deltaX: delta }, settle)
       // 命中的常是区域里的一行文字，同时写出所在的裁剪区域，便于模型定位
       const where = clip && clip !== hit ? `${describeScrollContainer(clip)} 内的 ${describeScrollContainer(hit)}` : describeScrollContainer(hit)
       const dispatched = `页面和容器都不能原生滚动，已向 ${where} 派发滚轮事件（${vertical ? 'deltaY' : 'deltaX'}=${delta}）`
@@ -115,9 +119,8 @@ export async function handleScroll(args: any, ctx: ActionContext) {
     }
   }
 
-  // 滚动或滚轮常触发「加载更多」请求，等请求返回、新内容渲染后再采集位置和状态；
-  // 边界与当前位置按等待后的快照判断，加载出新内容后不会误报已到达底部
-  const settleNote = await action.settle()
+  // 等请求返回、新内容渲染后再采集位置和状态；边界与当前位置按等待后的快照判断，加载出新内容后不会误报已到达底部
+  const settleNote = await settle()
   const after = getScrollInfo(scrollTarget)
 
   const deltaY = Math.round(moved.scrollY - before.scrollY)

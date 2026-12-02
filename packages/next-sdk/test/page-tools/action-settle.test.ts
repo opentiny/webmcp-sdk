@@ -19,20 +19,56 @@ const slowFetch = (delayMs: number, body: unknown) =>
   (() =>
     new Promise((resolve) => setTimeout(() => resolve(new Response(JSON.stringify(body))), delayMs))) as typeof fetch
 
+/**
+ * 不会结束的非 SSE 流式响应（如以 text/plain 返回的生成接口），每 20ms 产出一块。
+ * sourceCancelled 在源流被取消时落定，对应浏览器里关闭网络连接、停止下载
+ */
+const endlessTextStream = () => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let onCancel!: (value: string) => void
+  const sourceCancelled = new Promise<string>((resolve) => (onCancel = resolve))
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      pull: (controller) =>
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            controller.enqueue(new TextEncoder().encode('token '))
+            resolve()
+          }, 20)
+        }),
+      cancel: () => {
+        clearTimeout(timer)
+        onCancel('源流已取消')
+      }
+    }),
+    { headers: { 'content-type': 'text/plain' } }
+  )
+  return { response, sourceCancelled }
+}
+
+/** promise 在 ms 内落定时返回其结果，否则返回「超时」 */
+const withinMs = <T>(promise: Promise<T>, ms: number) =>
+  Promise.race([promise, new Promise<string>((resolve) => setTimeout(() => resolve('超时'), ms))])
+
 // 页面上的 window.fetch 只赋值一次（动作首次执行时会包装它），各用例通过 fetchImpl 切换接口行为
 let fetchImpl: typeof fetch
 // jsdom 的 XHR 会发出真实网络请求；原型上的 send 同样只替换一次，由 xhrSendImpl 决定请求何时结束
 let xhrSendImpl: (xhr: XMLHttpRequest) => void
+// 替换后的 send 不经过 jsdom 的状态机，用实例属性模拟 readyState：send 后为 OPENED，完成时为 DONE
+const xhrState = new WeakMap<XMLHttpRequest, number>()
 beforeAll(() => {
   window.fetch = ((...args: Parameters<typeof fetch>) => fetchImpl(...args)) as typeof fetch
   XMLHttpRequest.prototype.send = function (this: XMLHttpRequest) {
+    xhrState.set(this, XMLHttpRequest.OPENED)
+    Object.defineProperty(this, 'readyState', { configurable: true, get: () => xhrState.get(this) })
     xhrSendImpl(this)
   }
 })
 
-/** 模拟 XHR 在 delayMs 后完成 */
+/** 模拟 XHR 在 delayMs 后完成：按规范先派发 load，再派发 loadend */
 const xhrLoadAfter = (delayMs: number) => (xhr: XMLHttpRequest) =>
   setTimeout(() => {
+    xhrState.set(xhr, XMLHttpRequest.DONE)
     xhr.dispatchEvent(new ProgressEvent('load'))
     xhr.dispatchEvent(new ProgressEvent('loadend'))
   }, delayMs)
@@ -90,6 +126,26 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     expect(snapshots.at(-1)).toContain('查询完成：共 5 条')
   })
 
+  it('复现：点击后先显示加载态，300ms 后才发出请求；步骤 click；期望返回的页面状态里已有查询结果', async () => {
+    // clickElement 派发 click 后自带 200ms 等待，延迟 300ms 才能让请求落在 settle() 的 DOM 稳定等待期间
+    fetchImpl = slowFetch(300, { total: 2 })
+    document.body.innerHTML = '<button>查询</button><p id="out"></p>'
+    const button = document.querySelector('button')!
+    const out = document.getElementById('out')!
+    button.addEventListener('click', () => {
+      out.textContent = '加载中…'
+      setTimeout(async () => {
+        const data = await (await window.fetch('api/search')).json()
+        out.textContent = `查询完成：共 ${data.total} 条`
+      }, 300)
+    })
+    const snapshots: string[] = []
+
+    await handleClick({ index: 0 }, contextFor(button, snapshots))
+
+    expect(snapshots.at(-1)).toContain('查询完成：共 2 条')
+  })
+
   it('请求超过等待上限时照常返回，并在结果里列出未完成的请求和页面上的加载指示', async () => {
     fetchImpl = slowFetch(5_000, {})
     document.body.innerHTML = '<button>导出</button><div role="progressbar" aria-label="导出进度"></div>'
@@ -102,8 +158,26 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     expect(Date.now() - started).toBeLessThan(3000)
     const text = res.content[0].text
     expect(text).toContain('仍有 1 个请求未完成')
-    expect(text).toContain('GET /api/export?id=7')
+    expect(text).toContain('GET /api/export（')
     expect(text).toContain('progressbar')
+  })
+
+  it('复现：未完成的请求 URL 带 access_token 或签名参数；步骤 click 且请求超过上限；期望结果只列出 origin 与路径，不含查询串和用户信息', async () => {
+    fetchImpl = slowFetch(5_000, {})
+    document.body.innerHTML = '<button>下载</button>'
+    const button = document.querySelector('button')!
+    button.addEventListener('click', () => {
+      void window.fetch('/api/export?id=7&access_token=SECRET-TOKEN#top')
+      void window.fetch('https://user:pw@files.example.com/dl/report.csv?X-Amz-Signature=SIG-VALUE')
+    })
+
+    const res = await handleClick({ index: 0 }, contextFor(button, []))
+
+    const text = res.content[0].text
+    expect(text).toContain('GET /api/export（')
+    expect(text).toContain('GET https://files.example.com/dl/report.csv（')
+    for (const secret of ['SECRET-TOKEN', 'access_token', 'SIG-VALUE', 'user:pw', '#top'])
+      expect(text).not.toContain(secret)
   })
 
   it('动作发起的 SSE 只计到响应头，不拖慢点击返回', async () => {
@@ -128,7 +202,7 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     fetchImpl = slowFetch(10_000, {})
     document.body.innerHTML = '<button>展开</button>'
     const button = document.querySelector('button')!
-    // 先执行一次动作，确保之后页面发出的请求都被计数
+    // 先执行一次动作，确保 window.fetch 已被包装
     await handleClick({ index: 0 }, contextFor(button, []))
     void window.fetch('api/poll')
     const started = Date.now()
@@ -136,6 +210,36 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     await handleClick({ index: 0 }, contextFor(button, []))
 
     expect(Date.now() - started).toBeLessThan(1500)
+  })
+
+  it('复现：点击建立不结束的 text/plain 流，页面读一块后取消；步骤 click；期望动作结束后源流被取消（停止下载）', async () => {
+    const stream = endlessTextStream()
+    fetchImpl = (async () => stream.response) as typeof fetch
+    document.body.innerHTML = '<button>生成</button>'
+    const button = document.querySelector('button')!
+    button.addEventListener('click', async () => {
+      const reader = (await window.fetch('api/generate')).body!.getReader()
+      await reader.read()
+      void reader.cancel()
+    })
+
+    await handleClick({ index: 0 }, contextFor(button, []))
+
+    expect(await withinMs(stream.sourceCancelled, 300)).toBe('源流已取消')
+  })
+
+  it('复现：动作之外页面建立不结束的 text/plain 流并在读一块后取消；步骤 页面自行请求；期望源流立即被取消', async () => {
+    document.body.innerHTML = '<button>展开</button>'
+    // 先执行一次动作，确保 window.fetch 已被包装
+    await handleClick({ index: 0 }, contextFor(document.querySelector('button')!, []))
+    const stream = endlessTextStream()
+    fetchImpl = (async () => stream.response) as typeof fetch
+
+    const reader = (await window.fetch('api/generate')).body!.getReader()
+    await reader.read()
+    void reader.cancel()
+
+    expect(await withinMs(stream.sourceCancelled, 300)).toBe('源流已取消')
   })
 
   it('复现：页面的 fetch 封装返回响应体已被读取的 Response；步骤 click；期望页面的 fetch 照常成功，点击不等到上限', async () => {
@@ -178,6 +282,32 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     await handleClick({ index: 0 }, contextFor(button, snapshots))
 
     expect(snapshots.at(-1)).toContain('查询完成')
+  })
+
+  it('复现：页面在第一个 XHR 的 load 处理函数里复用同一个对象请求下一页；步骤 click；期望返回的页面状态里已有第 2 页', async () => {
+    document.body.innerHTML = '<button>加载</button><p id="out"></p>'
+    const button = document.querySelector('button')!
+    const out = document.getElementById('out')!
+    button.addEventListener('click', () => {
+      const xhr = new XMLHttpRequest()
+      let page = 1
+      xhr.addEventListener('load', () => {
+        out.textContent = `第 ${page} 页`
+        if (page++ === 1) {
+          xhrSendImpl = xhrLoadAfter(500)
+          xhr.open('GET', 'api/list?page=2')
+          xhr.send()
+        }
+      })
+      xhrSendImpl = xhrLoadAfter(100)
+      xhr.open('GET', 'api/list?page=1')
+      xhr.send()
+    })
+    const snapshots: string[] = []
+
+    await handleClick({ index: 0 }, contextFor(button, snapshots))
+
+    expect(snapshots.at(-1)).toContain('第 2 页')
   })
 
   it('复现：页面对 XHR 调用 send 时抛出 InvalidStateError；步骤 click；期望点击不等到上限，结果不列出没有发出的请求', async () => {
@@ -267,11 +397,12 @@ describe('handleScroll - 滚动后等待页面请求完成再返回状态', () =
     const res = await handleScroll({ index: 0, down: true, pixels: 300 }, contextFor(box, []))
 
     expect(res.content[0].text).toContain('垂直滚动 300px')
-    expect(res.content[0].text).toContain('仍有 1 个请求未完成：GET /api/list?page=3')
+    expect(res.content[0].text).toContain('仍有 1 个请求未完成：GET /api/list（')
   })
 
-  it('复现：自绘时间线在滚轮处理函数里请求下一页；步骤 scroll(index=时间线, down)；期望返回的页面状态里已有下一页内容', async () => {
-    // 文档本身不可滚动（jsdom 下 scrollHeight 为 0），window.scrollBy 不产生位移
+  /** 自绘时间线：文档不能原生滚动，滚轮处理函数拦截事件，请求 500ms 返回后才渲染下一页 */
+  function wheelLoadedTimeline() {
+    // jsdom 下文档 scrollHeight 为 0，window.scrollBy 不产生位移
     window.scrollBy = (() =>
       queueMicrotask(() => document.dispatchEvent(new Event('scrollend')))) as typeof window.scrollBy
     fetchImpl = slowFetch(500, { rows: 20 })
@@ -282,10 +413,24 @@ describe('handleScroll - 滚动后等待页面请求完成再返回状态', () =
       const data = await (await window.fetch('api/timeline?offset=20')).json()
       timeline.textContent = `第 21–${20 + data.rows} 行`
     })
+    return timeline
+  }
+
+  it('复现：自绘时间线在滚轮处理函数里请求下一页；步骤 scroll(index=时间线, down)；期望返回的页面状态里已有下一页内容', async () => {
+    const timeline = wheelLoadedTimeline()
     const snapshots: string[] = []
 
     await handleScroll({ index: 0, down: true }, contextFor(timeline, snapshots))
 
     expect(snapshots.at(-1)).toContain('第 21–40 行')
+  })
+
+  it('复现：自绘时间线拦截滚轮后等请求返回才渲染下一页；步骤 scroll(index=时间线, down)；期望结果说明页面内容有变化，不提示可能已到达底部', async () => {
+    const timeline = wheelLoadedTimeline()
+
+    const res = await handleScroll({ index: 0, down: true }, contextFor(timeline, []))
+
+    expect(res.content[0].text).toContain('页面内容有变化')
+    expect(res.content[0].text).not.toContain('可能已到达')
   })
 })
