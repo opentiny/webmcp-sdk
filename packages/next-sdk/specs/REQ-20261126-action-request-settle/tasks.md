@@ -24,9 +24,13 @@
   - 产物：`packages/next-sdk/page-tools/utils/network.ts`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`
   - [x] 测试：`packages/next-sdk/test/page-tools/action-settle.test.ts`（同地址请求乱序完成、`open` 同步派发的 `readystatechange` 中 `send` 的复现用例）
 
+- [x] Task 8: `fetch` 包装函数对 `fetch(null)` 不再同步抛错，解析不了请求地址时原样转发；动作开始前同一精度区间内发出的同地址请求的条目，不再结束动作期间的登记
+  - 产物：`packages/next-sdk/page-tools/utils/network.ts`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`
+  - [x] 测试：`packages/next-sdk/test/page-tools/action-settle.test.ts`（时钟精度较粗时同地址轮询先完成、`fetch(null)` 的复现用例）
+
 ## 依赖顺序
 
-1 → 2 → 3 → 4 → 5 → 6 → 7
+1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 
 ## 验收命令
 

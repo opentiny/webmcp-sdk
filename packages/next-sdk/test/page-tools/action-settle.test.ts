@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ActionContext } from '../../page-tools/context'
 import { handleClick } from '../../page-tools/handlers/click'
@@ -207,6 +207,46 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     await handleClick({ index: 0 }, contextFor(button, snapshots))
 
     expect(snapshots.at(-1)).toContain('任务已完成')
+  })
+
+  it('复现：时钟精度较粗，动作前的同地址轮询与动作期间的请求开始时间截断为同一值，轮询先完成；步骤 click；期望仍等到动作期间的请求完成', async () => {
+    document.body.innerHTML = '<button>刷新</button><p id="out"></p>'
+    const button = document.querySelector('button')!
+    await handleClick({ index: 0 }, contextFor(button, []))
+    // 浏览器按精度截断 performance.now() 与条目的 startTime；冻结时钟，模拟轮询、动作开始与动作请求落在同一个精度区间
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      fetchImpl = networkFetch(0, 300, {})
+      void window.fetch('api/status')
+      fetchImpl = networkFetch(0, 800, { state: '已完成' })
+      button.addEventListener('click', async () => {
+        const data = await (await window.fetch('api/status')).json()
+        document.getElementById('out')!.textContent = `任务${data.state}`
+      })
+      const snapshots: string[] = []
+
+      await handleClick({ index: 0 }, contextFor(button, snapshots))
+
+      expect(snapshots.at(-1)).toContain('任务已完成')
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('复现：页面调用 fetch(null)；步骤 页面自行请求；期望与原生 fetch 一样把 null 当作地址转发，不同步抛错', async () => {
+    document.body.innerHTML = '<button>刷新</button>'
+    // 先执行一次动作，确保 window.fetch 已被包装
+    await handleClick({ index: 0 }, contextFor(document.querySelector('button')!, []))
+    const inputs: unknown[] = []
+    fetchImpl = ((input: RequestInfo | URL) => {
+      inputs.push(input)
+      return Promise.resolve(new Response('{}'))
+    }) as typeof fetch
+
+    const res = await window.fetch(null as unknown as string)
+
+    expect(res.ok).toBe(true)
+    expect(inputs).toEqual([null])
   })
 
   it('复现：页面在包装前安装的 fetch 封装给请求地址加上网关前缀，响应体 600ms 后才到；步骤 click；期望返回的页面状态里已有查询结果', async () => {

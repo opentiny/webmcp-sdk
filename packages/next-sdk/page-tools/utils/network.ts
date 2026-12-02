@@ -20,6 +20,13 @@ let resourceTimingSupported = false
 const awaitingTiming = new Map<number, { urls: string[]; startTime: number }>()
 // 动作期间收到、尚未匹配的 fetch 条目；条目可能早于响应头的回调到达
 const timingEntries: PerformanceEntry[] = []
+// 没有进行中的动作时开始的动作，在 beginAction() 时取的 performance.now()
+let batchStart = -Infinity
+// 动作之外最近一次调用原 fetch 返回时的 performance.now()，以及该时刻发出的请求地址
+let outsideFetchTime = NaN
+let outsideFetchUrls: string[] = []
+// 与 batchStart 同一时刻、在动作开始前发出的 fetch 的绝对地址：它们的条目 startTime 可能等于动作期间的登记
+const preActionHrefs: string[] = []
 const xhrRequestInfo = new WeakMap<XMLHttpRequest, { method: string; url: string }>()
 // 每个 XHR 当前登记中的请求，值为结束登记的函数
 const xhrPending = new WeakMap<XMLHttpRequest, () => void>()
@@ -47,11 +54,12 @@ function endAction() {
   inflight.clear()
   awaitingTiming.clear()
   timingEntries.length = 0
+  preActionHrefs.length = 0
 }
 
 function fetchTarget(args: Parameters<typeof fetch>): { method: string; url: string } {
   const [input, init] = args
-  const request = typeof input === 'object' && 'url' in input ? input : undefined
+  const request = input !== null && typeof input === 'object' && 'url' in input ? input : undefined
   const url = typeof input === 'string' ? input : request ? request.url : String(input)
   return { method: init?.method ?? request?.method ?? 'GET', url }
 }
@@ -66,15 +74,37 @@ function httpHref(url: string): string | undefined {
   }
 }
 
+/** 动作之外调用原 fetch 后记录调用时刻与地址，只保留最近一个时刻的记录 */
+function noteOutsideFetch(url: string) {
+  if (!resourceTimingSupported) return
+  const now = performance.now()
+  if (now !== outsideFetchTime) {
+    outsideFetchTime = now
+    outsideFetchUrls = []
+  }
+  outsideFetchUrls.push(url)
+}
+
 /**
  * 用收到的条目结束对应的 fetch 登记。条目只能结束地址相同、开始时间不晚于条目 startTime 的登记
- * （两者取自同一时钟、按同一精度截断，不会倒序；可能相等），动作开始前发起的请求的条目因此不会结束任何登记。
+ * （两者取自同一时钟、按同一精度截断，不会倒序；可能相等）。
+ * 动作开始前发起的请求，条目 startTime 不晚于 batchStart，而动作期间的登记不早于 batchStart，
+ * 两者只在同一精度区间内相等：此时先用条目抵消 preActionHrefs 中的同地址请求，再参与匹配，
+ * 无法区分时让动作多等（至多到上限），而不是提前结束动作期间的请求。
  * 有多个登记符合时结束开始最晚的一个：同一地址的请求乱序完成时，开始较早的登记留给开始较早的条目，
  * 已产出条目的请求都能结束对应数量的登记
  */
 function matchTimingEntries() {
   for (let i = timingEntries.length - 1; i >= 0; i--) {
     const entry = timingEntries[i]
+    if (entry.startTime === batchStart) {
+      const pre = preActionHrefs.indexOf(entry.name)
+      if (pre >= 0) {
+        preActionHrefs.splice(pre, 1)
+        timingEntries.splice(i, 1)
+        continue
+      }
+    }
     let matched: number | undefined
     let latest = -Infinity
     for (const [id, req] of awaitingTiming) {
@@ -121,10 +151,21 @@ function installRequestTracker() {
   const originalFetch = window.fetch
   if (typeof originalFetch === 'function') {
     window.fetch = function (this: unknown, ...args: Parameters<typeof fetch>) {
-      const { method, url } = fetchTarget(args)
+      let target: { method: string; url: string }
+      try {
+        target = fetchTarget(args)
+      } catch {
+        // 参数无法转换为地址时（如 toString 抛错），原生 fetch 返回失败的 Promise 而不是同步抛错：原样转发，不登记
+        return originalFetch.apply(this, args)
+      }
+      const { method, url } = target
       const id = track(method, url)
       // 动作之外的请求原样转发
-      if (id === undefined) return originalFetch.apply(this, args)
+      if (id === undefined) {
+        const result = originalFetch.apply(this, args)
+        noteOutsideFetch(url)
+        return result
+      }
       const href = resourceTimingSupported ? httpHref(url) : undefined
       if (href) awaitingTiming.set(id, { urls: [href], startTime: performance.now() })
       let result: Promise<Response>
@@ -267,6 +308,17 @@ async function waitForRequests(firstId: number, maxWaitMs: number): Promise<stri
 export function beginAction(maxWaitMs = 2000) {
   installRequestTracker()
   const firstId = seq + 1
+  if (activeActions === 0) {
+    batchStart = performance.now()
+    // 与动作开始同一时刻发出的请求，条目 startTime 可能等于动作期间的登记；更早时刻发出的请求条目一定更早
+    if (outsideFetchTime === batchStart)
+      for (const url of outsideFetchUrls) {
+        const href = httpHref(url)
+        if (href) preActionHrefs.push(href)
+      }
+    outsideFetchUrls = []
+    outsideFetchTime = NaN
+  }
   activeActions++
   let ended = false
   const end = () => {
