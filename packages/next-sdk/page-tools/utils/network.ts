@@ -31,12 +31,18 @@ function fetchTarget(args: Parameters<typeof fetch>): { method: string; url: str
 /**
  * fetch 的 Promise 在响应头到达时就落定，页面要等响应体收完才能渲染结果，因此读完响应副本才算结束。
  * SSE 等流式响应不会结束，只计到响应头。
+ * 不会 reject：它在包装后 fetch 的成功回调里执行，抛错会让页面拿到失败的 fetch。
  */
 function untilBodyDone(res: Response): Promise<void> {
-  if (!res.body || /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) return Promise.resolve()
-  const reader = res.clone().body!.getReader()
-  const pump = (): Promise<void> => reader.read().then(({ done }) => (done ? undefined : pump()))
-  return pump().catch(() => undefined)
+  try {
+    if (!res.body || /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) return Promise.resolve()
+    // 响应体已被读取或已锁定时 clone() 抛错（页面在包装之前安装的 fetch 封装可能这样返回），按已结束处理
+    const reader = res.clone().body!.getReader()
+    const pump = (): Promise<void> => reader.read().then(({ done }) => (done ? undefined : pump()))
+    return pump().catch(() => undefined)
+  } catch {
+    return Promise.resolve()
+  }
 }
 
 function installRequestTracker() {
@@ -71,7 +77,13 @@ function installRequestTracker() {
       const info = xhrRequestInfo.get(this) ?? { method: 'GET', url: '' }
       const id = track(info.method, info.url)
       this.addEventListener('loadend', () => inflight.delete(id), { once: true })
-      return originalSend.apply(this, args)
+      try {
+        return originalSend.apply(this, args)
+      } catch (err) {
+        // 未 open、重复 send 时同步抛出 InvalidStateError，请求没有发出，不会触发 loadend
+        inflight.delete(id)
+        throw err
+      }
     }
   }
 }
@@ -100,7 +112,7 @@ function visibleLoadingIndicators(): string[] {
   return [...found]
 }
 
-/** 等待结束时仍有本次动作发起的请求未完成，生成给模型的说明；全部完成时返回 undefined */
+/** 等待结束时仍有动作期间发起的请求未完成，生成给模型的说明；全部完成时返回 undefined */
 function describePending(firstId: number, waitedMs: number): string | undefined {
   const now = Date.now()
   const pending = [...inflight].filter(([id]) => id >= firstId).map(([, req]) => req)
