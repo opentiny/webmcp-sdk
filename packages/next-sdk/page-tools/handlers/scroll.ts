@@ -162,7 +162,7 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   const posInfo = isHorizontal
     ? `当前水平滚动位置: scrollX=${Math.round(after.scrollX)}px，左侧 ${after.pagesAbove.toFixed(1)} 屏，右侧 ${after.pagesBelow.toFixed(1)} 屏`
     : `当前滚动位置: scrollY=${Math.round(after.scrollY)}px，上方 ${after.pagesAbove.toFixed(1)} 屏，下方 ${after.pagesBelow.toFixed(1)} 屏，位置 ${positionPercent(after)}%`
-  const scrollResult = wheelMsg ? `[滚动结果] ${wheelMsg}` : `[滚动结果] ${scrollMsg}${wheelNote}${driftNote}\n${posInfo}`
+  const scrollResult = wheelMsg ? `[滚动结果] ${wheelMsg}${driftNote}` : `[滚动结果] ${scrollMsg}${wheelNote}${driftNote}\n${posInfo}`
 
   const stateResult = await ctx.buildBrowserStateResponse(mode)
   stateResult.content[0].text = withStateFields(stateResult.content[0].text, { scrollResult, ...(settleNote ? { waitResult: settleNote } : {}) })

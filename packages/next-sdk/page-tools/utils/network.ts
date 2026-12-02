@@ -13,8 +13,13 @@ let seq = 0
 let installed = false
 // 进行中的动作数：从 beginAction() 到 settle() 结束
 let activeActions = 0
-// 正在读取的 fetch 响应副本，所有动作结束时取消
-const bodyReaders = new Map<number, ReadableStreamDefaultReader<Uint8Array>>()
+// 浏览器在 fetch 的响应体接收完毕（或请求失败、被中止、响应体被取消）时产出 Resource Timing 条目，
+// 条目的 name 是请求的初始绝对地址（重定向不改变），startTime 不早于调用 fetch 的时刻
+let resourceTimingSupported = false
+// 等待 Resource Timing 条目的 fetch：可能的条目地址与调用 fetch 的时刻
+const awaitingTiming = new Map<number, { urls: string[]; startTime: number }>()
+// 动作期间收到、尚未匹配的 fetch 条目；条目可能早于响应头的回调到达
+const timingEntries: PerformanceEntry[] = []
 const xhrRequestInfo = new WeakMap<XMLHttpRequest, { method: string; url: string }>()
 // 每个 XHR 当前登记中的请求，值为结束登记的函数
 const xhrPending = new WeakMap<XMLHttpRequest, () => void>()
@@ -31,15 +36,17 @@ function track(method: string, url: string): number | undefined {
   return id
 }
 
+function untrack(id: number) {
+  inflight.delete(id)
+  awaitingTiming.delete(id)
+}
+
 function endAction() {
   if (--activeActions > 0) return
-  // 后续动作只等待自己期间开始的请求，不需要这些副本；
-  // 如果副本继续读取，页面对响应体调用 cancel() 将无法传到源流，不结束的流会一直下载
-  for (const [id, reader] of bodyReaders) {
-    reader.cancel().catch(() => undefined)
-    inflight.delete(id)
-  }
-  bodyReaders.clear()
+  // 后续动作只等待自己期间开始的请求，之前的登记不再需要
+  inflight.clear()
+  awaitingTiming.clear()
+  timingEntries.length = 0
 }
 
 function fetchTarget(args: Parameters<typeof fetch>): { method: string; url: string } {
@@ -49,48 +56,78 @@ function fetchTarget(args: Parameters<typeof fetch>): { method: string; url: str
   return { method: init?.method ?? request?.method ?? 'GET', url }
 }
 
-/**
- * fetch 的 Promise 在响应头到达时就落定，但页面要等响应体收完才能渲染结果，因此读完响应副本才算结束；
- * 当所有动作都结束时，endAction 会取消副本读取。SSE 等流式响应不会结束，只计到响应头。
- * 此函数不能抛错：它在包装后 fetch 的成功回调里执行，抛错会导致页面的 fetch 失败。
- */
-function trackBody(res: Response, id: number) {
-  const done = () => {
-    bodyReaders.delete(id)
-    inflight.delete(id)
-  }
+/** Resource Timing 只为 http(s) 请求产出条目；data:、blob: 等地址返回 undefined */
+function httpHref(url: string): string | undefined {
   try {
-    if (!res.body || /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) return done()
-    // 页面在包装前安装的 fetch 封装可能返回响应体已读或已锁定的 Response，此时 clone() 会抛错，按已结束处理
-    const reader = res.clone().body!.getReader()
-    bodyReaders.set(id, reader)
-    const pump = (): Promise<void> => reader.read().then(({ done }) => (done ? undefined : pump()))
-    void pump()
-      .catch(() => undefined)
-      .then(done)
+    const parsed = new URL(url, document.baseURI)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : undefined
   } catch {
-    done()
+    return undefined
   }
+}
+
+/** 用收到的条目结束对应的 fetch 登记；同一地址有多个请求时，先开始的请求先匹配 */
+function matchTimingEntries() {
+  for (const [id, req] of awaitingTiming) {
+    // performance.now() 精度有限，允许 1ms 误差
+    const index = timingEntries.findIndex((e) => e.startTime >= req.startTime - 1 && req.urls.includes(e.name))
+    if (index < 0) continue
+    timingEntries.splice(index, 1)
+    untrack(id)
+  }
+}
+
+/**
+ * fetch 的 Promise 在响应头到达时就落定，但页面要等响应体收完才能渲染结果，因此等到 Resource Timing 条目才算结束。
+ * 工具不读取响应体，页面对响应体的读取与取消不受影响。以下响应不会产出可匹配的条目，只计到响应头：
+ * SSE 等流式响应（不会结束）、没有 URL 的响应（页面封装合成的 Response、no-cors 的不透明响应）、
+ * 非 http(s) 地址，以及不支持 Resource Timing 的环境。
+ */
+function onFetchHeaders(id: number, res: Response) {
+  const req = awaitingTiming.get(id)
+  if (!req || !res.url || /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) return untrack(id)
+  // 页面在包装前安装的 fetch 封装可能改写了请求地址，条目的 name 与响应的 url 一致（未重定向时）
+  if (!req.urls.includes(res.url)) req.urls.push(res.url)
+  matchTimingEntries()
 }
 
 function installRequestTracker() {
   if (installed) return
   installed = true
+  const Observer = window.PerformanceObserver
+  if (typeof Observer === 'function' && Observer.supportedEntryTypes?.includes('resource')) {
+    resourceTimingSupported = true
+    new Observer((list) => {
+      if (activeActions === 0) return
+      for (const entry of list.getEntries())
+        if ((entry as PerformanceResourceTiming).initiatorType === 'fetch') timingEntries.push(entry)
+      matchTimingEntries()
+    }).observe({ type: 'resource' })
+  }
   const originalFetch = window.fetch
   if (typeof originalFetch === 'function') {
     window.fetch = function (this: unknown, ...args: Parameters<typeof fetch>) {
       const { method, url } = fetchTarget(args)
       const id = track(method, url)
-      const result = originalFetch.apply(this, args)
-      // 动作之外的请求原样返回，不读取副本
-      if (id === undefined) return result
+      // 动作之外的请求原样转发
+      if (id === undefined) return originalFetch.apply(this, args)
+      const href = resourceTimingSupported ? httpHref(url) : undefined
+      if (href) awaitingTiming.set(id, { urls: [href], startTime: performance.now() })
+      let result: Promise<Response>
+      try {
+        result = originalFetch.apply(this, args)
+      } catch (err) {
+        // 原生 fetch 不会同步抛错，页面在包装前安装的封装可能会；请求没有发出
+        untrack(id)
+        throw err
+      }
       return result.then(
         (res) => {
-          trackBody(res, id)
+          onFetchHeaders(id, res)
           return res
         },
         (err) => {
-          inflight.delete(id)
+          untrack(id)
           throw err
         }
       )
@@ -100,14 +137,18 @@ function installRequestTracker() {
   if (xhrProto) {
     const originalOpen = xhrProto.open
     xhrProto.open = function (this: XMLHttpRequest, ...args: unknown[]) {
+      const previous = xhrPending.get(this)
+      const result = (originalOpen as (...a: unknown[]) => void).apply(this, args)
+      // open() 会终止进行中的请求且不派发 loadend，在这里结束上一个登记；open 抛错时请求不受影响，保留登记
+      previous?.()
       xhrRequestInfo.set(this, { method: String(args[0]), url: String(args[1]) })
-      return (originalOpen as (...a: unknown[]) => void).apply(this, args)
+      return result
     } as XMLHttpRequest['open']
     const originalSend = xhrProto.send
     xhrProto.send = function (this: XMLHttpRequest, ...args: Parameters<XMLHttpRequest['send']>) {
+      // 仍有登记且之后没有调用 open：上一个请求还没结束，原生 send 会抛出 InvalidStateError，上一个请求继续进行
+      if (xhrPending.has(this)) return originalSend.apply(this, args)
       const info = xhrRequestInfo.get(this) ?? { method: 'GET', url: '' }
-      // 同一个 XHR 再次 send 说明上一个请求已结束（open 会终止进行中的请求）
-      xhrPending.get(this)?.()
       const id = track(info.method, info.url)
       if (id === undefined) return originalSend.apply(this, args)
       const finish = () => {
@@ -115,7 +156,7 @@ function installRequestTracker() {
         if (xhrPending.get(this) === finish) xhrPending.delete(this)
         inflight.delete(id)
       }
-      // 页面在 load 或 readystatechange 处理函数里复用该 XHR 再次 send 时，上一个请求的 loadend 会在之后派发，
+      // 页面在 load 或 readystatechange 处理函数里复用该 XHR 再次 open、send 时，上一个请求的 loadend 会在之后派发，
       // 此时 readyState 不是 DONE，不属于本次请求；正常完成、abort、超时或出错时，loadend 派发时的 readyState 都是 DONE
       const onLoadEnd = () => {
         if (this.readyState === XMLHttpRequest.DONE) finish()
@@ -125,7 +166,7 @@ function installRequestTracker() {
       try {
         return originalSend.apply(this, args)
       } catch (err) {
-        // 未 open、重复 send 时同步抛出 InvalidStateError，请求没有发出，不会触发 loadend
+        // 未 open 时同步抛出 InvalidStateError，请求没有发出，不会触发 loadend
         finish()
         throw err
       }
@@ -195,7 +236,7 @@ async function waitForRequests(firstId: number, maxWaitMs: number): Promise<stri
 /**
  * 在执行动作前调用。返回的 settle() 会先等待动作期间发起的 fetch / XHR 完成（最多 maxWaitMs），再等待 DOM 稳定。
  * 只登记从 beginAction() 到 settle() 结束之间开始的请求：动作开始前已在进行的请求（如轮询、长连接）不计入，
- * 动作之外的请求不读取响应副本。
+ * 动作之外的请求原样转发。
  * 等待结束时如果仍有请求未完成，settle() 返回说明文字，由 withSettleNote 附加到工具结果中。
  */
 export function beginAction(maxWaitMs = 2000) {

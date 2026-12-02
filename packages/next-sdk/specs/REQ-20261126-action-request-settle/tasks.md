@@ -16,9 +16,13 @@
   - 产物：`packages/next-sdk/page-tools/utils/network.ts`、`packages/next-sdk/page-tools/utils/scroll.ts`、`packages/next-sdk/page-tools/handlers/scroll.ts`、`REQ-20261126-scroll-wheel-fallback` 的 `requirements.md` / `design.md`
   - [x] 测试：`packages/next-sdk/test/page-tools/action-settle.test.ts`（加载态后发请求、URL 带凭据、XHR 复用、动作期间与动作之外取消不结束的流、滚轮拦截后等请求才渲染的复现用例）
 
+- [x] Task 6: `fetch` 改用 Resource Timing 条目判断结束，不再读取响应副本；原 `fetch` 同步抛错时移除登记；XHR 在 `open` 时结束上一个登记，进行中重复 `send` 时不改动登记；合成 `wheel` 的结果附带等待期间的位置变化；同步更新用户文档与 Skill
+  - 产物：`packages/next-sdk/page-tools/utils/network.ts`、`packages/next-sdk/page-tools/handlers/scroll.ts`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`
+  - [x] 测试：`packages/next-sdk/test/page-tools/action-settle.test.ts`（同地址轮询先完成、封装改写地址、封装同步抛错、XHR 重复 `send`、XHR 再次 `open`、滚轮后位置变化的复现用例）
+
 ## 依赖顺序
 
-1 → 2 → 3 → 4 → 5
+1 → 2 → 3 → 4 → 5 → 6
 
 ## 验收命令
 
