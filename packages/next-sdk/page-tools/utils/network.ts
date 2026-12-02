@@ -66,27 +66,41 @@ function httpHref(url: string): string | undefined {
   }
 }
 
-/** 用收到的条目结束对应的 fetch 登记；同一地址有多个请求时，先开始的请求先匹配 */
+/**
+ * 用收到的条目结束对应的 fetch 登记。条目只能结束地址相同、开始时间不晚于条目 startTime 的登记
+ * （两者取自同一时钟、按同一精度截断，不会倒序；可能相等），动作开始前发起的请求的条目因此不会结束任何登记。
+ * 有多个登记符合时结束开始最晚的一个：同一地址的请求乱序完成时，开始较早的登记留给开始较早的条目，
+ * 已产出条目的请求都能结束对应数量的登记
+ */
 function matchTimingEntries() {
-  for (const [id, req] of awaitingTiming) {
-    // performance.now() 精度有限，允许 1ms 误差
-    const index = timingEntries.findIndex((e) => e.startTime >= req.startTime - 1 && req.urls.includes(e.name))
-    if (index < 0) continue
-    timingEntries.splice(index, 1)
-    untrack(id)
+  for (let i = timingEntries.length - 1; i >= 0; i--) {
+    const entry = timingEntries[i]
+    let matched: number | undefined
+    let latest = -Infinity
+    for (const [id, req] of awaitingTiming) {
+      if (req.startTime <= entry.startTime && req.startTime >= latest && req.urls.includes(entry.name)) {
+        matched = id
+        latest = req.startTime
+      }
+    }
+    if (matched === undefined) continue
+    timingEntries.splice(i, 1)
+    untrack(matched)
   }
 }
 
 /**
  * fetch 的 Promise 在响应头到达时就落定，但页面要等响应体收完才能渲染结果，因此等到 Resource Timing 条目才算结束。
- * 工具不读取响应体，页面对响应体的读取与取消不受影响。以下响应不会产出可匹配的条目，只计到响应头：
- * SSE 等流式响应（不会结束）、没有 URL 的响应（页面封装合成的 Response、no-cors 的不透明响应）、
+ * 工具不读取响应体，页面对响应体的读取与取消不受影响。以下情况只计到响应头：
+ * SSE 等流式响应（不会结束）、页面封装合成的 Response（没有 URL，也没有网络请求与条目）、
+ * no-cors 的不透明响应（有网络请求与条目，但页面读不到响应体，等待响应体结束不会让页面状态更新）、
  * 非 http(s) 地址，以及不支持 Resource Timing 的环境。
  */
 function onFetchHeaders(id: number, res: Response) {
   const req = awaitingTiming.get(id)
   if (!req || !res.url || /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) return untrack(id)
-  // 页面在包装前安装的 fetch 封装可能改写了请求地址，条目的 name 与响应的 url 一致（未重定向时）
+  // 页面在包装前安装的 fetch 封装可能改写了请求地址，未重定向时条目的 name 与响应的 url 一致。
+  // 改写后又重定向时，条目的 name 是改写后的地址，两个候选都不一致，该请求会等到上限并列为未完成
   if (!req.urls.includes(res.url)) req.urls.push(res.url)
   matchTimingEntries()
 }
@@ -138,11 +152,22 @@ function installRequestTracker() {
     const originalOpen = xhrProto.open
     xhrProto.open = function (this: XMLHttpRequest, ...args: unknown[]) {
       const previous = xhrPending.get(this)
-      const result = (originalOpen as (...a: unknown[]) => void).apply(this, args)
-      // open() 会终止进行中的请求且不派发 loadend，在这里结束上一个登记；open 抛错时请求不受影响，保留登记
-      previous?.()
+      const previousInfo = xhrRequestInfo.get(this)
+      // 对已收到响应头的 XHR 调用 open() 时，返回前会同步派发 readystatechange，页面可以在处理函数里 send：
+      // 先移除上一个登记并记下新地址，使这次 send 被登记
+      xhrPending.delete(this)
       xhrRequestInfo.set(this, { method: String(args[0]), url: String(args[1]) })
-      return result
+      try {
+        ;(originalOpen as (...a: unknown[]) => void).apply(this, args)
+      } catch (err) {
+        // open 在终止请求前校验参数，抛错时上一个请求不受影响，恢复登记
+        if (previous) xhrPending.set(this, previous)
+        if (previousInfo) xhrRequestInfo.set(this, previousInfo)
+        else xhrRequestInfo.delete(this)
+        throw err
+      }
+      // open() 会终止进行中的请求且不派发 loadend，在这里结束上一个登记
+      previous?.()
     } as XMLHttpRequest['open']
     const originalSend = xhrProto.send
     xhrProto.send = function (this: XMLHttpRequest, ...args: Parameters<XMLHttpRequest['send']>) {

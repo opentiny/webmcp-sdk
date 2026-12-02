@@ -22,7 +22,7 @@
 ### In Scope
 
 - `click`、`fill`、`select`、`scroll` 执行后，先等待动作期间页面通过 `fetch` / `XMLHttpRequest` 发起的请求完成，再执行 `waitForDomSettled()` 等待 DOM 稳定。
-- `fetch` 请求计到响应体接收完毕（含请求失败、被中止、页面取消响应体），由浏览器产出的 Resource Timing 条目判断，工具不读取响应体。`content-type` 为 `text/event-stream` 的响应、没有 URL 的响应、非 http(s) 地址，以及不支持 Resource Timing 的环境，只计到响应头。
+- `fetch` 请求计到响应体接收完毕（含请求失败、被中止、页面取消响应体），由浏览器产出的 Resource Timing 条目判断，工具不读取响应体。`content-type` 为 `text/event-stream` 的响应、没有 URL 的响应（页面封装合成的 `Response`、`no-cors` 的不透明响应）、非 http(s) 地址，以及不支持 Resource Timing 的环境，只计到响应头。同一地址的多个请求乱序完成时，每个请求都计到响应体接收完毕。
 - 按请求开始时间区分：动作开始前已在进行的请求不计入；动作期间开始的请求都计入，不区分是否由动作触发。动作之外的请求不登记。
 - 请求等待上限为 2 秒。超过上限后停止等待请求，继续执行 DOM 稳定等待；DOM 稳定后如果又有动作期间发起的请求，在 2 秒上限内继续等待请求与 DOM 稳定。
 - `scroll` 在滚动结束并派发合成 `wheel` 事件（如有）之后开始等待。滚动位移按等待前的位置计算，边界提示与当前位置按等待后的位置判断；等待期间滚动位置发生变化时，结果注明变化的像素数（派发合成 `wheel` 时同样注明）。派发合成 `wheel` 时，页面 DOM 变化观察持续到等待结束。
@@ -60,9 +60,11 @@
    - 验收：包装前已安装的 `fetch` 封装同步抛错、页面捕获异常时，`handleClick` 在 1 秒内返回且结果不含未完成请求说明。
    - 验收：包装前已安装的 `fetch` 封装给请求地址加前缀、响应体 600ms 后到达时，`handleClick` 返回前 DOM 已渲染结果，耗时不超过 1.5 秒且结果不含未完成请求说明。
    - 验收：动作开始前发起的请求与动作发起的请求地址相同、且在动作期间先完成时，`handleClick` 仍等到动作发起的请求完成。
+   - 验收：点击后向同一地址先后发出两个请求（响应体分别在 800ms、100ms 后到达）时，`handleClick` 返回前 DOM 已渲染两个请求的结果，耗时不超过 1.5 秒且结果不含未完成请求说明。
    - 验收：XHR 的 `send` 同步抛出 `InvalidStateError` 时，`handleClick` 在 1 秒内返回且结果不含未完成请求说明。
    - 验收：页面对进行中的 XHR 重复调用 `send`、捕获 `InvalidStateError` 时，`handleClick` 返回前 DOM 已渲染第一个请求的结果。
    - 验收：页面对进行中的 XHR 再次调用 `open` 而不再 `send` 时，`handleClick` 在 1 秒内返回且结果不含未完成请求说明。
+   - 验收：页面对正在接收响应体的 XHR 再次调用 `open`，并在 `open` 同步派发的 `readystatechange` 处理函数里调用 `send` 时，`handleClick` 返回前 DOM 已渲染新请求的结果。
    - 验收：页面在第一个 XHR 的 `load` 处理函数里复用同一个对象请求第 2 页时，`handleClick` 返回前 DOM 已渲染第 2 页。
    - 验收：点击后通过 `fetch` 建立不结束的 `text/plain` 流，页面读取一块后取消时，`handleClick` 返回后 300ms 内源流被取消；动作之外页面执行相同操作时，源流在 300ms 内被取消。
 8. 作为 Agent，我希望页面在渲染加载态之后才发出的请求也能等到结果。

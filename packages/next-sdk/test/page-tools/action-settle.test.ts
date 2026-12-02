@@ -102,6 +102,16 @@ const xhrState = new WeakMap<XMLHttpRequest, number>()
 beforeAll(() => {
   window.PerformanceObserver = FakePerformanceObserver as unknown as typeof PerformanceObserver
   window.fetch = ((...args: Parameters<typeof fetch>) => fetchImpl(...args)) as typeof fetch
+  // jsdom 的状态机没有前进，它的 open 不会派发下面的事件。按规范，对已收到响应头的 XHR 调用 open() 时，
+  // 状态改回 OPENED，并在 open() 返回前同步派发 readystatechange
+  const jsdomOpen = XMLHttpRequest.prototype.open as (...args: unknown[]) => void
+  XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, ...args: unknown[]) {
+    jsdomOpen.apply(this, args)
+    if ((xhrState.get(this) ?? XMLHttpRequest.OPENED) > XMLHttpRequest.OPENED) {
+      xhrState.set(this, XMLHttpRequest.OPENED)
+      this.dispatchEvent(new Event('readystatechange'))
+    }
+  } as XMLHttpRequest['open']
   XMLHttpRequest.prototype.send = function (this: XMLHttpRequest) {
     xhrState.set(this, XMLHttpRequest.OPENED)
     Object.defineProperty(this, 'readyState', { configurable: true, get: () => xhrState.get(this) })
@@ -236,6 +246,32 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     const res = await handleClick({ index: 0 }, contextFor(button, []))
 
     expect(Date.now() - started).toBeLessThan(1000)
+    expect(res.content[0].text).not.toContain('请求未完成')
+  })
+
+  it('复现：点击后向同一地址先后发出两个请求，后发出的先完成；步骤 click；期望等到两个请求都完成且不等到上限', async () => {
+    // 如向同一个 GraphQL 地址先后提交列表查询与统计查询：第一个响应体 800ms 后到，第二个 100ms 后到
+    const bodyDelays = [800, 100]
+    fetchImpl = ((input: RequestInfo | URL) => networkFetch(0, bodyDelays.shift()!, {})(input)) as typeof fetch
+    document.body.innerHTML = '<button>查询</button><p id="list"></p><p id="stats"></p>'
+    const button = document.querySelector('button')!
+    button.addEventListener('click', async () => {
+      void window
+        .fetch('api/graphql')
+        .then((res) => res.json())
+        .then(() => (document.getElementById('list')!.textContent = '列表已加载'))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      await (await window.fetch('api/graphql')).json()
+      document.getElementById('stats')!.textContent = '统计已加载'
+    })
+    const snapshots: string[] = []
+    const started = Date.now()
+
+    const res = await handleClick({ index: 0 }, contextFor(button, snapshots))
+
+    expect(snapshots.at(-1)).toContain('列表已加载')
+    expect(snapshots.at(-1)).toContain('统计已加载')
+    expect(Date.now() - started).toBeLessThan(1500)
     expect(res.content[0].text).not.toContain('请求未完成')
   })
 
@@ -446,6 +482,33 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
 
     expect(Date.now() - started).toBeLessThan(1000)
     expect(res.content[0].text).not.toContain('请求未完成')
+  })
+
+  it('复现：页面对正在接收响应体的 XHR 再次调用 open，在 open 同步派发的 readystatechange 里 send；步骤 click；期望等到新请求完成', async () => {
+    document.body.innerHTML = '<button>切换</button><p id="out"></p>'
+    const button = document.querySelector('button')!
+    button.addEventListener('click', () => {
+      const xhr = new XMLHttpRequest()
+      let switching = false
+      xhr.addEventListener('readystatechange', () => {
+        if (!switching || xhr.readyState !== XMLHttpRequest.OPENED) return
+        switching = false
+        xhrSendImpl = xhrLoadAfter(500)
+        xhr.send()
+      })
+      xhr.addEventListener('load', () => (document.getElementById('out')!.textContent = '已切换到 b'))
+      // 请求 a 收到响应头后一直在接收响应体
+      xhrSendImpl = (target) => xhrState.set(target, XMLHttpRequest.LOADING)
+      xhr.open('GET', 'api/tab?name=a')
+      xhr.send()
+      switching = true
+      xhr.open('GET', 'api/tab?name=b')
+    })
+    const snapshots: string[] = []
+
+    await handleClick({ index: 0 }, contextFor(button, snapshots))
+
+    expect(snapshots.at(-1)).toContain('已切换到 b')
   })
 
   it('复现：页面对 XHR 调用 send 时抛出 InvalidStateError；步骤 click；期望点击不等到上限，结果不列出没有发出的请求', async () => {

@@ -20,9 +20,13 @@
   - 产物：`packages/next-sdk/page-tools/utils/network.ts`、`packages/next-sdk/page-tools/handlers/scroll.ts`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`
   - [x] 测试：`packages/next-sdk/test/page-tools/action-settle.test.ts`（同地址轮询先完成、封装改写地址、封装同步抛错、XHR 重复 `send`、XHR 再次 `open`、滚轮后位置变化的复现用例）
 
+- [x] Task 7: Resource Timing 条目改为结束开始时间不晚于条目的登记中开始最晚的一个，并去掉 1ms 误差；XHR 包装的 `open` 在调用原 `open` 前移除上一个登记，使 `open` 同步派发的 `readystatechange` 中的 `send` 被登记；修正不透明响应只计到响应头的理由，写明封装改写地址后又重定向时的限制
+  - 产物：`packages/next-sdk/page-tools/utils/network.ts`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`
+  - [x] 测试：`packages/next-sdk/test/page-tools/action-settle.test.ts`（同地址请求乱序完成、`open` 同步派发的 `readystatechange` 中 `send` 的复现用例）
+
 ## 依赖顺序
 
-1 → 2 → 3 → 4 → 5 → 6
+1 → 2 → 3 → 4 → 5 → 6 → 7
 
 ## 验收命令
 
