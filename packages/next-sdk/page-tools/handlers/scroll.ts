@@ -92,7 +92,7 @@ export async function handleScroll(args: any, ctx: ActionContext) {
     await waitForScrollEnd(scrollTarget)
   // 位移按滚动结束时的位置计算：之后等待请求期间，页面重渲染可能再次改变滚动位置
   const moved = getScrollInfo(scrollTarget)
-  // 滚动或滚轮常触发「加载更多」请求：派发滚轮时在 dispatchWheel 的观察期内等待，否则在下方等待，只执行一次
+  // 滚动或滚轮常触发「加载更多」请求；派发滚轮时在 dispatchWheel 观察期内等待，否则在下方等待，整个流程只执行一次
   let settling: Promise<string | undefined> | undefined
   const settle = () => (settling ??= action.settle())
 
@@ -107,7 +107,7 @@ export async function handleScroll(args: any, ctx: ActionContext) {
       const size = clip ? (vertical ? clip.clientHeight : clip.clientWidth) : vertical ? window.innerHeight : window.innerWidth
       const amount = args.pixels ?? (vertical ? Math.round((args.numPages ?? 1) * size) : 300)
       const delta = forward ? amount : -amount
-      // 观察 DOM 变化到请求等待结束：滚轮处理函数常拦截事件后等请求返回才渲染新内容
+      // 持续观察 DOM 变化直到请求等待结束：滚轮处理函数常拦截事件并等请求返回后才渲染新内容
       const { prevented, mutated } = await dispatchWheel(hit, vertical ? { deltaY: delta } : { deltaX: delta }, settle)
       // 命中的常是区域里的一行文字，同时写出所在的裁剪区域，便于模型定位
       const where = clip && clip !== hit ? `${describeScrollContainer(clip)} 内的 ${describeScrollContainer(hit)}` : describeScrollContainer(hit)

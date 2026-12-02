@@ -4,7 +4,7 @@ import type { ActionContext } from '../../page-tools/context'
 import { handleClick } from '../../page-tools/handlers/click'
 import { handleScroll } from '../../page-tools/handlers/scroll'
 
-// jsdom 没有 scrollIntoView / elementFromPoint，page-controller 的 clickElement 依赖二者
+// jsdom 没有实现 scrollIntoView 和 elementFromPoint，page-controller 的 clickElement 依赖这两个方法
 beforeEach(() => {
   Element.prototype.scrollIntoView = () => {}
   document.elementFromPoint = () => document.querySelector('button')
@@ -349,7 +349,7 @@ describe('handleScroll - 滚动后等待页面请求完成再返回状态', () =
     Element.prototype.scrollBy = function (this: Element, opts?: ScrollToOptions | number) {
       const top = typeof opts === 'object' ? (opts.top ?? 0) : 0
       this.scrollTop = Math.max(0, Math.min(this.scrollHeight - this.clientHeight, this.scrollTop + top))
-      // handleScroll 在 scrollBy 之后才订阅 scrollend，放到微任务里派发
+      // handleScroll 在 scrollBy 之后才订阅 scrollend，因此通过微任务派发
       queueMicrotask(() => this.dispatchEvent(new Event('scrollend')))
     } as Element['scrollBy']
   })
