@@ -22,8 +22,7 @@ export default defineConfig({
           text: '介绍',
           items: [
             { text: '快速开始', link: '/guide/quick-start' },
-            { text: 'WebMCP API 文档', link: '/guide/webmcp-article' },
-            { text: '适配场景 与 FAQ', link: '/guide/choose-scene' }
+            { text: 'WebMCP API 文档', link: '/guide/webmcp-article' }
           ]
         },
         {
