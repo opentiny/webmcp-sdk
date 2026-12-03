@@ -83,7 +83,7 @@ outline: [2, 3]
 
 ### 2. 为什么选择WebMCP API
 
-**OpenTiny WebMCP-SDKs** 是探索WebMCP的先行者，自2025年就在浏览器上定义WebMCP Server,并进行注册工具函数，详见：[WebMCP Server](../webmcp-sdk/webmcp-server.md)。
+**OpenTiny WebMCP-SDKs** 是探索WebMCP的先行者，自2025年就在浏览器上定义WebMCP Server,并进行注册工具函数，详见：[WebMCP API 文档](./webmcp-article.md)。
 
 浏览器上标准**WebMCP API**目前仍是实验特性，最新标准将在 Chrome 150 上正式推出。目前已经有成熟的 WebMCP Polyfill包，可以让我们在低版本浏览器上也能使用它，所以它目前已经是广泛可用的状态了。
 随着它成为浏览器标准API并逐渐流行后，未来大多数网页应用都会内部集成WebMCP API， AI 智能体将可以无缝操作这些网站。
