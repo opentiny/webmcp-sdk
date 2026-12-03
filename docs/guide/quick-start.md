@@ -103,7 +103,7 @@ npm i @opentiny/next-remoter
 最初开发时，常用远程组件，遥控器来称呼它，慢慢地的就形成了习惯叫法。其实这个名字不很准确。
 :::
 
-在 App.vue 中的适当位置引入这个组件，并添加一个`mcpServer` 来关联上页面工具即可，详细的组件使用说明，参见[TinyRemoter 组件文档](../remoter/basic.md)：
+在 App.vue 中的适当位置引入这个组件，并添加一个`mcpServer` 来关联上页面工具即可：
 
 ```vue
 <template>

@@ -31,7 +31,12 @@ outline: [2, 3]
 
 ![remoter.png](./remoter.png)
 
-从上图可以看到，整个架构包含 5 个角色，其中**WebAgent 服务**和 **遥控网站**需要额外部署，参见[私有化部署方案](../remoter/remoter-mode.md)：
+从上图可以看到，整个架构包含 5 个角色，其中**WebAgent 服务**和 **遥控网站**需要额外部署：
+
+- **WebAgent 服务**：部署方法详见 [WebAgent 文档](https://docs.opentiny.design/web-agent/guide/getting-started) 或 [WebAgent 仓库](https://github.com/opentiny/web-agent/blob/main/README.zh-CN.md)。
+- **遥控网站**：克隆官方仓库 https://github.com/opentiny/webmcp-sdk ，网站源码位于 `packages/next-remoter` 目录，本地运行 `pnpm dev` 即可启动（默认地址 `http://localhost:8087/`，通过 URL 参数 `?sessionId=xxxxx` 连接受控网页）。
+
+各角色说明：
 
 - **Web Page 应用**：用户正在开发的业务页面，需注册网页工具并向 `WebAgent` 服务注册，完成网页智能化改造。
 - **WebAgent 服务**：本地部署的 Node.js 后端应用，作为智能代理中枢和 MCP 代理转发服务。它接收页面的连接信息后，生成 `sessionId` 后与目标页面建立连接，同时创建标准的 HTTP Streamable MCP Server。任意 MCP Client 均可连接并调用其工具，调用会转发至目标页面。

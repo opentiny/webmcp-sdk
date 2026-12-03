@@ -38,39 +38,10 @@ export default defineConfig({
           ]
         },
         {
-          text: 'TinyRemoter 组件',
-          items: [
-            { text: '基本用法', link: '/remoter/basic' },
-            { text: '自定义LLM大模型指南', link: '/remoter/custom-llm' },
-            { text: '远程遥控模式指南', link: '/remoter/remoter-mode' },
-            { text: 'Mcp Server与工具指南', link: '/remoter/mcp-server-tool' },
-            { text: 'Skills 技能配置指南', link: '/remoter/skills' }
-          ]
-        },
-        {
-          text: 'WebMCP&WebSkills 最佳实践',
-          items: [
-            { text: '总览', link: '/best-practice/introduce' },
-            { text: 'Vue 工程最佳实践', link: '/best-practice/vue-practice' },
-            { text: 'Angular 工程最佳实践', link: '/best-practice/angular-practice' },
-            { text: 'React 工程最佳实践', link: '/best-practice/react-practice' }
-          ]
-        },
-        {
           text: 'WebMCP CLI & Skill',
           items: [
             { text: 'CLI 使用指南', link: '/webmcp-cli/webmcp-cli' },
             { text: 'Skill 使用指南', link: '/webmcp-cli/webmcp-cli-skill' }
-          ]
-        },
-        {
-          text: 'AI Extension',
-          items: [
-            { text: '快速入门', link: '/ai-extension/install' },
-            { text: '配置大模型', link: '/ai-extension/model-config' },
-            { text: 'MCP工具开发指南', link: '/ai-extension/next-wxt' },
-            { text: 'Skills 技能开发指南', link: '/ai-extension/skills' },
-            { text: '工作原理', link: '/ai-extension/architecture' }
           ]
         }
       ]
