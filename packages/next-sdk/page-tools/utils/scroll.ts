@@ -245,13 +245,15 @@ export function findClippingAncestor(el: Element | null, vertical: boolean): Ele
 }
 
 /**
- * 在 target 上派发合成 wheel 事件。合成事件不会触发浏览器的原生滚动，但页面自己监听 wheel 平移内容的区域
- * （自绘列表、时间线、地图）会响应。分别返回事件是否被 preventDefault、等待期间页面 DOM 是否有变化
- * （不含 SDK 遮罩与高亮层）：自绘区域滚到末尾时通常仍会 preventDefault，但内容不再变化。
+ * 在 target 上派发合成 wheel 事件。合成事件不会触发浏览器原生滚动，但页面自己监听 wheel 平移内容的区域
+ * （自绘列表、时间线、地图）会响应。返回事件是否被 preventDefault，以及 wait 期间页面 DOM 是否有变化
+ * （不含 SDK 遮罩与高亮层）：自绘区域滚到末尾时通常仍会调用 preventDefault，但页面内容不再变化。
+ * wait 默认只等待 DOM 稳定；如果滚轮处理函数需要等请求返回才渲染，调用方应传入包含请求等待的函数。
  */
 export async function dispatchWheel(
   target: Element,
-  delta: { deltaX?: number; deltaY?: number }
+  delta: { deltaX?: number; deltaY?: number },
+  wait: () => Promise<unknown> = waitForDomSettled
 ): Promise<{ prevented: boolean; mutated: boolean }> {
   let mutated = false
   const check = (records: MutationRecord[]) => {
@@ -274,7 +276,7 @@ export async function dispatchWheel(
     clientY: rect.top + rect.height / 2
   })
   target.dispatchEvent(event)
-  await waitForDomSettled()
+  await wait()
   // disconnect 会丢弃尚未投递给回调的记录
   check(observer.takeRecords())
   observer.disconnect()

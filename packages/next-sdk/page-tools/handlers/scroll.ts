@@ -9,6 +9,7 @@ import {
   pageElementFromPoint,
   waitForScrollEnd
 } from '../utils/scroll'
+import { beginAction } from '../utils/network'
 import { REF_ACTION_LABELS, withStateFields, type ActionContext } from '../context'
 
 /** 纵向位置百分比：已滚过的距离占可滚动范围的比例 */
@@ -68,6 +69,7 @@ export async function handleScroll(args: any, ctx: ActionContext) {
 
   // 滚动前快照
   const before = getScrollInfo(scrollTarget)
+  const action = beginAction()
 
   if (percent !== undefined) {
     // 长列表的目标位置可能在几万像素之外，直接跳转，不播放平滑滚动动画。
@@ -88,22 +90,25 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   // 位置没变时浏览器不派发 scrollend，直接采集，不等满超时
   if (percent === undefined || Math.abs(getScrollInfo(scrollTarget).scrollY - before.scrollY) >= 1)
     await waitForScrollEnd(scrollTarget)
-
-  // 滚动后快照，计算实际位移
-  const after = getScrollInfo(scrollTarget)
+  // 位移按滚动结束时的位置计算：之后等待请求期间，页面重渲染可能再次改变滚动位置
+  const moved = getScrollInfo(scrollTarget)
+  // 滚动或滚轮常触发「加载更多」请求；派发滚轮时在 dispatchWheel 观察期内等待，否则在下方等待，整个流程只执行一次
+  let settling: Promise<string | undefined> | undefined
+  const settle = () => (settling ??= action.settle())
 
   // 文档和容器都不能原生滚动：在目标元素（或视口中央的元素）上派发合成滚轮事件，供自行处理滚轮的区域使用。
   // percent 没有方向和距离，无法换算成滚轮增量，不派发
   let wheelMsg = ''
   let wheelNote = ''
-  if (percent === undefined && scrollTarget === window && Math.abs(after.scrollY - before.scrollY) < 1 && Math.abs(after.scrollX - before.scrollX) < 1) {
+  if (percent === undefined && scrollTarget === window && Math.abs(moved.scrollY - before.scrollY) < 1 && Math.abs(moved.scrollX - before.scrollX) < 1) {
     const hit = indexEl ?? pageElementFromPoint(window.innerWidth / 2, window.innerHeight / 2)
     if (hit) {
       const clip = findClippingAncestor(hit, vertical)
       const size = clip ? (vertical ? clip.clientHeight : clip.clientWidth) : vertical ? window.innerHeight : window.innerWidth
       const amount = args.pixels ?? (vertical ? Math.round((args.numPages ?? 1) * size) : 300)
       const delta = forward ? amount : -amount
-      const { prevented, mutated } = await dispatchWheel(hit, vertical ? { deltaY: delta } : { deltaX: delta })
+      // 持续观察 DOM 变化直到请求等待结束：滚轮处理函数常拦截事件并等请求返回后才渲染新内容
+      const { prevented, mutated } = await dispatchWheel(hit, vertical ? { deltaY: delta } : { deltaX: delta }, settle)
       // 命中的常是区域里的一行文字，同时写出所在的裁剪区域，便于模型定位
       const where = clip && clip !== hit ? `${describeScrollContainer(clip)} 内的 ${describeScrollContainer(hit)}` : describeScrollContainer(hit)
       const dispatched = `页面和容器都不能原生滚动，已向 ${where} 派发滚轮事件（${vertical ? 'deltaY' : 'deltaX'}=${delta}）`
@@ -113,9 +118,16 @@ export async function handleScroll(args: any, ctx: ActionContext) {
       else wheelNote = `；在${indexEl ? '该元素' : '视口中央的元素'}上派发滚轮事件后页面也没有变化`
     }
   }
-  const deltaY = Math.round(after.scrollY - before.scrollY)
-  const deltaX = Math.round(after.scrollX - before.scrollX)
+
+  // 等请求返回、新内容渲染后再采集位置和状态；边界与当前位置按等待后的快照判断，加载出新内容后不会误报已到达底部
+  const settleNote = await settle()
+  const after = getScrollInfo(scrollTarget)
+
+  const deltaY = Math.round(moved.scrollY - before.scrollY)
+  const deltaX = Math.round(moved.scrollX - before.scrollX)
   const isHorizontal = !vertical
+  const drift = Math.round(isHorizontal ? after.scrollX - moved.scrollX : after.scrollY - moved.scrollY)
+  const driftNote = drift !== 0 ? `；等待页面更新期间滚动位置变化了 ${drift}px` : ''
   if (percent !== undefined) args = { ...args, down: deltaY >= 0 }
 
   let scrollMsg: string
@@ -150,9 +162,9 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   const posInfo = isHorizontal
     ? `当前水平滚动位置: scrollX=${Math.round(after.scrollX)}px，左侧 ${after.pagesAbove.toFixed(1)} 屏，右侧 ${after.pagesBelow.toFixed(1)} 屏`
     : `当前滚动位置: scrollY=${Math.round(after.scrollY)}px，上方 ${after.pagesAbove.toFixed(1)} 屏，下方 ${after.pagesBelow.toFixed(1)} 屏，位置 ${positionPercent(after)}%`
-  const scrollResult = wheelMsg ? `[滚动结果] ${wheelMsg}` : `[滚动结果] ${scrollMsg}${wheelNote}\n${posInfo}`
+  const scrollResult = wheelMsg ? `[滚动结果] ${wheelMsg}${driftNote}` : `[滚动结果] ${scrollMsg}${wheelNote}${driftNote}\n${posInfo}`
 
   const stateResult = await ctx.buildBrowserStateResponse(mode)
-  stateResult.content[0].text = withStateFields(stateResult.content[0].text, { scrollResult })
+  stateResult.content[0].text = withStateFields(stateResult.content[0].text, { scrollResult, ...(settleNote ? { waitResult: settleNote } : {}) })
   return stateResult
 }
