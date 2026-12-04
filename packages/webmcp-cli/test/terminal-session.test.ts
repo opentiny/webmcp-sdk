@@ -17,6 +17,7 @@ class FakePty implements HostPty {
   sizes: Array<[number, number]> = []
   killed = false
   paused = false
+  killError: Error | null = null
   private dataCb: ((data: string) => void) | null = null
   private exitCb: ((info: HostPtyExit) => void) | null = null
 
@@ -29,6 +30,7 @@ class FakePty implements HostPty {
   }
 
   kill(): void {
+    if (this.killError) throw this.killError
     if (this.killed) return
     this.killed = true
     this.exitCb?.({ exitCode: 0, signal: null })
@@ -159,6 +161,75 @@ describe('TerminalSessionManager', () => {
 
     expect(manager.close({ sessionId: second.sessionId })).toEqual({ ok: true })
     expect(created[1].killed).toBe(true)
+  })
+
+  it('复现：close 传入空字符串 sessionId 时不应关闭全部会话，未传时才关闭全部', () => {
+    const { manager, root, created } = createManager()
+    manager.open({ workspacePath: root })
+    manager.open({ workspacePath: root })
+
+    expect(manager.close({ sessionId: '' })).toEqual({ ok: true })
+    expect(created[0].killed).toBe(false)
+    expect(created[1].killed).toBe(false)
+
+    expect(manager.close({})).toEqual({ ok: true })
+    expect(created[0].killed).toBe(true)
+    expect(created[1].killed).toBe(true)
+  })
+
+  it('复现：单个 PTY kill 抛错时 close 与 disposeAll 仍清理其余会话', () => {
+    const { manager, root, created } = createManager()
+    const first = manager.open({ workspacePath: root })
+    manager.open({ workspacePath: root })
+    manager.open({ workspacePath: root })
+
+    created[0].killError = new Error('kill failed')
+    expect(manager.close({ sessionId: first.sessionId })).toEqual({ ok: true })
+    expect(created[1].killed).toBe(false)
+    expect(created[2].killed).toBe(false)
+
+    created[1].killError = new Error('kill failed again')
+    expect(() => manager.disposeAll()).not.toThrow()
+    expect(created[2].killed).toBe(true)
+  })
+
+  it('多会话的输出合并定时器互不影响，关闭会话会清理自己的定时器', () => {
+    vi.useFakeTimers()
+    const frames: Array<{ method: string; params: Record<string, unknown> }> = []
+    const created: FakePty[] = []
+    const root = mkdtempSync(path.join(tmpdir(), 'terminal-coalesce-'))
+    const manager = new TerminalSessionManager({
+      coalesceMs: 20,
+      send: (frame) => frames.push({ method: frame.method, params: frame.params }),
+      spawnPty: () => {
+        const pty = new FakePty()
+        created.push(pty)
+        return pty
+      }
+    })
+
+    const first = manager.open({ workspacePath: root })
+    const second = manager.open({ workspacePath: root })
+
+    created[0].emit('first')
+    created[1].emit('second')
+    vi.advanceTimersByTime(19)
+    expect(frames).toEqual([])
+
+    vi.advanceTimersByTime(1)
+    expect(frames).toEqual([
+      { method: TERMINAL_EVENTS.OUTPUT, params: { sessionId: first.sessionId, data: 'first' } },
+      { method: TERMINAL_EVENTS.OUTPUT, params: { sessionId: second.sessionId, data: 'second' } }
+    ])
+
+    created[0].emit('third')
+    created[1].emit('fourth')
+    manager.close({ sessionId: first.sessionId })
+    vi.advanceTimersByTime(20)
+
+    expect(frames.slice(2)).toEqual([
+      { method: TERMINAL_EVENTS.OUTPUT, params: { sessionId: second.sessionId, data: 'fourth' } }
+    ])
   })
 
   it('超出最大并发终端会话上限时拒绝新建且保留已有会话，关闭后释放名额，disposeAll 终止全部活跃会话', () => {

@@ -122,7 +122,7 @@ export class TerminalSessionManager {
   }
 
   close(params: { sessionId?: string } = {}): { ok: true } {
-    if (!params.sessionId) {
+    if (params.sessionId === undefined) {
       this.disposeAll()
       return { ok: true }
     }
@@ -140,7 +140,7 @@ export class TerminalSessionManager {
     for (const entry of activeList) {
       this.clearTimer(entry)
       entry.buffer = ''
-      entry.pty.kill()
+      this.killSession(entry)
     }
   }
 
@@ -179,7 +179,15 @@ export class TerminalSessionManager {
     this.sessions.delete(entry.id)
     this.clearTimer(entry)
     entry.buffer = ''
-    entry.pty.kill()
+    this.killSession(entry)
+  }
+
+  private killSession(entry: ManagedTerminalSession): void {
+    try {
+      entry.pty.kill()
+    } catch {
+      // kill 为尽力而为；单个会话清理失败不应阻断其余会话
+    }
   }
 
   private clearTimer(entry: ManagedTerminalSession): void {
