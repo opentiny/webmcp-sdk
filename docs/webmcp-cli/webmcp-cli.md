@@ -2,7 +2,7 @@
 
 ## 概述
 
-`@opentiny/webmcp-cli` 是一个命令行工具，能帮你用命令控制 Chrome 浏览器。你告诉它"打开某个网页"，它就会自动打开 Chrome、注入一套 AI 能用的工具，让 AI 像人一样操作网页——点击按钮、填写表单、滚动页面。
+`@opentiny/webmcp-cli` 是一个命令行工具，能帮你用命令控制 Chrome 浏览器。你告诉它"打开某个网页"，它就会自动打开页面、注入一套 AI 能用的工具，让 AI 像人一样操作网页——点击按钮、填写表单、滚动页面。
 
 简单说：**它把任何网页变成 AI 可以遥控的"提线木偶"**。
 
@@ -13,6 +13,61 @@
 `webmcp-cli` 换了个思路——不改网站代码，而是在页面加载时自动注入一套操作工具（叫 `page-agent-tool`）。AI 通过命令行调用这套工具，就能点击、输入、滚动，就像人在操作一样。
 
 它还内置了一些网站的专属工具（比如百度的搜索工具、掘金的发文章工具），用起来比模拟鼠标更可靠。
+
+## 两种连接方式
+
+CLI 支持两种连接浏览器的方式，用全局参数 `--mode` 切换（也可设置环境变量 `WEBMCP_MODE=wxt`）：
+
+```bash
+webmcp-cli <命令>              # CDP 直连模式（默认，等价于 --mode cdp）
+webmcp-cli --mode wxt <命令>   # WXT 扩展桥接模式
+```
+
+### 方式一：CDP 直连（默认）
+
+CLI 基于 Puppeteer，通过 **CDP（Chrome DevTools Protocol）** 直接连接或启动一个**独立的 Chrome 实例**：
+
+1. **启动浏览器**：CLI 探测本地 `9222` 调试端口（可用 `WEBMCP_CDP_PORT` 改端口），没有就自动拉起一个 Chrome，使用独立的用户目录（默认 `~/.webmcp_chrome_profile`），跟你日常浏览器隔离，多次打开之间 Cookie 和登录状态可以保留。**若端口上已有 Chrome 在监听，CLI 会直接接管该实例**——包括它的标签页与登录态，隔离仅对 CLI 自行启动的浏览器成立
+2. **注入工具**：每次页面加载好时，CLI 自动注入 `page-agent-tool` 和 WebMCP 运行环境（polyfill）。对于有专属工具的网站，还会注入对应的领域工具
+3. **命令转发**：AI 调用 `run` 命令时，CLI 通过 CDP 协议把请求转发到页面内执行，拿到结果后返回给 AI
+
+特点：**无需安装任何扩展、全自动、可无头运行**（`WEBMCP_HEADLESS=1`），适合自动化脚本、批量任务、CI 回归测试。CLI 自行启动的独立实例**不复用你日常浏览器的登录态**——需要登录的网站得在这个独立实例里重新登录。
+
+> [!WARNING]
+> 如果你手动以 `--remote-debugging-port=9222` 启动了日常 Chrome，CLI 会接管它，自动化即可访问该浏览器的所有标签页与登录态。要保持隔离，请让 CLI 自行启动浏览器，或为调试实例使用独立的用户目录。
+
+### 方式二：WXT 扩展桥接（`--mode wxt`）
+
+CLI 通过本地 **WebSocket 桥接服务**（`127.0.0.1:18999`）连接 **TinyRobot AI 助手扩展（robot-wxt）**，由扩展操控你**正在使用的真实浏览器**：
+
+```
+webmcp-cli ──WebSocket──→ 本地桥接守护进程(18999) ──→ TinyRobot AI 助手扩展 ──→ 真实浏览器页面
+```
+
+1. **自动拉起桥接服务**：执行任何 WXT 命令时，CLI 会自动在后台启动 WebSocket 桥接守护进程，无需手动启动
+2. **Token 鉴权配对**：CLI 与扩展之间用 Token 做 HMAC-SHA256 安全鉴权，Token 默认保存在 `~/.robot-wxt/bridge-token`
+3. **扩展执行**：命令经桥接发给扩展，由扩展注入/调用页面工具，结果原路返回
+
+特点：**完美继承你日常浏览器的登录态、Cookie、企业内网 SSO 会话和已有标签页**，告别验证码和重新登录；还支持把复杂任务整包委托给扩展内的 Tiny Robot 子代理自主执行（`agent run`）。代价是需要用户先安装并启用 TinyRobot AI 助手扩展。
+
+### 两种模式对比
+
+| 对比项 | CDP 直连（默认） | WXT 扩展桥接（`--mode wxt`） |
+| :--- | :--- | :--- |
+| 连接方式 | Puppeteer + CDP 调试协议 | WebSocket + TinyRobot AI 助手扩展 |
+| 浏览器实例 | 自动启动独立 Chrome（独立 profile）；若 9222 端口已有实例则直接接管 | 复用用户正在使用的真实浏览器 |
+| 登录态 / Cookie | CLI 自启实例不复用日常浏览器数据；接管已有实例时继承其登录态 | 完整继承（含内网 SSO） |
+| 前置条件 | 本机有 Chrome 即可 | 需安装并启用 TinyRobot AI 助手扩展，并配对 Token |
+| Tab ID 格式 | 32 位 UUID 字符串（如 `2EA73ED3...`） | 纯数字（Chrome Tab ID，如 `1024`） |
+| 指定标签页参数 | `-t <tabid>`（`state` / `run`） | `--tab <id>`（仅 `state`；`tabs` 子命令用位置参数传 Tab ID） |
+| 无头 / CI | 支持（`WEBMCP_HEADLESS=1`） | 不适用（依赖真实浏览器） |
+| 子代理委托 `agent run` | 不支持 | 支持 |
+| 扩展 Skills 查询 `skills` | 不支持 | 支持 |
+| 剪贴板命令 `clipboard` | 支持 | 不支持（扩展原生处理） |
+| 典型场景 | 自动化脚本、批量提取、CI 测试 | 需要真实登录态的业务系统、内网运维 |
+
+> [!TIP]
+> 怎么选：**要登录态选 WXT，要全自动选 CDP**。遇到验证码、扫码登录、内网 SSO 时，切到 `--mode wxt` 让扩展用你已登录的浏览器干活。
 
 ## 安装
 
@@ -37,7 +92,7 @@ pnpm link --global
 
 ## 命令一览
 
-`webmcp-cli` 只有 4 个命令，很好记：
+**两种模式通用**的命令：
 
 | 命令 | 干什么用的 | 例子 |
 | :--- | :--- | :--- |
@@ -46,13 +101,35 @@ pnpm link --global
 | `tabs switch <tabid>` | 切到某个标签页 | `webmcp-cli tabs switch ABC123` |
 | `tabs back` / `forward` | 后退 / 前进 | `webmcp-cli tabs back` |
 | `state` | 看看浏览器现在啥情况 | `webmcp-cli state` |
-| `state -t <tabid>` | 看指定标签页的情况 | `webmcp-cli state -t ABC123` |
 | `run <工具名> '<参数>'` | 让页面执行某个操作 | `webmcp-cli run page-agent-tool '{"action":"click","index":5}'` |
-| `clipboard <内容>` | 把内容复制到剪贴板 | `webmcp-cli clipboard "hello"` |
+| `mcp` | 以标准 MCP Server 方式启动（stdio） | `webmcp-cli mcp` |
 
-**全局参数**：`-w, --workspace <路径>` 指定浏览器用户数据目录（默认 `~/.webmcp_chrome_profile`）。好处是多次打开 Chrome 能共享 Cookie 和登录状态，不用重复登录。
+**CDP 模式专属**：
 
-## 命令详解
+| 命令 / 参数 | 干什么用的 |
+| :--- | :--- |
+| `clipboard <内容>` | 把内容写入系统剪贴板 |
+| `state -t <tabid>` / `run ... -t <tabid>` | 指定标签页（UUID 字符串） |
+| `run ... -f <file>` | 从 JSON 文件读取整个参数 |
+| `-w, --workspace <路径>` | 指定浏览器用户数据目录（默认 `~/.webmcp_chrome_profile`） |
+| `--ignore-certificate-errors` | 关闭受控浏览器的 HTTPS 证书校验 |
+
+**WXT 模式专属**：
+
+| 命令 / 参数 | 干什么用的 |
+| :--- | :--- |
+| `agent run "<指令>"` | 委托扩展内 Tiny Robot 子代理自主执行高层任务 |
+| `skills list` / `skills get <name>` | 查询 / 读取扩展中注册的业务技能 |
+| `token [get\|set <t>]` | 查看 / 保存桥接认证 Token |
+| `stop` | 停止后台 WebSocket 桥接服务 |
+| `state --tab <id>` | 指定标签页（纯数字 Chrome Tab ID） |
+| `--token <token>` | 显式指定认证 Token（优先于本地凭据文件） |
+| `--ws-port <port>` | 指定桥接端口（默认 `18999`） |
+| `--json` | 输出纯 JSON 格式（便于程序解析） |
+
+## CDP 模式命令详解
+
+以下命令默认走 CDP 直连模式，无需额外参数。
 
 ### tabs —— 管理标签页
 
@@ -62,7 +139,7 @@ pnpm link --global
 # 打开网页（自动注入 AI 操作工具）
 webmcp-cli tabs open "https://github.com/opentiny/tiny-vue"
 
-# 关闭指定标签页（tabid 从 state 命令获取）
+# 关闭指定标签页（tabid 从 state 命令获取，UUID 字符串）
 webmcp-cli tabs close <tabid>
 
 # 切到指定标签页
@@ -73,6 +150,9 @@ webmcp-cli tabs back
 webmcp-cli tabs forward
 ```
 
+> [!TIP]
+> 打开自签名、证书过期或主机名不匹配的站点报 `net::ERR_CERT_*` 时，加上全局参数 `--ignore-certificate-errors`（或设置环境变量 `WEBMCP_IGNORE_CERTIFICATE_ERRORS=1`）。默认仍校验证书。该开关对 CDP 模式连接的受控浏览器生效，**包括通过 CDP 端口接管的已有 Chrome**；CLI 新拉起的 Chrome 会在进程退出前保持该设置。仅 CDP 模式有效。
+
 ### state —— 查看浏览器状态
 
 `state` 告诉你当前浏览器的状态：打开了哪些标签页、当前页面的 URL 和标题、页面上有哪些工具可以用。
@@ -82,6 +162,7 @@ webmcp-cli tabs forward
 
 ```bash
 webmcp-cli state
+webmcp-cli state -t <tabid>   # 查看指定标签页
 ```
 
 返回长这样：
@@ -105,9 +186,6 @@ webmcp-cli state
 - **`webmcpTools`**：这个页面上可用的工具列表。每个页面都会有 `page-agent-tool`，某些网站还有专属工具
 - **`tabs`**：所有打开的标签页，每个有个唯一 ID（`tabid`），操作指定标签页时要用
 - **`activeTabid`**：当前活跃标签页的 ID
-
-> [!TIP]
-> 如果 `webmcpTools` 里有 `system-overview` 工具，一定要先调用一次它。它的返回值会告诉你这个网站的模块、路由、页面工具和使用规范，对后续操作很有帮助。
 
 ### run —— 执行页面工具
 
@@ -144,19 +222,136 @@ webmcp-cli run create_article '{"title":"标题","content":"@file:./article.md"}
 webmcp-cli run create_article '{"title":"标题","content":"@base64file:./article.md"}'
 ```
 
+### clipboard —— 写系统剪贴板
+
+```bash
+webmcp-cli clipboard "需要复制的内容"
+```
+
+> [!NOTE]
+> 该命令仅 CDP 模式提供。读取剪贴板可以用 `page-agent-tool` 的 `clipboard` 动作（见下文）；WXT 模式下剪贴板由扩展原生能力处理。
+
+## WXT 扩展桥接模式详解
+
+### 前置准备：安装扩展与配对 Token
+
+1. 安装并启用 **TinyRobot AI 助手扩展（robot-wxt）**，完整步骤见官方 [安装指南](https://docs.opentiny.design/tiny-robot-ai/install.html)。概要：
+   - 从 [更新日志](https://docs.opentiny.design/tiny-robot-ai/changelog.html) 下载对应版本的扩展压缩包，解压到一个**固定文件夹**（安装后请勿移动或删除）
+   - 打开 `chrome://extensions/`（Edge 为 `edge://extensions/`），开启右上角「开发者模式」，点击「加载已解压的扩展程序」选择该文件夹（要求 Chrome / Edge >= 120）
+   - 在扩展侧边栏的「设置 → 功能管理」中开启 **CLI WebSocket 桥接** 开关（默认关闭）
+2. 配对认证 Token——CLI 与扩展两边的 Token 必须一致。**推荐**：将鼠标悬停在侧边栏顶部的「WS 待连接」徽章上展开桥接面板，点击「复制 CLI 设置命令」，在本地终端执行（形如 `npx @opentiny/webmcp-cli@latest --mode wxt token set <Token>`），命令会自动重启桥接服务完成配对，徽章变为「WS 已连接」即成功。也可手动配对：
+
+```bash
+# 查看本地 Token（若扩展未连接，把输出的 Token 填到扩展设置中）
+webmcp-cli --mode wxt token
+
+# 或者反过来：把扩展生成的 Token 同步到本地（保存后自动重启桥接服务）
+webmcp-cli --mode wxt token set <扩展中的Token>
+```
+
+Token 保存在 `~/.robot-wxt/bridge-token`。配对完成后，执行任何 WXT 命令都会自动拉起后台桥接服务（监听 `127.0.0.1:18999`）并等待扩展连接。
+
+> [!WARNING]
+> 环境变量 `ROBOT_WXT_BRIDGE_TOKEN` 的优先级**高于** `token set` 保存的凭据文件。若它已设置为其它值，后续命令会用该值重启桥接服务，导致扩展断连。配对前请先取消该变量，或将其更新为与扩展一致的 Token。
+
+> [!TIP]
+> 命令报连接超时或一直等待扩展连接时：① 检查扩展是否已安装启用、桥接开关是否打开；② 核对扩展中的 Token 与 `webmcp-cli --mode wxt token` 输出是否一致；③ 检查 `ROBOT_WXT_BRIDGE_TOKEN` 是否覆盖了已保存的 Token。需要停止后台服务时执行 `webmcp-cli --mode wxt stop`。
+
+### state / run / tabs —— 与 CDP 模式同构
+
+三个核心命令的语义与 CDP 模式一致，主要区别：**加 `--mode wxt`**、**Tab ID 是纯数字**。指定标签页时：`state` 用 `--tab <id>`，`tabs` 子命令用位置参数传 Tab ID；`run` 目前作用于当前活跃标签页（不支持 `--tab`）。另外 WXT 的 `run` **只接受内联 JSON 参数**，不支持 CDP 模式的 `-f <file>` 文件参数与 `@file:` / `@base64file:` 占位符——长参数请自行读取文件内容后拼入内联 JSON：
+
+```bash
+# 查看当前活跃标签页与可用工具
+webmcp-cli --mode wxt state
+webmcp-cli --mode wxt state --tab 1024
+
+# 标签页管理
+webmcp-cli --mode wxt tabs open "https://console.cloud.example.com"
+webmcp-cli --mode wxt tabs switch 1024
+webmcp-cli --mode wxt tabs close 1024
+webmcp-cli --mode wxt tabs back
+
+# 调用页面工具（page-agent-tool 动作与 CDP 模式完全相同）
+webmcp-cli --mode wxt run page-agent-tool '{"action": "searchTree", "query": "提交"}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}'
+```
+
+### agent run —— 委托 Tiny Robot 子代理（推荐）
+
+对于复杂、跨步骤的开放式任务（如"帮我把购物车中的第一个商品结算"），不必逐条编写点击命令，直接把高层任务整包委托给扩展内的 Tiny Robot 子代理，它会在浏览器端自主观察页面、规划步骤并执行，最后返回结果：
+
+```bash
+# 委托子代理自主执行
+webmcp-cli --mode wxt agent run "帮我把购物车中的第一个商品结算"
+
+# 限制最大步数（默认 8，最大 20）
+webmcp-cli --mode wxt agent run --max-steps 10 "搜索最新的 TinyVue 实战教程"
+
+# 针对指定标签页执行
+webmcp-cli --mode wxt agent run --tab 1024 "审批当前页面的加班申请，意见填同意"
+```
+
+这种方式把多轮"看页面 → 决策 → 操作"的循环收敛在浏览器端侧完成，**大幅节省外部 AI Agent 的上下文 Token**。
+
+### skills —— 查询扩展中的业务技能
+
+扩展中可以维护垂直领域的业务技能（SOP 说明书，例如企业内部的价保审核、订单管理规则）。AI 执行复杂业务任务前，先查有没有现成技能可用：
+
+```bash
+# 列出扩展已注册的所有技能（名称 + 简介）
+webmcp-cli --mode wxt skills list
+
+# 读取指定技能的完整执行指令
+webmcp-cli --mode wxt skills get order-management
+```
+
+### 扩展与本地的双向协同
+
+WXT 桥接是**双向**的：不仅本地 Agent 能操控浏览器，浏览器扩展遇到需要本地环境的任务时，也能通过桥接安全地请求宿主机执行：
+
+- **`system/bash`**：在宿主机执行一条命令，返回 stdout / stderr / 退出码（内置高危命令安全拦截）
+- **`terminal/*`**：打开交互式伪终端会话（依赖可选包 `node-pty`），支持输入、调整窗口大小、关闭，输出实时推回扩展
+- **`system/pick_directory`**：弹出系统目录选择器，让用户安全地授权工作目录
+
+这些能力由扩展侧发起、受 Token 鉴权保护，供"浏览器里下载文件后让本地 Agent 接着处理"这类跨端协作场景使用。
+
 ## page-agent-tool 内置动作
 
-每个页面都会自动注入一个叫 `page-agent-tool` 的工具。它是 AI 操作网页的核心，支持 7 种动作：
+无论哪种连接方式，每个页面都会自动注入一个叫 `page-agent-tool` 的工具。它是 AI 操作网页的核心，支持 9 种动作：
 
 | 动作 | 干什么 | 关键参数 |
 | :--- | :--- | :--- |
 | `browserState` | 获取页面的完整结构（无障碍树） | `responseMode`: `full`/`diff`/`both` |
-| `searchTree` | **按关键词搜索**页面元素，只返回匹配结果 | `query`（搜索词）、`contextLines`、`maxMatches` |
+| `searchTree` | **按关键词搜索**页面元素，只返回匹配结果 | `query`（搜索词）、`contextLines`（默认 2）、`maxMatches`（默认 20） |
 | `click` | 点击某个元素 | `index`（元素编号） |
 | `fill` | 在输入框里填文字 | `index`、`text` |
-| `select` | 选择下拉框选项 | `index`、`value` |
-| `scroll` | 滚动页面 | `down`(是否向下)、`numPages`(滚几页) |
-| `executeJavascript` | 在页面里执行 JavaScript 代码 | `code`（JS 代码） |
+| `select` | 选择下拉框选项 | `index`、`text`（选项文本） |
+| `hover` | 悬浮到元素上（触发 tooltip、悬浮菜单） | `index` |
+| `scroll` | 滚动页面或指定区域 | `down`（是否向下）、`right`（水平滚动）、`numPages` / `pixels` / `percent`、`index`（可选，滚动指定区域） |
+| `executeJavascript` | 在页面里执行 JavaScript 代码 | `script`（JS 代码） |
+| `clipboard` | 读写系统剪贴板 | `text`（有内容为写入，无内容为读取） |
+
+### scroll 的几种用法
+
+```bash
+# 向下滚动一页（numPages 建议小步滚动，不要大于 5）
+webmcp-cli run page-agent-tool '{"action": "scroll", "down": true, "numPages": 1}'
+
+# 按像素滚动
+webmcp-cli run page-agent-tool '{"action": "scroll", "down": true, "pixels": 500}'
+
+# 直接跳到页面 80% 的位置（0 为顶部，100 为底部），适合长列表先跳到大致位置再微调
+webmcp-cli run page-agent-tool '{"action": "scroll", "percent": 80}'
+
+# 水平向右滚动
+webmcp-cli run page-agent-tool '{"action": "scroll", "right": true, "pixels": 300}'
+
+# 滚动指定的可滚动区域（快照中带 [scrollable=...] 标记的元素，传它的编号）
+webmcp-cli run page-agent-tool '{"action": "scroll", "index": 23, "down": true, "numPages": 0.5}'
+```
+
+不带 `index` 时滚动整个文档；文档本身不能滚动时，会自动改为滚动视口中央的可滚动容器。返回结果会注明实际滚动的容器和当前位置。
 
 ### responseMode：控制返回内容的多少
 
@@ -193,7 +388,7 @@ webmcp-cli run page-agent-tool '{"action": "click", "index": 18}'
 
 - **角色**：button（按钮）、link（链接）、textbox（输入框）、heading（标题）等
 - **`#编号`**：可交互元素的唯一编号，操作时把它传给 `index` 参数。**只有带 `#编号` 的元素才能操作**
-- **`[状态标记]`**：`[checked]`（已勾选）、`[selected]`（已选中）、`[disabled]`（不可用）等
+- **`[状态标记]`**：`[checked]`（已勾选）、`[selected]`（已选中）、`[disabled]`（不可用）、`[scrollable=...]`（可滚动区域）等
 - **`"名称"`**：元素的文字描述
 - **缩进**：表示父子层级关系
 
@@ -231,34 +426,62 @@ webmcp-cli run page-agent-tool '{"action": "searchTree", "query": "#42", "contex
 
 ## 领域专用工具
 
-除了万能的 `page-agent-tool`，CLI 还为常见网站内置了专属工具。访问对应域名时自动注入，比模拟鼠标操作更可靠。
+除了万能的 `page-agent-tool`，CLI 还为常见网站内置了专属工具。**CDP 模式**下访问对应域名时自动注入，比模拟鼠标操作更可靠。
 
 | 网站域名 | 注入的工具 | 说明 |
 | :--- | :--- | :--- |
 | `excalidraw.com` | `excalidraw_execute_command` | 用 JSON 直接操作白板元素 |
 | `juejin.cn` | `create_article`、`publish_current_draft`、`get_article_info` | 掘金文章创建与发布 |
 | `www.baidu.com` | `baidu_search`、`baidu_get_results` | 百度搜索与结果获取 |
-| `editor.csdn.net` | `create_article` | CSDN 文章创建 |
+| `editor.csdn.net` | `create_article`、`publish_current_draft`、`get_article_info` | CSDN 文章创建与发布 |
+| `my.oschina.net` | `create_article`、`publish_current_draft`、`get_article_info` | 开源中国文章创建与发布 |
+| `zhuanlan.zhihu.com` | `create_article`、`publish_current_draft`、`get_article_info` | 知乎专栏文章创建与发布 |
+| `segmentfault.com` | `segmentfault_publish_article`、`create_article` 等 | 思否文章发布（含定时发布、可见范围等） |
 | `xiaohongshu.com` | `xhs_get_note_detail`、`xhs_get_feed`、`xhs_search_notes` | 小红书内容获取 |
 | `creator.xiaohongshu.com` | `xhs_publish_note` | 小红书笔记发布 |
-| `segmentfault.com` | `segmentfault_publish_article` | 思否文章发布 |
 
 > [!TIP]
 > 有专属工具时优先用专属工具。比如在 Excalidraw 画图，直接调 `excalidraw_execute_command` 添加一个矩形，比模拟鼠标拖拽画图成功率高得多。
 
-每个领域工具有详细的使用说明，写在 `packages/webmcp-cli-skill/domains/` 目录下的子技能文档中。
+每个领域工具有详细的使用说明，写在 `packages/webmcp-cli-skill/cdp/domains/` 目录下的子技能文档中。
 
 想贡献新的领域工具？在 `packages/webmcp-cli/webmcp-tools/` 下创建域名的文件夹（包含 `index.ts` 和 `meta.ts`），重新构建即可自动发现并注入。
 
-## 工作原理
+## 以标准 MCP Server 方式接入
 
-用一句话概括：**CLI 启动一个独立 Chrome，每次打开页面时自动注入操作工具，AI 通过命令调用这些工具来操控页面。**
+除了在终端逐条执行命令，CLI 还能以**标准 MCP Server**（stdio 传输）方式常驻运行，直接挂载到 Cursor、Claude Desktop、Cline 等支持 MCP 的 AI 客户端：
 
-1. **启动浏览器**：CLI 探测本地 `9222` 调试端口，没有就启动一个 Chrome。用独立的用户目录，跟你日常浏览器隔离，但 Cookie 和登录状态可以保留
-2. **注入工具**：每次页面加载好（`DOMReady`）时，CLI 自动注入 `page-agent-tool` 和 WebMCP 运行环境。对于有专属工具的网站，还会注入对应的领域工具
-3. **命令转发**：AI 调用 `run` 命令时，CLI 通过 CDP 协议把请求转发到页面内执行，拿到结果后返回给 AI
+```bash
+# CDP 底层：暴露 browser_state、browser_tool_call、browser_tabs_* 等原子工具
+webmcp-cli mcp
+
+# WXT 底层：额外暴露 browser_sub_agent_run、browser_skills_list/read 工具与 skills:// 资源
+webmcp-cli --mode wxt mcp
+
+# WXT 子代理模式：工具收敛为 browser_state + browser_sub_agent_run 两个，
+# 把任务整包托付给扩展内的 Tiny Robot 自主规划执行（仅 WXT 模式支持）
+webmcp-cli --mode wxt mcp --agent
+```
+
+在 MCP 客户端（如 Cursor 的 `mcp.json`）中配置：
+
+```json
+{
+  "mcpServers": {
+    "webmcp-cli": {
+      "command": "webmcp-cli",
+      "args": ["--mode", "wxt", "mcp"]
+    }
+  }
+}
+```
+
+WXT 模式的 MCP Server 还提供三层 Skills 资源（渐进式披露，按需加载省 Token）：
+
+- `skills://index` —— L1 技能清单（仅名称与简介）
+- `skills://<name>/detail` —— L2 完整 SOP 执行指令
+- `skills://<name>/<resourcePath>` —— L3 技能关联的参考资料
 
 ---
 
 - 想让 AI Agent 通过 Skill 接入 → 看 [Skill 使用指南](./webmcp-cli-skill)
-- 想了解浏览器插件版 → 看 [快速入门](../ai-extension/install)
