@@ -6,6 +6,7 @@ import { TERMINAL_EVENTS } from './protocol.js'
 const OUTPUT_CHUNK = 32 * 1024
 const MAX_INPUT = 64 * 1024
 const DEFAULT_COALESCE_MS = 16
+export const DEFAULT_MAX_TERMINAL_SESSIONS = 12
 export const TERMINAL_OUTPUT_HIGH_WATER = 1024 * 1024
 
 export function applyTerminalBackpressure(
@@ -34,11 +35,20 @@ export interface TerminalSessionManagerOptions {
   send: (frame: TerminalNotificationFrame) => void
   spawnPty?: TerminalPtySpawn
   coalesceMs?: number
+  maxSessions?: number
 }
 
 export interface TerminalOpenParams extends WorkspaceResolveParams {
   cols?: number
   rows?: number
+}
+
+interface ManagedTerminalSession {
+  id: string
+  pty: HostPty
+  cwd: string
+  buffer: string
+  timer: ReturnType<typeof setTimeout> | null
 }
 
 function clampDimension(value: unknown, fallback: number): number {
@@ -48,33 +58,38 @@ function clampDimension(value: unknown, fallback: number): number {
 }
 
 export class TerminalSessionManager {
-  private session: { id: string; pty: HostPty; cwd: string } | null = null
-  private buffer = ''
-  private timer: ReturnType<typeof setTimeout> | null = null
+  private readonly sessions = new Map<string, ManagedTerminalSession>()
   private readonly send: (frame: TerminalNotificationFrame) => void
   private readonly spawnPty: TerminalPtySpawn
   private readonly coalesceMs: number
+  private readonly maxSessions: number
 
   constructor(options: TerminalSessionManagerOptions) {
     this.send = options.send
     this.spawnPty = options.spawnPty ?? ((opts) => spawnHostPty(opts))
     this.coalesceMs = options.coalesceMs ?? DEFAULT_COALESCE_MS
+    this.maxSessions = options.maxSessions ?? DEFAULT_MAX_TERMINAL_SESSIONS
   }
 
   open(params: TerminalOpenParams = {}): { sessionId: string; cwd: string } {
+    if (this.sessions.size >= this.maxSessions) {
+      throw new BashInvalidParamsError(`终端会话数量已达上限（最多 ${this.maxSessions} 个），请先关闭空闲页签`)
+    }
     const cwd = resolveWorkspaceDir(params)
     const cols = clampDimension(params.cols, 80)
     const rows = clampDimension(params.rows, 24)
-    this.closeActive()
 
     const id = randomUUID()
     const pty = this.spawnPty({ cwd, cols, rows })
-    this.session = { id, pty, cwd }
+    const entry: ManagedTerminalSession = { id, pty, cwd, buffer: '', timer: null }
+    this.sessions.set(id, entry)
+
     pty.onData((data) => this.pushOutput(id, data))
     pty.onExit((info) => {
-      if (this.session?.id !== id) return
+      if (!this.sessions.has(id)) return
       this.flush(id)
-      this.session = null
+      this.clearTimer(entry)
+      this.sessions.delete(id)
       this.send({
         jsonrpc: '2.0',
         method: TERMINAL_EVENTS.EXIT,
@@ -107,84 +122,103 @@ export class TerminalSessionManager {
   }
 
   close(params: { sessionId?: string } = {}): { ok: true } {
-    if (!this.session || (params.sessionId && params.sessionId !== this.session.id)) {
+    if (!params.sessionId) {
+      this.disposeAll()
       return { ok: true }
     }
-    this.closeActive()
+    const target = this.sessions.get(params.sessionId)
+    if (!target) {
+      return { ok: true }
+    }
+    this.terminateSession(target)
     return { ok: true }
   }
 
   disposeAll(): void {
-    this.closeActive()
+    const activeList = [...this.sessions.values()]
+    this.sessions.clear()
+    for (const entry of activeList) {
+      this.clearTimer(entry)
+      entry.buffer = ''
+      entry.pty.kill()
+    }
   }
 
   pauseOutput(): void {
-    try {
-      this.session?.pty.pause()
-    } catch {
-      // 进程已退出
+    for (const session of this.sessions.values()) {
+      try {
+        session.pty.pause()
+      } catch {
+        // 进程已退出
+      }
     }
   }
 
   resumeOutput(): void {
-    try {
-      this.session?.pty.resume()
-    } catch {
-      // 进程已退出
+    for (const session of this.sessions.values()) {
+      try {
+        session.pty.resume()
+      } catch {
+        // 进程已退出
+      }
     }
   }
 
-  private requireSession(sessionId?: string): { id: string; pty: HostPty; cwd: string } {
-    if (!this.session || !sessionId || sessionId !== this.session.id) {
+  private requireSession(sessionId?: string): ManagedTerminalSession {
+    if (!sessionId) {
       throw new Error('终端会话不存在')
     }
-    return this.session
+    const session = this.sessions.get(sessionId)
+    if (!session) {
+      throw new Error('终端会话不存在')
+    }
+    return session
   }
 
-  private closeActive(): void {
-    const current = this.session
-    this.session = null
-    this.buffer = ''
-    if (this.timer) {
-      clearTimeout(this.timer)
-      this.timer = null
+  private terminateSession(entry: ManagedTerminalSession): void {
+    this.sessions.delete(entry.id)
+    this.clearTimer(entry)
+    entry.buffer = ''
+    entry.pty.kill()
+  }
+
+  private clearTimer(entry: ManagedTerminalSession): void {
+    if (entry.timer) {
+      clearTimeout(entry.timer)
+      entry.timer = null
     }
-    current?.pty.kill()
   }
 
   private pushOutput(sessionId: string, chunk: string): void {
-    if (this.session?.id !== sessionId || !chunk) return
-    this.buffer += chunk
-    this.flushFullChunks(sessionId)
-    if (!this.buffer) return
+    const entry = this.sessions.get(sessionId)
+    if (!entry || !chunk) return
+    entry.buffer += chunk
+    this.flushFullChunks(entry)
+    if (!entry.buffer) return
     if (this.coalesceMs <= 0) {
       this.flush(sessionId)
       return
     }
-    if (!this.timer) {
-      this.timer = setTimeout(() => this.flush(sessionId), this.coalesceMs)
+    if (!entry.timer) {
+      entry.timer = setTimeout(() => this.flush(sessionId), this.coalesceMs)
     }
   }
 
-  private flushFullChunks(sessionId: string): void {
-    while (this.buffer.length >= OUTPUT_CHUNK) {
-      const data = this.buffer.slice(0, OUTPUT_CHUNK)
-      this.buffer = this.buffer.slice(OUTPUT_CHUNK)
-      this.emitOutput(sessionId, data)
+  private flushFullChunks(entry: ManagedTerminalSession): void {
+    while (entry.buffer.length >= OUTPUT_CHUNK) {
+      const data = entry.buffer.slice(0, OUTPUT_CHUNK)
+      entry.buffer = entry.buffer.slice(OUTPUT_CHUNK)
+      this.emitOutput(entry.id, data)
     }
   }
 
   private flush(sessionId: string): void {
-    if (this.timer) {
-      clearTimeout(this.timer)
-      this.timer = null
-    }
-    if (!this.buffer || this.session?.id !== sessionId) {
-      this.buffer = ''
-      return
-    }
-    const data = this.buffer
-    this.buffer = ''
+    const entry = this.sessions.get(sessionId)
+    if (!entry) return
+    this.clearTimer(entry)
+    if (!entry.buffer) return
+    const data = entry.buffer
+    entry.buffer = ''
     this.emitOutput(sessionId, data)
   }
 

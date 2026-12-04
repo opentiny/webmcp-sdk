@@ -123,17 +123,83 @@ describe('TerminalSessionManager', () => {
     )
   })
 
-  it('再次打开会结束上一会话，关闭未知会话视为成功', () => {
-    const { manager, root, created } = createManager()
-    manager.open({ workspacePath: root })
+  it('支持多个终端会话并行运行、独立收发与按 sessionId 精准关闭，关闭未知会话视为成功', () => {
+    const { manager, frames, root, created } = createManager()
+    const first = manager.open({ workspacePath: root })
     const second = manager.open({ workspacePath: root })
 
-    expect(created[0].killed).toBe(true)
-    expect(second.sessionId).not.toBe('')
-    expect(manager.close({ sessionId: 'missing' })).toEqual({ ok: true })
+    expect(first.sessionId).not.toBe(second.sessionId)
+    expect(created[0].killed).toBe(false)
     expect(created[1].killed).toBe(false)
+
+    manager.input({ sessionId: first.sessionId, data: 'pnpm dev\n' })
+    manager.input({ sessionId: second.sessionId, data: 'git status\n' })
+    manager.resize({ sessionId: first.sessionId, cols: 100, rows: 30 })
+    manager.resize({ sessionId: second.sessionId, cols: 120, rows: 40 })
+
+    expect(created[0].writes).toEqual(['pnpm dev\n'])
+    expect(created[1].writes).toEqual(['git status\n'])
+    expect(created[0].sizes).toEqual([[100, 30]])
+    expect(created[1].sizes).toEqual([[120, 40]])
+
+    created[0].emit('server ready')
+    created[1].emit('clean tree')
+    expect(frames).toEqual([
+      { method: TERMINAL_EVENTS.OUTPUT, params: { sessionId: first.sessionId, data: 'server ready' } },
+      { method: TERMINAL_EVENTS.OUTPUT, params: { sessionId: second.sessionId, data: 'clean tree' } }
+    ])
+
+    expect(manager.close({ sessionId: 'missing' })).toEqual({ ok: true })
+    expect(created[0].killed).toBe(false)
+    expect(created[1].killed).toBe(false)
+
+    expect(manager.close({ sessionId: first.sessionId })).toEqual({ ok: true })
+    expect(created[0].killed).toBe(true)
+    expect(created[1].killed).toBe(false)
+
     expect(manager.close({ sessionId: second.sessionId })).toEqual({ ok: true })
     expect(created[1].killed).toBe(true)
+  })
+
+  it('超出最大并发终端会话上限时拒绝新建且保留已有会话，关闭后释放名额，disposeAll 终止全部活跃会话', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'terminal-limit-'))
+    const created: FakePty[] = []
+    const manager = new TerminalSessionManager({
+      coalesceMs: 0,
+      maxSessions: 2,
+      send: () => {},
+      spawnPty: () => {
+        const pty = new FakePty()
+        created.push(pty)
+        return pty
+      }
+    })
+
+    const first = manager.open({ workspacePath: root })
+    manager.open({ workspacePath: root })
+    expect(() => manager.open({ workspacePath: root })).toThrow('终端会话数量已达上限')
+    expect(created[0].killed).toBe(false)
+    expect(created[1].killed).toBe(false)
+
+    applyTerminalBackpressure(TERMINAL_OUTPUT_HIGH_WATER + 1, manager)
+    expect(created[0].paused).toBe(true)
+    expect(created[1].paused).toBe(true)
+    applyTerminalBackpressure(TERMINAL_OUTPUT_HIGH_WATER / 2, manager)
+    expect(created[0].paused).toBe(false)
+    expect(created[1].paused).toBe(false)
+
+    manager.close({ sessionId: first.sessionId })
+    expect(created[0].killed).toBe(true)
+    expect(created[1].killed).toBe(false)
+
+    const third = manager.open({ workspacePath: root })
+    expect(third.sessionId).toBeTruthy()
+    expect(created).toHaveLength(3)
+    expect(created[2].killed).toBe(false)
+
+    manager.disposeAll()
+    expect(created[1].killed).toBe(true)
+    expect(created[2].killed).toBe(true)
   })
 
   it('复现：终端启动失败的输出和退出通知应晚于 open 返回', async () => {

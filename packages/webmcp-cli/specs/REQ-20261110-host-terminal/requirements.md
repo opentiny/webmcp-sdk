@@ -41,7 +41,7 @@
 
 ### Out of Scope
 
-- 多个同时存在的终端会话。
+- 多个同时存在的终端会话（后续由 `REQ-20261204-multi-session-terminal` 扩展支持）。
 - Windows 上的 `tty: true`。
 - 改变 JSON-RPC 方法名或协议主版本号。
 
