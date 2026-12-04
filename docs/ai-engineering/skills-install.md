@@ -19,4 +19,4 @@
 
 ## 与运行时业务 Skill 的区别
 
-`doc-ai` / `next-wxt` 等目录下给 **终端用户 Agent** 用的 `SKILL.md` 是产品功能源码，与本安装链无关。
+`doc-ai` 等目录下给 **终端用户 Agent** 用的 `SKILL.md` 是产品功能源码，与本安装链无关。
