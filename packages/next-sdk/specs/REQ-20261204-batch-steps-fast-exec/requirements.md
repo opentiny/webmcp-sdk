@@ -2,7 +2,7 @@
 
 ## 元信息
 
-- 状态：评审（已完成 4 轮 Codex 评审修订，待确认启动开发）
+- 状态：已交付（独立严格审查及 agy 有效意见修复复验通过）
 - 主责包：`packages/next-sdk`
 - 关联 Issue：无（用户需求，第一期范围 P1 顺序批处理 + P2 高速执行通道）
 - 前序 Spec：
@@ -78,7 +78,7 @@
 - `PageAgentToolConfig` / `PageAgentToolConfigPatch` / `PageAgentToolOptions`（含 `DEFAULT_PAGE_AGENT_TOOL_CONFIG`、`getPageAgentToolConfig`、`resolvePatch`、`resolveFunctionPatch` 与包根 `index.ts` 类型导出）新增运行期配置项 `executionMode`（`'fast' | 'simulated'`，默认 `'fast'`）及批量配置项 `maxStepsPerBatch`（默认 `20`，硬上限 `50`）。
 - 新增独立高速动作执行模块（`fastClickElement` / `fastFillElement` / `fastSelectOptionElement`），去除 `@page-agent/page-controller` 的固定光标/点击动画延时，同时完整保留：
   - `fastClickElement` 区分点击落点、进入事件路径与聚焦目标：保留中心点内部子节点点击落点、沿 `composed` 祖先路径补齐 `pointerenter`/`mouseenter`、聚焦最近的适用可聚焦控件、并对目标执行连接态与禁用态检查，以及 `pointerdown` → `mousedown` → `focus` → `pointerup` → `mouseup` → 原生 `click()`；
-  - Shadow DOM 内部目标解析与 `composed: true` 事件穿透；
+  - Shadow DOM 内部目标解析与指针/表单事件的 `composed: true` 穿透（不冒泡 enter 按原生 `composed: false` 并沿组合祖先路径显式派发各一次）；
   - `input` / `textarea` 的原生 value setter 写值及 `input → change → blur` 完整事件顺序（兼容 React / Vue / Angular / Knockout）；
   - `contenteditable` 编辑宿主写入；
   - `readOnly` 与 `disabled` / `aria-disabled` 校验；
@@ -135,7 +135,17 @@
 
 ## 完成定义
 
-- [x] `requirements.md` / `design.md` / `tasks.md` 已齐（当前状态：评审，已完成多轮评审修订，待启动开发）
-- [ ] 对应自动化测试已在 `tasks.md` 列出并实现（覆盖 P1 批处理、P2 高速通道、页面级互斥与重注册失效、双入口等价校验、节点身份中断检测、无副作用语义校验、敏感脱敏、请求追踪作用域、跨包导航处理）
-- [ ] 文档与实现一致性核对完成：回写 `docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`、`packages/next-sdk/page-tools/page-agent-prompt.md` 及关联既有 Spec，并重新构建同步 `packages/next-wxt/public/vendor/runtime.js`
-- [ ] 回归、基准实机验证与 `pr-gate` 校验通过
+- [x] `requirements.md` / `design.md` / `tasks.md` 已齐（当前状态：已交付）
+- [x] 对应自动化测试已在 `tasks.md` 列出并实现（覆盖 P1 批处理、P2 高速通道、页面级互斥与重注册失效、双入口等价校验、节点身份中断检测、无副作用语义校验、敏感脱敏、请求追踪作用域、跨包导航处理）
+- [x] 文档与实现一致性核对完成：回写 `docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`、`packages/next-sdk/page-tools/page-agent-prompt.md` 及关联既有 Spec，并重新构建同步 `packages/next-wxt/public/vendor/runtime.js`
+- [x] 回归、基准实机验证与 `pr-gate` 校验通过
+
+## agy 意见核实后的补充验收
+
+- 单次完整/轻量 settle 的登记、请求/加载指示轮询和DOM静默共用最多2000ms，并受整批绝对deadline约束；单次上限先到时只返回waitResult，整批仍有预算则不误报BATCH_TIMEOUT。只在整批deadline耗尽时判timeout。
+- 每步执行了等待且仍有未完成请求/可见加载指示时，在BatchStepReport.waitResult保留说明；顶层BrowserStateSnapshot.waitResult保留最近一次等待说明。批末等待落定则清除顶层旧说明，历史逐步说明保留。
+- 已识别的REF_NOT_PRESENTED/STEP_EXPECTATION_MISMATCH或首个终止原因不被后续非取消检查点覆盖；会话取消优先于所有已有结果，仍禁止新缓存发布。
+- 跳过不可注册的modelContext不推进注册代次。锁外INVALID_BATCH_INPUT也包含当前url/rev/sessionId且不推进rev。
+- expect只读投影的blacklist解析覆盖来源自身与开放ShadowRoot；来源已剪枝时无可呈现语义，不回退其原始role/name。
+
+只读投影以serializer实际呈现的精确ref目标为准：来源仍存在但合并后的目标被剪枝时，也返回空role/name，禁止回退原始名称让expect误通过。

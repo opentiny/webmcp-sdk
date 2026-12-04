@@ -1,0 +1,179 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { zodToJsonSchema } from 'zod-to-json-schema'
+vi.mock('../../page-tools/page-agent-mask/SimulatorMask', () => ({
+  SimulatorMask: class {
+    show() {}
+    hide() {}
+    dispose() {}
+    removeBorderElement() {}
+    borderElement() {}
+    setCursorPosition() {}
+  }
+}))
+import { captureTool, read, ref } from './batch-fixture'
+import { inputSchema } from '../../page-tools/schema'
+import { setPageAgentToolConfig } from '../../page-tools/tool-config'
+import { getExecutionCoordinator, newSessionId } from '../../page-tools/utils/execution-coordinator'
+import { PAGE_AGENT_TOOL_CALL_EVENT, PAGE_AGENT_TOOL_RESULT_EVENT } from '../../page-tools/page-agent-tool-event'
+
+beforeEach(() => {
+  document.body.innerHTML = '<input aria-label="姓名">'
+  delete window.__webmcpcli_toolConfig
+})
+afterEach(() => {
+  window.__nextSdkPageAgentToolEventCleanup?.()
+  vi.restoreAllMocks()
+  document.body.innerHTML = ''
+})
+function eventCall(args: unknown): Promise<any> {
+  return new Promise((resolve) => {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent).detail
+      if (detail.requestId !== 'test') return
+      window.removeEventListener(PAGE_AGENT_TOOL_RESULT_EVENT, listener)
+      resolve(detail.data)
+    }
+    window.addEventListener(PAGE_AGENT_TOOL_RESULT_EVENT, listener)
+    window.dispatchEvent(new CustomEvent(PAGE_AGENT_TOOL_CALL_EVENT, { detail: { data: args, requestId: 'test' } }))
+  })
+}
+async function ready() {
+  const tool = captureTool()
+  const state = read(await tool.execute({ action: 'browserState' }))
+  return { ...tool, state, steps: [{ action: 'fill', index: ref(state, '姓名'), text: 'new' }] }
+}
+
+describe('batch 入口、页面锁与会话隔离', () => {
+  it('JSON Schema 序列化保留五种步骤与必需字段', () => {
+    const schema: any = zodToJsonSchema(inputSchema)
+    expect(schema.properties.action.enum).toContain('batch')
+    const variants = schema.properties.steps.items.anyOf
+    expect(variants.map((v: any) => v.properties.action.const)).toEqual(['click', 'fill', 'select', 'hover', 'scroll'])
+    expect(variants[1].required).toContain('text')
+  })
+
+  it.each([
+    { action: 'batch' },
+    { action: 'batch', steps: [] },
+    { action: 'batch', steps: [{ action: 'executeJavascript', script: 'bad' }] },
+    { action: 'batch', steps: [{ action: 'fill', index: -1, text: 'secret' }] },
+    { action: 'batch', steps: [{ action: 'scroll' }] },
+    { action: 'batch', steps: [{ action: 'click', index: 0 }], timeoutMs: 1 },
+    { action: 'batch', steps: Array.from({ length: 51 }, () => ({ action: 'click', index: 0 })) }
+  ])('双入口非法输入一致零副作用', async (args) => {
+    const { execute } = await ready()
+    const a = await execute(args)
+    const b = await eventCall(args)
+    expect(a).toMatchObject({ isError: true, errorCode: 'INVALID_BATCH_INPUT' })
+    expect(b).toMatchObject({ success: false, errorCode: 'INVALID_BATCH_INPUT', result: a })
+    expect(document.querySelector('input')!.value).toBe('')
+  })
+
+  it('同 expectedRev 两个并发批次，后者获锁后返回过期且不推进 rev', async () => {
+    const { execute, state, steps } = await ready()
+    const args = { action: 'batch', steps, expectedRev: state.rev, sessionId: state.sessionId }
+    const [a, b] = await Promise.all([execute(args), execute(args)])
+    expect(read(a).rev).toBe(state.rev + 1)
+    expect(b.errorCode).toBe('STALE_BATCH_CONTEXT')
+    expect(read(b).rev).toBe(state.rev + 1)
+  })
+
+  it('排队时限额变化立即生效；无 DOM 读取或状态发布', async () => {
+    const { execute, state, steps } = await ready()
+    let release!: () => void
+    getExecutionCoordinator().queueTail = new Promise((resolve) => {
+      release = resolve
+    })
+    const pending = execute({ action: 'batch', steps: [...steps, { ...steps[0], text: 'second' }] })
+    setPageAgentToolConfig({ maxStepsPerBatch: 1 })
+    release()
+    const result = await pending
+    expect(result.errorCode).toBe('INVALID_BATCH_INPUT')
+    expect(read(result).rev).toBe(state.rev)
+    expect(document.querySelector('input')!.value).toBe('')
+  })
+
+  it('过期 sessionId 零副作用拒绝，reset 与同毫秒多副本唯一', async () => {
+    const { execute, state, steps, handle } = await ready()
+    handle.resetSession()
+    expect((await execute({ action: 'batch', steps, sessionId: state.sessionId })).errorCode).toBe(
+      'STALE_BATCH_CONTEXT'
+    )
+    const ids = new Set<string>()
+    vi.spyOn(Date, 'now').mockReturnValue(100)
+    for (let i = 0; i < 50; i++) ids.add(newSessionId())
+    vi.resetModules()
+    const anotherCopy = await import('../../page-tools/utils/execution-coordinator')
+    ids.add(anotherCopy.newSessionId())
+    expect(ids.size).toBe(51)
+    expect(anotherCopy.getExecutionCoordinator()).toBe(getExecutionCoordinator())
+  })
+
+  it('batch 与独立脚本串行，脚本只看见批末值；重注册后的旧排队调用失效', async () => {
+    const { execute, steps } = await ready()
+    const pending = execute({ action: 'batch', steps })
+    const script = execute({ action: 'executeJavascript', script: 'document.querySelector("input").value' })
+    await pending
+    expect(JSON.stringify(await script)).toContain('new')
+    let release!: () => void
+    getExecutionCoordinator().queueTail = new Promise((resolve) => {
+      release = resolve
+    })
+    const stale = execute({ action: 'batch', steps })
+    const newer = captureTool()
+    release()
+    expect((await stale).errorCode).toBe('SESSION_RESET')
+    expect(read(await newer.execute({ action: 'browserState' })).rev).toBe(1)
+  })
+
+  it.each(['partial', 'timeout', 'cancelled'])('事件桥完整透传 %s 回执与失败外壳', async (status) => {
+    const { state, steps, handle } = await ready()
+    let args: any = { action: 'batch', steps: [{ ...steps[0], index: 999 }] }
+    if (status === 'timeout') {
+      document.querySelector('input')!.addEventListener('change', () => document.body.setAttribute('aria-busy', 'true'))
+      args = { action: 'batch', steps, timeoutMs: 500 }
+    }
+    if (status === 'cancelled') {
+      document.querySelector('input')!.addEventListener('change', () => setTimeout(() => handle.resetSession(), 20))
+      args = { action: 'batch', steps }
+    }
+    const result = await eventCall(args)
+    expect(result.success).toBe(false)
+    expect(result.result.isError).toBe(true)
+    expect(read(result.result).batch.status).toBe(status)
+    if (status !== 'cancelled') expect(read(result.result).kind).toBe('full')
+    document.body.removeAttribute('aria-busy')
+  })
+})
+
+it('复现：锁外结构校验失败仍含当前url/rev/sessionId，双入口一致且不推进版本', async () => {
+  const { execute, state } = await ready()
+  const invalid = { action: 'batch', steps: [] }
+  const direct = await execute(invalid)
+  expect(read(direct)).toMatchObject({
+    errorCode: 'INVALID_BATCH_INPUT',
+    url: location.href,
+    rev: state.rev,
+    sessionId: state.sessionId
+  })
+  expect((await eventCall(invalid)).result).toEqual(direct)
+  expect(read(await execute({ action: 'browserState' })).rev).toBe(state.rev + 1)
+})
+
+it('复现：跳过非polyfill注册不能推进全局注册代次，原工具与reset句柄继续有效', async () => {
+  const { execute, handle } = await ready()
+  const webmcp = await import('../../page-tools/initialize-builtin-WebMCP')
+  const { registerPageAgentTool } = await import('../../page-tools/page-agent-tool')
+  const coordinator = getExecutionCoordinator()
+  const originalId = coordinator.activeRegistrationId
+  const reset = window.__pageAgentResetSession
+  vi.spyOn(webmcp, 'isBuiltinWebMCPPolyfill').mockReturnValueOnce(false)
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  registerPageAgentTool()
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('跳过原生'))
+  expect(coordinator.activeRegistrationId).toBe(originalId)
+  expect(window.__pageAgentResetSession).toBe(reset)
+  expect((await execute({ action: 'browserState' })).errorCode).toBeUndefined()
+  handle.resetSession()
+  expect(read(await execute({ action: 'browserState' })).rev).toBe(1)
+})

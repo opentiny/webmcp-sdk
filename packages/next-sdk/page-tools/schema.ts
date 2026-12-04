@@ -1,5 +1,32 @@
 import { z } from 'zod'
 
+const stepCommonFields = {
+  id: z.string().min(1).optional(),
+  expect: z.object({ role: z.string().min(1).optional(), name: z.string().min(1).optional() }).optional(),
+  settle: z.enum(['after', 'none']).optional()
+}
+const stepIndex = z.number().int().min(0)
+export const batchStepSchema = z.discriminatedUnion('action', [
+  z.object({ ...stepCommonFields, action: z.literal('click'), index: stepIndex }),
+  z.object({ ...stepCommonFields, action: z.literal('fill'), index: stepIndex, text: z.string() }),
+  z.object({ ...stepCommonFields, action: z.literal('select'), index: stepIndex, text: z.string() }),
+  z.object({ ...stepCommonFields, action: z.literal('hover'), index: stepIndex }),
+  z.object({
+    ...stepCommonFields,
+    action: z.literal('scroll'),
+    index: stepIndex.optional(),
+    down: z.boolean().optional(),
+    right: z.boolean().optional(),
+    numPages: z.number().optional(),
+    pixels: z.number().int().min(0).optional(),
+    percent: z.number().min(0).max(100).optional()
+  })
+])
+export type BatchStep = z.infer<typeof batchStepSchema>
+export type BatchStepAction = BatchStep['action']
+export type BatchStepExpectation = NonNullable<BatchStep['expect']>
+export type BatchSettlePolicy = 'smart' | 'endOnly' | 'each'
+
 export const inputSchema = z.object({
   action: z.enum([
     'browserState',
@@ -10,13 +37,15 @@ export const inputSchema = z.object({
     'executeJavascript',
     'searchTree',
     'hover',
-    'clipboard'
+    'clipboard',
+    'batch'
   ] as const)
     .describe(`执行的动作名称。'click', 'fill', 'select', 'hover' 需要元素索引 #N：当前上下文还没有该页面有效的 #N 时，先调用 'browserState' 或 'searchTree' 获取；这些动作成功后会返回最新页面状态。
+      batch: '顺序执行steps中的click/fill/select/scroll/hover；只使用已获取的编号，遇阻即停，提交类动作独立调用。',
       browserState: '查询整个页面的浏览器状态;返回页面的标题、URL、YAML格式的语义化页面树',
       click: '根据元素索引点击;',
-      fill: '根据元素索引填写文本（目标为 input、textarea 或 contenteditable 编辑宿主，索引来自 browserState 或 searchTree 结果中的 #N）;'; 
-      select: '根据元素索引选择下拉框选项;'; 
+      fill: '根据元素索引填写文本（目标为 input、textarea 或 contenteditable 编辑宿主，索引来自 browserState 或 searchTree 结果中的 #N）;';
+      select: '根据元素索引选择下拉框选项;';
       scroll: '滚动页面的动作，可以指定水平滚动还是上下滚动; 不带元素索引时：滚动整个文档，文档本身不能沿该方向滚动时改为滚动视口中央所在的可滚动容器（找不到时取视口内可见面积最大的可滚动容器）。带元素索引时：滚动该元素，元素本身不能滚动时滚动其最近的可滚动祖先元素；快照中带 [scrollable=...] 的元素是可滚动区域，传它的编号即可滚动该区域。文档和容器都不能原生滚动时，会在目标元素（或视口中央）派发滚轮事件，用于自行处理滚轮的区域（自绘列表、时间线、地图）。结果会注明实际滚动的容器'
       executeJavascript: '执行javascript代码'
       searchTree: '按关键词搜索无障碍树，返回带行号的匹配节点及上下文，无需获取全量树。适合快速定位特定元素（如所有按钮、特定名称的链接等），显著减少上下文消耗。必须提供 query 参数。'
@@ -24,6 +53,27 @@ export const inputSchema = z.object({
       clipboard: '读取系统剪切板或复制到剪切板， 依赖 text 参数， text有内容则为写入剪切板，没有内容则为读取剪切板。
       '
   `),
+  batchId: z.string().optional().describe('调用方批次标识，原样用于回执关联'),
+  sessionId: z.string().optional().describe('browserState返回的当前会话标识；不匹配时零副作用拒绝'),
+  expectedRev: z.number().int().min(0).optional().describe('预期快照版本；获锁后与当前rev比较，不匹配时拒绝'),
+  settlePolicy: z
+    .enum(['smart', 'endOnly', 'each'])
+    .optional()
+    .describe('批内等待策略，默认smart；endOnly仅批末等待，each每步完整等待'),
+  timeoutMs: z
+    .number()
+    .int()
+    .min(500)
+    .max(25_000)
+    .optional()
+    .describe('整批预算毫秒，含排队，默认20000；单次等待另受2000毫秒上限约束'),
+  stopOnValidationError: z.boolean().optional().describe('是否在新校验错误出现时停止批次，默认true'),
+  steps: z
+    .array(batchStepSchema)
+    .min(1)
+    .max(50)
+    .optional()
+    .describe('非空顺序步骤，仅允许click/fill/select/scroll/hover；默认最多20步，硬上限50'),
   index: z
     .number()
     .min(0)
@@ -78,3 +128,23 @@ export const inputSchema = z.object({
 
 export type PageAgentToolInput = z.infer<typeof inputSchema>
 export type PageAgentToolRawInput = z.input<typeof inputSchema>
+
+/** Stateless, zero side-effect validation shared by both public tool entrances. */
+export function validateBatchInputStructure(raw: unknown) {
+  const parsed = inputSchema.safeParse(raw)
+  if (!parsed.success) return undefined
+  const args = parsed.data
+  if (args.action === 'batch') {
+    if (!args.steps?.length) return undefined
+    if (
+      args.steps.some(
+        (step) =>
+          step.action === 'scroll' && step.down === undefined && step.right === undefined && step.percent === undefined
+      )
+    )
+      return undefined
+    const ids = args.steps.map((step, i) => step.id ?? `s${i + 1}`)
+    if (new Set(ids).size !== ids.length) return undefined
+  }
+  return args
+}

@@ -1,5 +1,5 @@
 import { withStateFields } from '../context'
-import { waitForDomSettled } from './dom'
+import { deepQuerySelectorAll, composedParent, waitForDomSettled } from './dom'
 
 interface TrackedRequest {
   method: string
@@ -259,10 +259,19 @@ const LOADING_INDICATOR_SELECTOR = '[aria-busy="true"], [role="progressbar"]'
 
 function visibleLoadingIndicators(): string[] {
   const found = new Set<string>()
-  document.querySelectorAll(LOADING_INDICATOR_SELECTOR).forEach((el) => {
-    if (el.closest('[hidden], [aria-hidden="true"]')) return
+  deepQuerySelectorAll(LOADING_INDICATOR_SELECTOR).forEach((el) => {
+    for (let cur: Element | null = el; cur; cur = composedParent(cur)) {
+      const style = window.getComputedStyle(cur)
+      if (
+        cur.matches('[hidden], [aria-hidden="true"]') ||
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        style.opacity === '0'
+      )
+        return
+    }
     const style = window.getComputedStyle(el)
-    if (style.display === 'none' || style.visibility === 'hidden') return
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return
     found.add(el.getAttribute('role') === 'progressbar' ? 'progressbar' : 'aria-busy')
   })
   return [...found]
@@ -272,12 +281,16 @@ function visibleLoadingIndicators(): string[] {
 function describePending(firstId: number, waitedMs: number): string | undefined {
   const now = Date.now()
   const pending = [...inflight].filter(([id]) => id >= firstId).map(([, req]) => req)
-  if (pending.length === 0) return undefined
+  const indicators = visibleLoadingIndicators()
+  if (pending.length === 0) {
+    return indicators.length === 0
+      ? undefined
+      : `[等待结果] 已等待 ${(waitedMs / 1000).toFixed(1)}s，页面仍有加载指示（${indicators.join('、')}）。返回的页面状态可能还未更新`
+  }
   const listed = pending
     .slice(0, 3)
     .map((req) => `${req.method} ${displayUrl(req.url)}（已 ${((now - req.startedAt) / 1000).toFixed(1)}s）`)
   const more = pending.length > 3 ? ` 等 ${pending.length} 个` : ''
-  const indicators = visibleLoadingIndicators()
   const indicatorNote = indicators.length > 0 ? `；页面有加载指示（${indicators.join('、')}）` : ''
   return (
     `[等待结果] 已等待 ${(waitedMs / 1000).toFixed(1)}s，仍有 ${pending.length} 个请求未完成：` +
@@ -285,17 +298,37 @@ function describePending(firstId: number, waitedMs: number): string | undefined 
   )
 }
 
-async function waitForRequests(firstId: number, maxWaitMs: number): Promise<string | undefined> {
+export interface BeginActionOptions {
+  maxWaitMs?: number
+  deadlineMs?: number
+  settleTime?: number
+  domTimeout?: number
+  abandonMs?: number
+  isCancelled?: () => boolean
+}
+
+async function sleepCancellable(ms: number, shouldStop: () => boolean) {
+  const until = Date.now() + ms
+  while (!shouldStop() && Date.now() < until) await sleep(Math.min(10, until - Date.now()))
+}
+
+async function waitForRequests(firstId: number, options: BeginActionOptions): Promise<string | undefined> {
   const started = Date.now()
-  // 事件处理函数常在 await 之后才发请求，留一小段时间让请求登记
-  await sleep(30)
-  const deadline = started + maxWaitMs
+  const deadline = Math.min(started + (options.maxWaitMs ?? 2000), options.deadlineMs ?? Infinity)
+  const shouldStop = () => Boolean(options.isCancelled?.()) || Date.now() >= deadline
+  const remaining = () => Math.max(0, deadline - Date.now())
+  await sleepCancellable(Math.min(30, remaining()), shouldStop)
   const hasPending = () => [...inflight.keys()].some((id) => id >= firstId)
-  // 页面常在渲染加载态之后才发请求：DOM 稳定后再检查一次，上限内有新请求就继续等
   do {
-    while (hasPending() && Date.now() < deadline) await sleep(50)
-    await waitForDomSettled()
-  } while (hasPending() && Date.now() < deadline)
+    while (!shouldStop() && (hasPending() || visibleLoadingIndicators().length > 0))
+      await sleepCancellable(Math.min(50, remaining()), shouldStop)
+    if (shouldStop()) break
+    await waitForDomSettled(
+      Math.min(options.domTimeout ?? 600, remaining()),
+      Math.min(options.settleTime ?? 150, remaining()),
+      shouldStop
+    )
+  } while (!shouldStop() && (hasPending() || visibleLoadingIndicators().length > 0))
   return describePending(firstId, Date.now() - started)
 }
 
@@ -305,7 +338,8 @@ async function waitForRequests(firstId: number, maxWaitMs: number): Promise<stri
  * 动作之外的请求原样转发。
  * 等待结束时如果仍有请求未完成，settle() 返回说明文字，由 withSettleNote 附加到工具结果中。
  */
-export function beginAction(maxWaitMs = 2000) {
+export function beginAction(optionsOrMaxWait: number | BeginActionOptions = 2000) {
+  const options = typeof optionsOrMaxWait === 'number' ? { maxWaitMs: optionsOrMaxWait } : optionsOrMaxWait
   installRequestTracker()
   const firstId = seq + 1
   if (activeActions === 0) {
@@ -327,11 +361,20 @@ export function beginAction(maxWaitMs = 2000) {
     clearTimeout(abandonTimer)
     endAction()
   }
-  const abandonTimer = setTimeout(end, ABANDONED_ACTION_MS)
+  let abandonTimer: ReturnType<typeof setTimeout>
+  const touch = () => {
+    if (ended) return
+    clearTimeout(abandonTimer)
+    abandonTimer = setTimeout(end, options.abandonMs ?? ABANDONED_ACTION_MS)
+  }
+  touch()
   return {
+    touch,
+    dispose: end,
+    wait: (patch: BeginActionOptions = {}) => waitForRequests(firstId, { ...options, ...patch }),
     async settle(): Promise<string | undefined> {
       try {
-        return await waitForRequests(firstId, maxWaitMs)
+        return await waitForRequests(firstId, options)
       } finally {
         end()
       }

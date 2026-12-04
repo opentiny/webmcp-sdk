@@ -1,6 +1,6 @@
 # Design：PageAgentTool 顺序批处理（batch）与高速执行通道（fast mode）
 
-> 状态说明：本设计文档对应 [`requirements.md`](./requirements.md)（评审阶段，已完成多轮 Codex 评审修订，尚未开始编码实现）。文中涉及的既有模块符号均已按当前仓库最新源码核对，新增接口与文件均标明为「新增 / 修改」。
+> 状态说明：本设计文档对应 [`requirements.md`](./requirements.md)（已交付，四轮独立严格审查与运行复验通过）。文中涉及的既有模块符号均已按当前仓库最新源码核对，接口与文件的新增 / 修改类别见下表。
 
 ## 方案概述
 
@@ -24,7 +24,7 @@
 
 | 路径 | 变更类型 | 职责 |
 |---|---|---|
-| `packages/next-sdk/page-tools/schema.ts` | 修改 | 新增可序列化判别联合 `batchStepSchema`、`action: 'batch'`、批量参数及统一运行时校验 `validatePageAgentToolInput` |
+| `packages/next-sdk/page-tools/schema.ts` | 修改 | 新增可序列化判别联合 `batchStepSchema`、`action: 'batch'`、批量参数及统一运行时校验 `validateBatchInputStructure` |
 | `packages/next-sdk/page-tools/tool-config.ts` | 修改 | `PageAgentToolConfig` / `Patch` / `DEFAULT_PAGE_AGENT_TOOL_CONFIG` / `getPageAgentToolConfig` / `resolvePatch` / `resolveFunctionPatch` 新增并校验 `executionMode`（默认 `'fast'`）与 `maxStepsPerBatch`（默认 `20`，硬上限 `50`） |
 | `packages/next-sdk/page-tools/context.ts` | 修改 | 新增错误码（`INVALID_BATCH_INPUT`、`STALE_BATCH_CONTEXT`、`STEP_EXPECTATION_MISMATCH`、`BATCH_INTERRUPTED`、`BATCH_TIMEOUT`）、`sessionId`、`BatchExecutionSummary` 与 `createBatchOutcomeResult` 外壳映射辅助 |
 | `packages/next-sdk/page-tools/utils/fast-actions.ts` | 新增 | `fastClickElement`、`fastFillElement`、`fastSelectOptionElement` 无延时高兼容 DOM 执行原语 |
@@ -185,6 +185,7 @@ export interface BrowserStateSnapshot {
   baseRev?: number
   /** 当前页面会话全局唯一不可复用标识 */
   sessionId?: string
+  waitResult?: string
   content: string
   dialogs?: DetectedDialog[]
   validationErrors?: string[]
@@ -219,14 +220,14 @@ export interface BrowserStateSnapshot {
   1. 若元素不在当前视口内，执行 `el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })`（零平滑滚动等待）。
   2. 计算 `el.getBoundingClientRect()` 中心坐标 `(cx, cy)`，并明确区分**点击落点 `hitTarget`、进入事件路径 `enterPath` 与聚焦目标 `focusTarget`**：
      - **`hitTarget`**：通过穿透 Shadow DOM 的 `deepElementFromPoint(cx, cy)`（跳过 `#page-agent-runtime_simulator-mask` 与 `#webmcpcli-highlight-container`）解析最内层命中节点；仅当其为 `HTMLElement` 且位于 `el` 内部（含 `el` 自身或其 shadow 子树内）时作为 `hitTarget`，否则回退 `el`；派发前对 `hitTarget` 与 `el` 均校验 `isConnected` 与 `!isDisabledControl(...)`（若被禁用则抛错交由上层包装为 `actionError`）。
-     - **`enterPath`**：沿 `composedParent()` 收集从 `el`（外层）到 `hitTarget`（内层）的节点序列（如 `<button><span>保存</span></button>` 命中 `<span>` 时，路径为 `[button, span]`），确保不冒泡的进入事件能够依次触达父控件与落点子节点。
+     - **`enterPath`**：沿 `composedParent()` 收集从组合树最外层祖先（含每层开放 ShadowRoot 的宿主）到 `hitTarget`（内层）的完整节点序列（如 `[html, body, host, button, span]`），确保不冒泡的进入事件能够依次触达父控件与落点子节点。
      - **`focusTarget`**：从 `hitTarget` 沿 `composedParent()` 向上查找至 `el`（含 `el` 自身）第一个可聚焦的 `HTMLElement`（原生可聚焦控件如 `button`/`a[href]`/`input`/`select`/`textarea`、`tabIndex >= 0` 或满足 `isTabbable` 的元素），避免命中不可聚焦的内部 `<span>` 时跳过父 `<button>` 聚焦。
   3. 非阻塞派发 `PageAgent::MovePointerTo` 与 `PageAgent::ClickPointer`（仅更新视觉光标目标/触发波纹，**不等待**光标缓动到达）。
-  4. 按完整指针+鼠标交互顺序同步派发事件（`view: window`、`clientX: cx`、`clientY: cy`、`composed: true`）：
+  4. 按完整指针+鼠标交互顺序同步派发事件（`view: window`、`clientX: cx`、`clientY: cy`，除不冒泡 enter 外 `composed: true`）：
      - 向 `hitTarget` 派发冒泡的 `PointerEvent('pointerover', { bubbles: true, cancelable: true, composed: true })`；
-     - 沿 `enterPath` 从外到内逐个派发不冒泡的 `PointerEvent('pointerenter', { bubbles: false, cancelable: false, composed: true })`；
+     - 沿 `enterPath` 从外到内逐个派发不冒泡的 `PointerEvent('pointerenter', { bubbles: false, cancelable: false, composed: false })`；
      - 向 `hitTarget` 派发冒泡的 `MouseEvent('mouseover', { bubbles: true, cancelable: true, composed: true })`；
-     - 沿 `enterPath` 从外到内逐个派发不冒泡的 `MouseEvent('mouseenter', { bubbles: false, cancelable: false, composed: true })`；
+     - 沿 `enterPath` 从外到内逐个派发不冒泡的 `MouseEvent('mouseenter', { bubbles: false, cancelable: false, composed: false })`；
      - 向 `hitTarget` 派发 `PointerEvent('pointerdown', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1 })` 与 `MouseEvent('mousedown', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1 })`；
      - 若存在 `focusTarget`（且未在 `mousedown` 中被移除或禁用），调用 `focusTarget.focus({ preventScroll: true })`；
      - 向 `hitTarget` 派发 `PointerEvent('pointerup', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 0 })` 与 `MouseEvent('mouseup', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 0 })`；
@@ -324,6 +325,7 @@ export interface BeginActionOptions {
   1. **30ms 请求登记等待**：改为 `sleepCancellable(Math.min(30, remaining()), shouldStop)`；
   2. **网络请求与可见加载指示轮询**：每轮 50ms 改为 `sleepCancellable(Math.min(50, remaining()), shouldStop)`；
   3. **DOM 稳定等待**：进入 `waitForDomSettled` 前先检查 `if (shouldStop()) break`；若仍有剩余预算，传入 `timeout = Math.min(domTimeout, remaining())`、`settleTime = Math.min(settleTime, remaining())` 与 `shouldStop`——**网络阶段耗尽预算后绝不再进入或继续等待 DOM 静默窗**；
+- `wait(patch)` 使用同一 firstId 重复等待但不释放；batch 的每步/轻量等待复用整批作用域，最终 settle 或 finally dispose 释放。
 - `batch` 创建作用域时直接传入同一个批次绝对 `deadlineMs`（`abandonMs = Math.max(10_000, Math.max(0, deadlineMs - Date.now()) + 5_000)`）和 `isCancelled: () => isStale()`，确保批次在任何等待阶段到期都能主动立即停止，而非事后标记超时。
 
 ### 5. 顺序批处理编排与多检查点复核（`handlers/batch.ts`）
@@ -441,3 +443,34 @@ interface PageAgentExecutionCoordinator {
 - **在 `batch` 内使用 `Promise.all` 并发执行同页步骤**：浏览器单页共享唯一焦点、弹层与事件流，并发填写/点击会导致焦点互抢与状态不可预测，明确不采用。
 - **使用嵌套 `snapshot` 字段重塑 `batch` 返回体**：破坏宿主与 `webmcp-cli` 对顶层 `kind`/`rev`/`baseRev`/`content` 的快照解析与折叠逻辑；采用顶层兼容平铺 + 附加 `batch` 元数据 + 明确外壳 `isError` 映射，兼容性最优。
 - **在 `fast` 模式下人为硬加 200ms 固定延迟以迁就旧测试**：违背 P2 极致速度目标，改为通过“可见加载指示感知 + `simulated` 模式兼容回退 + 明确静默窗口契约”解决。
+
+## 实施补充
+
+- 归一化后的步骤 id（显式 id 或 s1/s2…）必须唯一，避免 remainingStepIds 歧义；steps 回执仅列已开始步骤，remainingStepIds 列未开始的后续步骤。
+- completedCount 统计已完成 DOM 派发的步骤；随后的等待超时/中断不抹除已生效计数。普通动作错误不回显底层异常原文。
+- validateBatchContext 在共享锁内、进入遮罩/清理 finally 之前执行，前置拒绝连视觉 DOM 都不修改。排队取消返回 cancelled + 全部 remainingStepIds。
+- batch-interruptions.ts 负责批次存续期节点身份与显隐监测；vnode.ts 保留同源的内部元数据（tokens、declaredName 等），单节点检查不分配 ref。
+
+DOM 静默与批次可见态监听过滤 SDK 自身遮罩/高亮层的 MutationRecord，避免光标动画被当成业务页面变化；沿用滚轮观察器同一过滤逻辑。
+
+## 严格审查后的补充契约
+
+- batch 的原生平滑滚动在等待超时/取消时以当前坐标的 instant scrollTo 同步停止，finally 收尾后才释放共享锁。计数在原生滚动指令已派发时推进，等待中断仍计为已生效一步；所有滚动等待支持取消轮询。
+- `expect` 按实际呈现 ref 的语义检查：工具发布快照/searchTree 时通过内部 collector 记录注册实例私有的弱引用 ref 目标→语义来源，实时检查该来源仍与目标有组合树祖先关系；只对相关子树做只读投影，以固定 -1 交互标记复用原 serializer（不分配稳定 ref、不触碰会话分配器/快照）。同源 Static-Lift 和合并回退名称因此与快照完全一致，动态角色/文本变化仍可识别。
+- 阻塞节点身份检测可包含无展示文案节点：匹配选择器、几何/可见性与展示文本阈值分离。旧节点短文案/长文案切换不再视为隐藏；实际隐藏、移除或退出匹配后重现仍中断。对外 detectPageDialog/detectValidationErrors 继续保留原文案阈值。
+- 可见加载指示排除自身或组合树祖先 opacity:0，透明加载指示不消耗网络等待预算。
+
+进入事件遵循原生 `composed:false`：沿组合祖先路径（包括 host）显式各派发一次，避免多个内部不冒泡 enter 跨 Shadow boundary 在 host 重复 AT_TARGET。pointerover/mouseover/down/up 与表单事件仍 composed:true；焦点查找仅限落点到原动作目标。已用真实鼠标进入与 fast 点击对照验证。
+
+节点身份模式保留全部匹配的嵌套校验节点，只在展示文本模式去除嵌套重复；父节点退出 error 匹配不会使持续存在的子错误被误判新增。
+
+呈现语义来源 WeakMap 由 registerPageAgentTool 每会话独占，resetSession 时更换；仅内部 buildA11yTreeWithPresentation/searchA11yTreeWithPresentation collector 更新，公开 buildA11yTree/searchA11yTree 不写任何工具会话共享状态。只读局部投影显式接收来源，不依赖模块全局映射。
+
+## agy 有效意见修订
+
+1. batch根请求作用域不覆盖maxWaitMs，沿用2000ms单次上限；wait/settle统一取min(本次等待开始+2000, 批次deadline)。waitResult同时进入当前步骤和顶层快照；常驻加载指示在无请求时也给出说明。根作用域保活与整批请求追踪范围不变。
+2. 第一个终止状态锁定；只有session_reset可覆盖它。catch已经识别特定步骤错误时保留错误码及专属文案，未知异常才考虑同检查点的中断原因。发布前仍总是检查取消，防止写入新会话缓存。
+3. activeRegistrationId在modelContext可注册性检查通过后、旧注册注销前递增；跳过注册保持旧实例有效。锁外结构失败附轻量当前上下文。
+4. 只读语义投影blacklist用deepQuerySelectorAll穿透查询，同时单独匹配source自身；被剪枝来源返回空role/name而不是回退原始语义。
+
+只读投影以serializer实际呈现的精确ref目标为准：来源仍存在但合并后的目标被剪枝时，也返回空role/name，禁止回退原始名称让expect误通过。
