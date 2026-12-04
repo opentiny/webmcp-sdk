@@ -27,7 +27,7 @@
 1. **安装 webmcp-cli**：这是 AI 操作浏览器的"手"，没装就用不了。安装方法见 [CLI 使用指南](./webmcp-cli#安装)。
 2. **获取 SKILL.md**：这是教 AI 怎么用 CLI 的"操作手册"，从仓库 `packages/webmcp-cli-skill/` 复制到你自己的项目中。选择 CDP 模式时建议复制整个 `cdp/` 目录（`SKILL.md` 中链接的 `domains/` 领域子技能文档需要一并可用）；选择 WXT 模式时复制 `wxt/SKILL.md` 即可。
 3. **准备一个 AI Agent**：支持读取系统提示词的 AI 大模型（如 DeepSeek、通义千问、ChatGPT 等），或支持终端命令执行的编程 Agent（如 Cursor、Claude Code 等）。
-4. **（仅 WXT 模式）安装 Tiny Robot 扩展并配对 Token**：在 Chrome 中安装启用 robot-wxt 扩展，用 `webmcp-cli --mode wxt token` 完成 Token 配对，详见 [CLI 使用指南](./webmcp-cli#wxt-扩展桥接模式详解)。
+4. **（仅 WXT 模式）安装 TinyRobot AI 助手扩展并配对 Token**：按官方 [安装指南](https://docs.opentiny.design/tiny-robot-ai/install.html) 安装启用 robot-wxt 扩展并开启「CLI WebSocket 桥接」，用 `webmcp-cli --mode wxt token set <Token>`（或扩展桥接面板的「复制 CLI 设置命令」）完成配对，详见 [CLI 使用指南](./webmcp-cli#wxt-扩展桥接模式详解)。
 
 ## 核心组件
 
@@ -36,7 +36,7 @@
 | 角色 | 说明 | 类比 |
 | :--- | :--- | :--- |
 | **AI 大模型**（如 DeepSeek、通义千问、ChatGPT 等） | 负责理解用户意图、做决策、发命令 | 大脑 |
-| **webmcp-cli** | 命令行工具，负责控制 Chrome 浏览器（CDP 直连或经 Tiny Robot 扩展桥接） | 手 |
+| **webmcp-cli** | 命令行工具，负责控制 Chrome 浏览器（CDP 直连或经 TinyRobot AI 助手扩展桥接） | 手 |
 | **webmcp-cli-skill**（SKILL.md） | 说明书，告诉 AI 有哪些命令、怎么用 | 操作手册 |
 
 用户跟 AI 说"帮我搜一下 OpenTiny"，AI 读完说明书后知道要执行 `webmcp-cli tabs open "https://baidu.com"` 打开百度，然后用 `webmcp-cli run page-agent-tool` 在搜索框里输入文字、点搜索按钮。

@@ -6,7 +6,7 @@ pnpm workspace，包主要在 `packages/`。
 |---|---|
 | `@opentiny/next-sdk` | 核心 SDK：浏览器 WebMCP（polyfill/桥接）、page-tools、agent、remoter、skills API |
 | `@opentiny/next-remoter` | Vue3 聊天 / 远程 UI（TinyRobot） |
-| `@opentiny/next-wxt` | 浏览器扩展（WXT） |
+| `@opentiny/next-wxt` | 浏览器扩展（WXT，已不再使用；WXT 桥接模式对接全新 robot-wxt 扩展「TinyRobot AI 助手」） |
 | `@opentiny/webmcp-cli` | 注入 WebMCP / page-agent 的 CLI |
 | `doc-ai` / `doc-ai-react` / `doc-ai-angular` | 示例应用 |
 | `next-sdk-playground` / `vue-playground` | 演示 |

@@ -38,26 +38,26 @@ CLI 基于 Puppeteer，通过 **CDP（Chrome DevTools Protocol）** 直接连接
 
 ### 方式二：WXT 扩展桥接（`--mode wxt`）
 
-CLI 通过本地 **WebSocket 桥接服务**（`127.0.0.1:18999`）连接 **Tiny Robot Chrome 扩展（robot-wxt）**，由扩展操控你**正在使用的真实浏览器**：
+CLI 通过本地 **WebSocket 桥接服务**（`127.0.0.1:18999`）连接 **TinyRobot AI 助手扩展（robot-wxt）**，由扩展操控你**正在使用的真实浏览器**：
 
 ```
-webmcp-cli ──WebSocket──→ 本地桥接守护进程(18999) ──→ Tiny Robot 扩展 ──→ 真实浏览器页面
+webmcp-cli ──WebSocket──→ 本地桥接守护进程(18999) ──→ TinyRobot AI 助手扩展 ──→ 真实浏览器页面
 ```
 
 1. **自动拉起桥接服务**：执行任何 WXT 命令时，CLI 会自动在后台启动 WebSocket 桥接守护进程，无需手动启动
 2. **Token 鉴权配对**：CLI 与扩展之间用 Token 做 HMAC-SHA256 安全鉴权，Token 默认保存在 `~/.robot-wxt/bridge-token`
 3. **扩展执行**：命令经桥接发给扩展，由扩展注入/调用页面工具，结果原路返回
 
-特点：**完美继承你日常浏览器的登录态、Cookie、企业内网 SSO 会话和已有标签页**，告别验证码和重新登录；还支持把复杂任务整包委托给扩展内的 Tiny Robot 子代理自主执行（`agent run`）。代价是需要用户先安装并启用 Tiny Robot 扩展。
+特点：**完美继承你日常浏览器的登录态、Cookie、企业内网 SSO 会话和已有标签页**，告别验证码和重新登录；还支持把复杂任务整包委托给扩展内的 Tiny Robot 子代理自主执行（`agent run`）。代价是需要用户先安装并启用 TinyRobot AI 助手扩展。
 
 ### 两种模式对比
 
 | 对比项 | CDP 直连（默认） | WXT 扩展桥接（`--mode wxt`） |
 | :--- | :--- | :--- |
-| 连接方式 | Puppeteer + CDP 调试协议 | WebSocket + Tiny Robot 扩展 |
+| 连接方式 | Puppeteer + CDP 调试协议 | WebSocket + TinyRobot AI 助手扩展 |
 | 浏览器实例 | 自动启动独立 Chrome（独立 profile）；若 9222 端口已有实例则直接接管 | 复用用户正在使用的真实浏览器 |
 | 登录态 / Cookie | CLI 自启实例不复用日常浏览器数据；接管已有实例时继承其登录态 | 完整继承（含内网 SSO） |
-| 前置条件 | 本机有 Chrome 即可 | 需安装并启用 Tiny Robot 扩展，并配对 Token |
+| 前置条件 | 本机有 Chrome 即可 | 需安装并启用 TinyRobot AI 助手扩展，并配对 Token |
 | Tab ID 格式 | 32 位 UUID 字符串（如 `2EA73ED3...`） | 纯数字（Chrome Tab ID，如 `1024`） |
 | 指定标签页参数 | `-t <tabid>`（`state` / `run`） | `--tab <id>`（仅 `state`；`tabs` 子命令用位置参数传 Tab ID） |
 | 无头 / CI | 支持（`WEBMCP_HEADLESS=1`） | 不适用（依赖真实浏览器） |
@@ -235,10 +235,11 @@ webmcp-cli clipboard "需要复制的内容"
 
 ### 前置准备：安装扩展与配对 Token
 
-1. 在 Chrome 中安装并启用 **Tiny Robot 扩展（robot-wxt）**，在扩展侧边栏中开启桥接开关（默认关闭）。安装方式：
-   - **下载压缩包安装**：从 [官方下载地址](https://docs.opentiny.design/download/extension-0.0.7.zip) 下载并解压到一个固定文件夹，打开 `chrome://extensions/`，开启右上角「开发者模式」，点击「加载已解压的扩展程序」选择该文件夹（要求 Chrome / Edge >= 120）
-   - **本地构建安装**（开发者）：在仓库根目录执行 `pnpm build:wxt`，然后按上述方式加载输出目录 `packages/next-wxt/.output/chrome-mv3-open-prod`
-2. 配对认证 Token——CLI 与扩展两边的 Token 必须一致：
+1. 安装并启用 **TinyRobot AI 助手扩展（robot-wxt）**，完整步骤见官方 [安装指南](https://docs.opentiny.design/tiny-robot-ai/install.html)。概要：
+   - 从 [更新日志](https://docs.opentiny.design/tiny-robot-ai/changelog.html) 下载对应版本的扩展压缩包，解压到一个**固定文件夹**（安装后请勿移动或删除）
+   - 打开 `chrome://extensions/`（Edge 为 `edge://extensions/`），开启右上角「开发者模式」，点击「加载已解压的扩展程序」选择该文件夹（要求 Chrome / Edge >= 120）
+   - 在扩展侧边栏的「设置 → 功能管理」中开启 **CLI WebSocket 桥接** 开关（默认关闭）
+2. 配对认证 Token——CLI 与扩展两边的 Token 必须一致。**推荐**：将鼠标悬停在侧边栏顶部的「WS 待连接」徽章上展开桥接面板，点击「复制 CLI 设置命令」，在本地终端执行（形如 `npx @opentiny/webmcp-cli@latest --mode wxt token set <Token>`），命令会自动重启桥接服务完成配对，徽章变为「WS 已连接」即成功。也可手动配对：
 
 ```bash
 # 查看本地 Token（若扩展未连接，把输出的 Token 填到扩展设置中）
