@@ -151,7 +151,7 @@ webmcp-cli tabs forward
 ```
 
 > [!TIP]
-> 打开自签名、证书过期或主机名不匹配的站点报 `net::ERR_CERT_*` 时，加上全局参数 `--ignore-certificate-errors`（或设置环境变量 `WEBMCP_IGNORE_CERTIFICATE_ERRORS=1`）。默认仍校验证书；该开关只对 CDP 模式拉起的受控浏览器生效，直到该浏览器进程退出。
+> 打开自签名、证书过期或主机名不匹配的站点报 `net::ERR_CERT_*` 时，加上全局参数 `--ignore-certificate-errors`（或设置环境变量 `WEBMCP_IGNORE_CERTIFICATE_ERRORS=1`）。默认仍校验证书。该开关对 CDP 模式连接的受控浏览器生效，**包括通过 CDP 端口接管的已有 Chrome**；CLI 新拉起的 Chrome 会在进程退出前保持该设置。仅 CDP 模式有效。
 
 ### state —— 查看浏览器状态
 
@@ -251,12 +251,15 @@ webmcp-cli --mode wxt token set <扩展中的Token>
 
 Token 保存在 `~/.robot-wxt/bridge-token`。配对完成后，执行任何 WXT 命令都会自动拉起后台桥接服务（监听 `127.0.0.1:18999`）并等待扩展连接。
 
+> [!WARNING]
+> 环境变量 `ROBOT_WXT_BRIDGE_TOKEN` 的优先级**高于** `token set` 保存的凭据文件。若它已设置为其它值，后续命令会用该值重启桥接服务，导致扩展断连。配对前请先取消该变量，或将其更新为与扩展一致的 Token。
+
 > [!TIP]
-> 命令报连接超时或一直等待扩展连接时：① 检查扩展是否已安装启用、桥接开关是否打开；② 核对扩展中的 Token 与 `webmcp-cli --mode wxt token` 输出是否一致。需要停止后台服务时执行 `webmcp-cli --mode wxt stop`。
+> 命令报连接超时或一直等待扩展连接时：① 检查扩展是否已安装启用、桥接开关是否打开；② 核对扩展中的 Token 与 `webmcp-cli --mode wxt token` 输出是否一致；③ 检查 `ROBOT_WXT_BRIDGE_TOKEN` 是否覆盖了已保存的 Token。需要停止后台服务时执行 `webmcp-cli --mode wxt stop`。
 
 ### state / run / tabs —— 与 CDP 模式同构
 
-三个核心命令的语义与 CDP 模式一致，区别只有两点：**加 `--mode wxt`**、**Tab ID 是纯数字**。指定标签页时：`state` 用 `--tab <id>`，`tabs` 子命令用位置参数传 Tab ID；`run` 目前作用于当前活跃标签页（不支持 `--tab`）：
+三个核心命令的语义与 CDP 模式一致，主要区别：**加 `--mode wxt`**、**Tab ID 是纯数字**。指定标签页时：`state` 用 `--tab <id>`，`tabs` 子命令用位置参数传 Tab ID；`run` 目前作用于当前活跃标签页（不支持 `--tab`）。另外 WXT 的 `run` **只接受内联 JSON 参数**，不支持 CDP 模式的 `-f <file>` 文件参数与 `@file:` / `@base64file:` 占位符——长参数请自行读取文件内容后拼入内联 JSON：
 
 ```bash
 # 查看当前活跃标签页与可用工具
