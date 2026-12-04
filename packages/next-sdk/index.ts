@@ -89,7 +89,7 @@ export {
   getPageAgentToolConfig,
   setPageAgentToolConfig
 } from './page-tools/tool-config'
-export type { PageAgentToolConfig, PageAgentToolConfigPatch, PageAgentCursorMode } from './page-tools/tool-config'
+export type { PageAgentToolConfig, PageAgentToolConfigPatch, PageAgentCursorMode, PageAgentExecutionMode } from './page-tools/tool-config'
 
 // 站点预设：云控制台（consoleCloud）等 PageAgentToolOptions，可直接传给 registerPageAgentTool
 export { consoleCloudPageAgentToolOptions, isConsoleCloudHost } from './page-tools/configs/console-cloud'
@@ -133,3 +133,8 @@ export type {
 } from './page-tools/a11y/types'
 export type { RefAllocator } from './page-tools/a11y/ref-allocator'
 export type { SnapshotKind } from './page-tools/page-state-cache'
+
+export { INVALID_BATCH_INPUT_ERROR_CODE, STALE_BATCH_CONTEXT_ERROR_CODE, STEP_EXPECTATION_MISMATCH_ERROR_CODE,
+  BATCH_INTERRUPTED_ERROR_CODE, BATCH_TIMEOUT_ERROR_CODE } from './page-tools/context'
+export type { BatchExecutionSummary, BatchStepReport, BatchStatus, BatchStepStatus } from './page-tools/context'
+export type { BatchStep, BatchStepAction, BatchStepExpectation, BatchSettlePolicy } from './page-tools/schema'

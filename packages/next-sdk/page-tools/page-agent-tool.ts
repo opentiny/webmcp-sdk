@@ -1,8 +1,9 @@
+import { buildA11yTreeWithPresentation } from './a11y/build'
 import { initializeBuiltinWebMCP, isBuiltinWebMCPPolyfill } from './initialize-builtin-WebMCP'
 import { zodToJsonSchema } from 'zod-to-json-schema'
 import { resolvePageAgentToolDescription } from './tool-description'
 import { PageController } from '@page-agent/page-controller'
-import { buildA11yTree, ElementRefAllocator, type RefMap } from './a11y-tree'
+import { ElementRefAllocator, type RefMap } from './a11y-tree'
 import { collectSensitiveFields } from './a11y/sensitive'
 import { PageStateCache, type SnapshotKind } from './page-state-cache'
 import { SimulatorMask } from './page-agent-mask/SimulatorMask'
@@ -10,9 +11,10 @@ import { highlight, unhighlight, globalRemoveListener } from './page-agent-highl
 import { setupPageAgentToolEventBridge } from './page-agent-tool-event'
 
 import type { PageAgentToolOptions } from './constants'
-import { inputSchema, type PageAgentToolInput } from './schema'
+import { inputSchema, validateBatchInputStructure, type PageAgentToolInput } from './schema'
 import {
   createActionErrorResult,
+  createCodedErrorResult,
   createSessionResetErrorResult,
   createStaleRefErrorResult,
   isPointerInputAction,
@@ -26,6 +28,8 @@ import {
 import { detectPageDialog, detectValidationErrors, detectVisibleTooltips } from './utils/dom'
 import { DEFAULT_PAGE_AGENT_TOOL_CONFIG, getPageAgentToolConfig, setPageAgentToolConfig } from './tool-config'
 
+import { enqueuePageExecution, getExecutionCoordinator, newSessionId } from './utils/execution-coordinator'
+import { handleBatch, validateBatchContext } from './handlers/batch'
 import { handleBrowserState } from './handlers/browserState'
 import { handleClick } from './handlers/click'
 import { handleFill } from './handlers/fill'
@@ -72,8 +76,7 @@ declare global {
  */
 function acquireSimulatorMask(): SimulatorMask {
   const existing = window.__pageAgentSimulatorMask
-  if (existing && !existing.disposed && (existing.mounted === false || existing.wrapper?.isConnected))
-    return existing
+  if (existing && !existing.disposed && (existing.mounted === false || existing.wrapper?.isConnected)) return existing
   existing?.dispose()
   const mask = new SimulatorMask()
   window.__pageAgentSimulatorMask = mask
@@ -130,9 +133,12 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
   const refAllocator = new ElementRefAllocator()
   // 会话代次：每次 endTurn() 或 resetSession() 递增，用于拦截前序已发起的异步动作续体污染后续状态
   let sessionGeneration = 0
+  const coordinator = getExecutionCoordinator()
+  let sessionId = newSessionId()
 
   // 当前最新快照中活跃的 ref 索引 → HTMLElement 映射（每次 buildA11yTree 后更新）
   let currentRefMap: RefMap = new Map()
+  let presentationSources = new WeakMap<Element, Element>()
   // 与 stateCache 基线同步的敏感控件集合：出现集合外的敏感控件（原有控件转敏感或被替换出新元素）时，
   // 含删除行的 Diff 改为 full，避免 `-` 行重复输出转敏感前的明文
   let baselineSensitiveFields = new Set<Element>()
@@ -145,9 +151,11 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
 
   function resetSession(): void {
     sessionGeneration++
+    sessionId = newSessionId()
     stateCache.reset()
     refAllocator.reset()
     currentRefMap = new Map()
+    presentationSources = new WeakMap<Element, Element>()
     baselineSensitiveFields = new Set<Element>()
     unhighlight()
   }
@@ -161,20 +169,17 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
    * 在此捕获一次 expectedGeneration，避免在多个内部辅助函数间逐层透传代次参数。
    */
   function createInvocationContext(expectedGeneration: number): ActionContext {
-    const isStale = () => expectedGeneration !== sessionGeneration
+    const isStale = () =>
+      expectedGeneration !== sessionGeneration || registrationId !== coordinator.activeRegistrationId
 
-    const withGenerationGuard = async <T,>(
-      run: () => T | Promise<T>,
-    ): Promise<T | PageAgentToolErrorResult> => {
+    const withGenerationGuard = async <T>(run: () => T | Promise<T>): Promise<T | PageAgentToolErrorResult> => {
       if (isStale()) {
         return createSessionResetErrorResult(window.location.href)
       }
       return run()
     }
 
-    const guardedError = async <T,>(
-      buildError: () => T | Promise<T>,
-    ): Promise<T | PageAgentToolErrorResult> =>
+    const guardedError = async <T>(buildError: () => T | Promise<T>): Promise<T | PageAgentToolErrorResult> =>
       withGenerationGuard(async () => {
         const result = await buildError()
         getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
@@ -182,7 +187,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
       })
 
     const buildBrowserStateResponse = async (
-      responseMode: BrowserStateResponseMode = 'diff',
+      responseMode: BrowserStateResponseMode = 'diff'
     ): Promise<{ content: Array<{ type: 'text'; text: string }> }> =>
       // 异步操作等待期间若发生了 endTurn() 或 resetSession()，禁止旧续体向新会话分配 ref 或写入 stateCache 基线
       withGenerationGuard(async () => {
@@ -190,10 +195,14 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         const title = document.title
 
         // 生成语义化 ARIA YAML 树 + 刷新活跃 refMap（传入会话级 refAllocator，使存活元素保持稳定 #ref）
-        const { yaml, lines, refMap } = buildA11yTree(document.body, {
-          ...getPageAgentToolConfig().a11yConfig,
-          refAllocator
-        })
+        const { yaml, lines, refMap } = buildA11yTreeWithPresentation(
+          document.body,
+          {
+            ...getPageAgentToolConfig().a11yConfig,
+            refAllocator
+          },
+          presentationSources
+        )
         currentRefMap = refMap
 
         const sensitiveFields = collectSensitiveFields(document.documentElement)
@@ -234,6 +243,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         // 全部字段平铺进 stateObj，直接返回 JSON 便于反序列化（与宿主快照折叠层及 webmcp-cli 对齐）
         const stateObj: BrowserStateSnapshot = {
           kind,
+          sessionId,
           url,
           title,
           rev: diff.rev,
@@ -246,15 +256,23 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         return { content: [{ type: 'text', text: JSON.stringify(stateObj) }] }
       })
 
-    const actionError = (msg: string) =>
-      guardedError(() => createActionErrorResult(msg, buildBrowserStateResponse))
+    const actionError = (msg: string) => guardedError(() => createActionErrorResult(msg, buildBrowserStateResponse))
 
     const staleRefError = (action: RefActionName, index: number) =>
-      guardedError(() =>
-        createStaleRefErrorResult(action, index, window.location.href, stateCache.getCurrentRev())
-      )
+      guardedError(() => createStaleRefErrorResult(action, index, window.location.href, stateCache.getCurrentRev()))
 
     return {
+      presentationSources,
+      isStale,
+      getSessionId: () => sessionId,
+      getCurrentRev: () => stateCache.getCurrentRev(),
+      getRef: (index: number) => currentRefMap.get(index),
+      indicateTarget: (el: HTMLElement) => {
+        showMaskFor('pointer')
+        simulatorMask.borderElement(el)
+        const rect = el.getBoundingClientRect()
+        simulatorMask.setCursorPosition(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      },
       pageController,
       refAllocator,
       setRefMap: (map: RefMap) => {
@@ -312,13 +330,52 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
     }
   }
 
-  async function executePageAgentTool(args: PageAgentToolInput) {
-    const invocationGeneration = sessionGeneration
-    const ctx = createInvocationContext(invocationGeneration)
+  async function executePageAgentTool(raw: PageAgentToolInput) {
+    const startedAt = Date.now()
+    const args = raw?.action === 'batch' ? validateBatchInputStructure(raw) : inputSchema.parse(raw)
+    if (!args)
+      return createCodedErrorResult('INVALID_BATCH_INPUT', '批次参数不合法', {
+        url: location.href,
+        rev: stateCache.getCurrentRev(),
+        sessionId
+      })
+    const ctx = createInvocationContext(sessionGeneration)
+    const run = async () => {
+      if (ctx.isStale!()) {
+        if (args.action === 'batch')
+          return createCodedErrorResult('SESSION_RESET', '排队批次所属会话已失效', {
+            url: location.href,
+            batch: {
+              batchId: args.batchId ?? `batch-${startedAt}`,
+              status: 'cancelled',
+              totalSteps: args.steps!.length,
+              completedCount: 0,
+              elapsedMs: Date.now() - startedAt,
+              interruptedReason: 'session_reset',
+              steps: [],
+              remainingStepIds: args.steps!.map((step, i) => step.id ?? `s${i + 1}`)
+            }
+          })
+        return createSessionResetErrorResult(location.href)
+      }
+      if (args.action === 'batch') {
+        const invalid = validateBatchContext(args, ctx, startedAt)
+        if (invalid) return invalid
+      }
+      return executeUnlocked(args, ctx, startedAt)
+    }
+    return args.action === 'clipboard' ? run() : enqueuePageExecution(run)
+  }
+
+  async function executeUnlocked(args: PageAgentToolInput, ctx: ActionContext, startedAt: number) {
     try {
       let ret: { content: Array<{ type: 'text'; text: string }> }
 
       switch (args.action) {
+        case 'batch':
+          ret = await handleBatch(args, ctx, startedAt)
+          getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+          break
         // ─── 感知/脚本类：仅呼吸灯，无鼠标图标 ──────────────────────────────
         case 'browserState':
           showMaskFor('observe')
@@ -408,11 +465,11 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
   // Chrome 146+ 原生 registerTool 在非 origin-keyed 文档上 reject SecurityError DOMException；
   // 强制 polyfill 后若仍读到 native，禁止调用，避免注册失败或杀渲染进程。
   if (!isBuiltinWebMCPPolyfill(modelContext)) {
-    console.warn(
-      '[next-sdk] page-agent-tool 跳过原生 modelContext.registerTool（Chrome 146+ 可能抛出 DOMException）'
-    )
+    console.warn('[next-sdk] page-agent-tool 跳过原生 modelContext.registerTool（Chrome 146+ 可能抛出 DOMException）')
     return createHandle()
   }
+  // Failed/skipped registration must not invalidate the tool which is still serving calls.
+  const registrationId = ++coordinator.activeRegistrationId
   try {
     if ((window as any).__pageAgentToolAbortController) {
       ;(window as any).__pageAgentToolAbortController.abort()

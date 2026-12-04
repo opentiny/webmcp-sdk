@@ -33,7 +33,7 @@ describe('setupLocalTools - registerTool lifecycle', () => {
     }
   })
 
-  it('复现：同名工具注册冲突及 AbortSignal 处理', () => {
+  it('复现：同名工具注册冲突及 AbortSignal 处理', async () => {
     setupLocalTools()
     const ctx = (globalThis as any).modelContext
     
@@ -72,5 +72,28 @@ describe('setupLocalTools - registerTool lifecycle', () => {
     controllerB1.abort()
     // 新的 toolB2 应被保留，不被删除
     expect(ctx._tools.get('test-tool-b')).toBe(toolB2)
+  })
+})
+
+describe('batch proxy contract', () => {
+  it('batch JSON Schema、参数与 partial MCP 外壳完整透传', async () => {
+    vi.resetModules()
+    delete (globalThis as any).modelContext
+    const { setupLocalTools, forceRefreshTools, sidepanelModelContext } = await import('../entrypoints/sidepanel/mcpServer')
+    const schema = { type: 'object', properties: { action: { enum: ['batch'] }, steps: { type: 'array', items: { type: 'object' } } } }
+    const batch = { status: 'partial', completedCount: 1, remainingStepIds: ['s2'] }
+    const payload = { isError: true, error: '批量操作部分完成', errorCode: 'BATCH_INTERRUPTED', content: [{ type: 'text', text: JSON.stringify({ kind: 'full', rev: 2, content: '现场', batch }) }] }
+    vi.mocked(browser.scripting.executeScript).mockImplementation(async (options: any) => {
+      if (!options.args) return [{ result: [{ name: 'page-agent-tool', inputSchema: schema }] }] as any
+      expect(JSON.parse(options.args[1])).toEqual({ action: 'batch', steps: [{ action: 'click', index: 0 }] })
+      return [{ result: { success: true, result: JSON.stringify(payload) } }] as any
+    })
+    setupLocalTools()
+    const mod = await import('../entrypoints/sidepanel/mcpServer')
+    await mod.forceRefreshTools!(1)
+    const ctx = mod.sidepanelModelContext
+    const tool = (await ctx.getTools()).find((tool: any) => tool.name === 'page-agent-tool')
+    expect(tool.inputSchema).toEqual(schema)
+    expect(await tool.execute({ action: 'batch', steps: [{ action: 'click', index: 0 }] })).toEqual(payload)
   })
 })

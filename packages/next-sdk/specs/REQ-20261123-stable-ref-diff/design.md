@@ -165,7 +165,7 @@ flowchart TD
 ## 风险与兼容
 
 - **`buildA11yTree` 向后兼容**：未传 `refAllocator` 时每次调用内部新建分配器，保证现有纯函数调用与全部历史单测零破坏。
-- **错误响应策略边界**：仅过期/不存在 `#ref`（`REF_NOT_PRESENTED`）与过期异步续体（`SESSION_RESET`）返回不带整页树的轻量结构化错误；其他参数/执行类错误（如缺少 `index`、`fill` 目标不是可填写控件、DOM 操作抛异常）有意保留通过 `createActionErrorResult` 附带最新整页树并推进 `rev`，便于 Agent 立即获取页面上下文恢复操作。
+- **错误响应策略边界**：单步过期/不存在 `#ref`（`REF_NOT_PRESENTED`）与过期异步续体（`SESSION_RESET`），以及 batch 前置校验/排队超时返回不带整页树的轻量结构化错误；其他参数/执行类错误（如缺少 `index`、`fill` 目标不是可填写控件、DOM 操作抛异常）有意保留通过 `createActionErrorResult` 附带最新整页树并推进 `rev`，便于 Agent 立即获取页面上下文恢复操作。
 - **`searchTree` 与版本链连续性**：`searchTree` 共用 `refAllocator` 并刷新 `currentRefMap`（搜到即可点），但**不**调用 `stateCache.update`，避免在未返回全量/增量快照的情况下推进 `rev` 造成宿主侧 `baseRev` 断链。
 - **`webmcp-cli` 兼容**：`stateObj` 仍保持顶层平铺 JSON 且 `content` 为字符串，`webmcp-cli` 的 `formatLogResult` 原样兼容并能打印新增的 `kind` / `rev` / `baseRev` 元数据。
 - **已知边界（虚拟列表就地复用 DOM）**：`ElementRefAllocator` 按 DOM `Element` 实例锚定编号，可消除节点增删引起的编号漂移及已销毁节点复用；若虚拟滚动/无 `key` 列表就地复用同一个 DOM 节点仅替换文本内容，旧 `#ref` 仍绑定到该 DOM 实例（后续可结合行上下文摘要校验进一步增强）。
@@ -174,3 +174,7 @@ flowchart TD
 
 - **完全移除增量 Diff（Playwright MCP 路线）**：虽然实现最简单，但在高频微交互（勾选单选框、展开下拉、填写多项表单）下每次传输数万字符全量树，在未折叠窗口内 Token 开销仍然偏高；采用「稳定编号 + 阈值熔断回退整页」兼具增量省流与剧变兜底优势。
 - **每次重排编号并在 Diff 前抹除 `#ref`**：虽能缩小 Diff 文本，但 AI 在上下文中持有的旧 `#ref` 与最新 DOM 发生静默错位，极易误点错误按钮，故必须从根源将 `#ref` 绑定到 DOM 元素。
+
+## batch / fast 扩展（2026-12-04）
+
+状态快照新增可选 `sessionId` 与 `batch`。页面共享协调器在注册/resetSession 时生成唯一 sessionId，endTurn 保留标识但令在途调用失效。batch 与单步 DOM/状态/脚本读取共用串行队列；锁内校验 expectedRev 与 sessionId，失败不推进 rev。批内原语不更新缓存，只在批末发布一次快照（rev +1，diff 的 baseRev 指向批前快照；既有熔断仍适用）。partial/timeout 强制 full，失效 ref 也随 batch 返回现场；cancelled 不访问新会话缓存。完整协议见 [batch / fast Spec](../REQ-20261204-batch-steps-fast-exec/design.md)。
