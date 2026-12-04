@@ -10,6 +10,11 @@ import type { A11yConfig, ResolvedA11yConfig } from './a11y/config'
 import { DEFAULT_A11Y_CONFIG, mergeA11yConfig, mergeA11yConfigs } from './a11y/config'
 import type { PageAgentToolDescriptionOptions } from './tool-description'
 
+/** DOM 执行通道：fast（默认，无动画硬等待） / simulated（拟人延时） */
+export type PageAgentExecutionMode = 'fast' | 'simulated'
+export const DEFAULT_MAX_STEPS_PER_BATCH = 20
+export const HARD_MAX_STEPS_PER_BATCH = 50
+
 /** 鼠标光标展示策略：仅操作类展示（默认） / 遮罩期间始终展示 / 永不展示 */
 export type PageAgentCursorMode = 'actionOnly' | 'always' | 'never'
 
@@ -20,6 +25,10 @@ export interface PageAgentToolConfig {
   removeMaskAfterToolCall?: boolean
   /** 是否启用执行 JavaScript 工具 */
   enableExecuteJavascript?: boolean
+  /** DOM 执行通道，默认 fast */
+  executionMode: PageAgentExecutionMode
+  /** 单批最大步骤数，默认20，合法整数1–50 */
+  maxStepsPerBatch: number
   /**
    * 鼠标光标展示策略。
    * - `actionOnly`（默认）：仅 click/fill/select/hover 期间展示，步骤结束后收起
@@ -45,6 +54,10 @@ export interface PageAgentToolConfigPatch {
   removeMaskAfterToolCall?: boolean
   /** 是否启用执行 JavaScript 工具 */
   enableExecuteJavascript?: boolean
+  /** DOM 执行通道，默认 fast */
+  executionMode?: PageAgentExecutionMode
+  /** 单批最大步骤数，合法整数1–50 */
+  maxStepsPerBatch?: number
   /** 鼠标光标展示策略，见 {@link PageAgentCursorMode} */
   cursorMode?: PageAgentCursorMode
   /** 统一无障碍配置，会与当前生效的 a11yConfig 按数组拼接合并 */
@@ -60,6 +73,8 @@ export const DEFAULT_PAGE_AGENT_TOOL_CONFIG: PageAgentToolConfig = {
   removeMaskAfterToolCall: true,
   enableExecuteJavascript: true,
   cursorMode: 'actionOnly',
+  executionMode: 'fast',
+  maxStepsPerBatch: DEFAULT_MAX_STEPS_PER_BATCH,
   a11yConfig: DEFAULT_A11Y_CONFIG
 }
 
@@ -80,6 +95,8 @@ export function getPageAgentToolConfig(): PageAgentToolConfig {
     removeMaskAfterToolCall: DEFAULT_PAGE_AGENT_TOOL_CONFIG.removeMaskAfterToolCall,
     enableExecuteJavascript: DEFAULT_PAGE_AGENT_TOOL_CONFIG.enableExecuteJavascript,
     cursorMode: DEFAULT_PAGE_AGENT_TOOL_CONFIG.cursorMode,
+    executionMode: DEFAULT_PAGE_AGENT_TOOL_CONFIG.executionMode,
+    maxStepsPerBatch: DEFAULT_PAGE_AGENT_TOOL_CONFIG.maxStepsPerBatch,
     a11yConfig: mergeA11yConfig()
   }
 }
@@ -90,6 +107,8 @@ function resolvePatch(patch: PageAgentToolConfigPatch, base: PageAgentToolConfig
     removeMaskAfterToolCall: patch.removeMaskAfterToolCall ?? base.removeMaskAfterToolCall,
     enableExecuteJavascript: patch.enableExecuteJavascript ?? base.enableExecuteJavascript,
     cursorMode: patch.cursorMode ?? base.cursorMode,
+    executionMode: patch.executionMode === undefined ? base.executionMode : patch.executionMode,
+    maxStepsPerBatch: patch.maxStepsPerBatch === undefined ? base.maxStepsPerBatch : patch.maxStepsPerBatch,
     a11yConfig: mergeA11yConfigs(base.a11yConfig, patch.a11yConfig ?? {})
   }
 }
@@ -104,6 +123,8 @@ function resolveFunctionPatch(fnPatch: PageAgentToolConfigPatch, current: PageAg
     removeMaskAfterToolCall: fnPatch.removeMaskAfterToolCall ?? current.removeMaskAfterToolCall,
     enableExecuteJavascript: fnPatch.enableExecuteJavascript ?? current.enableExecuteJavascript,
     cursorMode: fnPatch.cursorMode ?? current.cursorMode,
+    executionMode: fnPatch.executionMode === undefined ? current.executionMode : fnPatch.executionMode,
+    maxStepsPerBatch: fnPatch.maxStepsPerBatch === undefined ? current.maxStepsPerBatch : fnPatch.maxStepsPerBatch,
     a11yConfig:
       fnPatch.a11yConfig !== undefined
         ? mergeA11yConfigs(DEFAULT_PAGE_AGENT_TOOL_CONFIG.a11yConfig, fnPatch.a11yConfig)
@@ -130,6 +151,15 @@ export function setPageAgentToolConfig(
     typeof patch === 'function'
       ? resolveFunctionPatch(patch(current), current)
       : resolvePatch(patch, mode === 'replace' ? DEFAULT_PAGE_AGENT_TOOL_CONFIG : current)
+
+  if (!['fast', 'simulated'].includes(next.executionMode))
+    throw new TypeError('[next-sdk] executionMode must be fast or simulated')
+  if (
+    !Number.isInteger(next.maxStepsPerBatch) ||
+    next.maxStepsPerBatch < 1 ||
+    next.maxStepsPerBatch > HARD_MAX_STEPS_PER_BATCH
+  )
+    throw new RangeError('[next-sdk] maxStepsPerBatch must be an integer between 1 and 50')
 
   if (typeof window !== 'undefined') {
     window.__webmcpcli_toolConfig = next

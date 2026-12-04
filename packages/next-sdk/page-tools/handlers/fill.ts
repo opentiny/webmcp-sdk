@@ -3,18 +3,14 @@ import { dispatchComposedEvents, isDisabledControl, isInShadowDom } from '../uti
 import { beginAction, withSettleNote } from '../utils/network'
 import { REF_ACTION_LABELS, type ActionContext } from '../context'
 
+import { getPageAgentToolConfig } from '../tool-config'
+import { fastFillElement } from '../utils/fast-actions'
+
 // 按 tagName 判断：同源 iframe 内的元素属于另一个 realm，instanceof HTMLInputElement 为 false
 const isInput = (el: Element): el is HTMLInputElement => el.tagName === 'INPUT'
 const isTextArea = (el: Element): el is HTMLTextAreaElement => el.tagName === 'TEXTAREA'
 
-export async function handleFill(args: any, ctx: ActionContext) {
-  const mode = args.responseMode ?? 'diff'
-  if (args.index === undefined || typeof args.text !== 'string')
-    return ctx.actionError(`${REF_ACTION_LABELS.fill}结果: 缺少元素索引或文本内容`)
-  const resolved = await ctx.resolveRefOrError('fill', args.index)
-  if (!resolved.ok) return resolved.error
-  const el = resolved.el
-
+export async function performFill(el: HTMLElement, args: any) {
   let targetEl = el
   if (!isInput(targetEl) && !isTextArea(targetEl)) {
     // querySelector 不穿透 shadow boundary，对 shadow host 补查其 shadowRoot
@@ -28,10 +24,13 @@ export async function handleFill(args: any, ctx: ActionContext) {
   // 编号可能指向容器（如滚动面板），上面会解析到其中的输入框；底层写入函数不检查禁用状态
   if (isDisabledControl(targetEl)) {
     const subject = targetEl === el ? `元素 ${args.index} ` : `元素 ${args.index} 内的输入控件`
-    return ctx.actionError(`${REF_ACTION_LABELS.fill}结果: ${subject}已禁用，不能填写`)
+    throw new Error(`${REF_ACTION_LABELS.fill}结果: ${subject}已禁用，不能填写`)
   }
 
-  const action = beginAction()
+  if (getPageAgentToolConfig().executionMode === 'fast') {
+    fastFillElement(targetEl, args.text)
+    return
+  }
   if (isInput(targetEl) && targetEl.readOnly) {
     targetEl.value = args.text
     // composed:true 确保事件穿透 shadow boundary，事件委托框架可捕获
@@ -70,7 +69,7 @@ export async function handleFill(args: any, ctx: ActionContext) {
       }
     }
     if (!fillSuccess) {
-      return ctx.actionError(
+      throw new Error(
         `${REF_ACTION_LABELS.fill}结果: 无法填写元素 ${args.index}，元素不是 input、textarea 或 contenteditable`
       )
     }
@@ -81,7 +80,23 @@ export async function handleFill(args: any, ctx: ActionContext) {
       dispatchComposedEvents(targetEl, 'input', 'change')
     }
   }
-  // 等待动作期间发起的请求完成、框架异步插入的内容稳定后再采集状态
-  const settled = await action.settle()
-  return withSettleNote(await ctx.buildBrowserStateResponse(mode), settled)
+}
+
+export async function handleFill(args: any, ctx: ActionContext) {
+  const mode = args.responseMode ?? 'diff'
+  if (args.index === undefined || typeof args.text !== 'string')
+    return ctx.actionError(`${REF_ACTION_LABELS.fill}结果: 缺少元素索引或文本内容`)
+  const resolved = await ctx.resolveRefOrError('fill', args.index)
+  if (!resolved.ok) return resolved.error
+  const el = resolved.el
+  const action = beginAction()
+  try {
+    await performFill(el, args)
+    const settleNote = await action.settle()
+    return withSettleNote(await ctx.buildBrowserStateResponse(mode), settleNote)
+  } catch (error) {
+    return ctx.actionError(error instanceof Error ? error.message : 'fill failed')
+  } finally {
+    action.dispose()
+  }
 }

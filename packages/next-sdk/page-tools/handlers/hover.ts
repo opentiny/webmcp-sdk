@@ -2,12 +2,8 @@ import { waitForDomSettled } from '../utils/dom'
 import { REF_ACTION_LABELS, type ActionContext } from '../context'
 import type { PageAgentToolInput } from '../schema'
 
-export async function handleHover(args: PageAgentToolInput, ctx: ActionContext) {
-  if (args.index === undefined) return ctx.errContent(`${REF_ACTION_LABELS.hover}结果: 缺少元素索引`)
-  const resolved = await ctx.resolveRefOrError('hover', args.index)
-  if (!resolved.ok) return resolved.error
-  const el = resolved.el
 
+export async function performHover(el: HTMLElement) {
   // 若 ref 指向 shadow host，解析其内部真正的可交互元素
   let targetEl = el as HTMLElement
   if (el.shadowRoot && !(el instanceof HTMLButtonElement) && !(el instanceof HTMLAnchorElement)) {
@@ -38,6 +34,7 @@ export async function handleHover(args: PageAgentToolInput, ctx: ActionContext) 
     const EventClass = usePointer ? PointerEvent : MouseEvent
     targetEl.dispatchEvent(new EventClass(type, {
       bubbles,
+      composed: true,
       cancelable: true,
       view: window,
       clientX: cx,
@@ -45,6 +42,15 @@ export async function handleHover(args: PageAgentToolInput, ctx: ActionContext) 
     }))
   }
 
+}
+
+export async function handleHover(args: PageAgentToolInput, ctx: ActionContext) {
+  if (args.index === undefined) return ctx.errContent(`${REF_ACTION_LABELS.hover}结果: 缺少元素索引`)
+  const resolved = await ctx.resolveRefOrError('hover', args.index)
+  if (!resolved.ok) return resolved.error
+  const el = resolved.el
+
+  await performHover(el)
   // 等待框架异步插入 tooltip / 悬浮菜单等内容稳定
   await waitForDomSettled()
 

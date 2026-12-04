@@ -144,3 +144,23 @@ describe('setPageAgentToolConfig - a11yConfig 子字段', () => {
     expect(current.a11yConfig.roles.some(r => r.role === 'dialog' && r.selector === '.my-modal')).toBe(true)
   })
 })
+
+describe('batch 与 fast 配置', () => {
+  it('默认值、merge、函数 patch 保留、replace 重置', () => {
+    expect(getPageAgentToolConfig()).toMatchObject({ executionMode: 'fast', maxStepsPerBatch: 20 })
+    setPageAgentToolConfig({ executionMode: 'simulated', maxStepsPerBatch: 40 })
+    setPageAgentToolConfig({ enableHighlight: true })
+    setPageAgentToolConfig(() => ({ cursorMode: 'never' }))
+    expect(getPageAgentToolConfig()).toMatchObject({ executionMode: 'simulated', maxStepsPerBatch: 40 })
+    setPageAgentToolConfig({}, { mode: 'replace' })
+    expect(getPageAgentToolConfig()).toMatchObject({ executionMode: 'fast', maxStepsPerBatch: 20 })
+  })
+  it.each([0, -1, 51, 1.5, NaN, Infinity, '20'])('非法限额 %s 不改变当前配置', (value) => {
+    expect(() => setPageAgentToolConfig({ maxStepsPerBatch: value as number })).toThrow(RangeError)
+    expect(getPageAgentToolConfig().maxStepsPerBatch).toBe(20)
+  })
+  it('非法模式在对象和函数 patch 中均抛 TypeError', () => {
+    expect(() => setPageAgentToolConfig({ executionMode: 'invalid' as any })).toThrow(TypeError)
+    expect(() => setPageAgentToolConfig(() => ({ executionMode: false as any }))).toThrow(TypeError)
+  })
+})

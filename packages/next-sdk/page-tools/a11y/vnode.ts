@@ -24,6 +24,7 @@ import {
 } from './utils'
 import { scrollContainerToken } from '../utils/scroll'
 import { getFrameDocument, frameSourceToken } from './frame'
+import { deepQuerySelectorAll } from '../utils/dom'
 import {
   buildSensitiveTreeContext,
   getComposedParent,
@@ -31,8 +32,11 @@ import {
   isSensitiveField,
   maskSensitiveText,
   resolveIdRefs,
-  type SensitiveTreeContext,
+  type SensitiveTreeContext
 } from './sensitive'
+
+// A displayed ref may inherit its enclosing node's role/name during serializer merging.
+type PresentedNodeVisitor = (target: Element, role: string, name: string, source: Element) => void
 
 /**
  * 语义上即为可操作控件的 ARIA 角色。
@@ -56,33 +60,21 @@ const INTERACTIVE_ROLES = new Set([
   'menuitemcheckbox',
   'menuitemradio',
   'tab',
-  'treeitem',
+  'treeitem'
 ])
 
-/**
- * 递归将 DOM 元素转换为 VNode 中间表示
- * @param el 当前 DOM 元素
- * @param refAllocator 稳定元素 #ref 分配器
- * @param refMap ref 索引 → 元素映射
- * @param blacklistSet 已解析的黑名单元素集合
- * @param whitelistSet 已解析的白名单元素集合
- * @param config 已与默认值合并的统一无障碍配置
- * @param hoverPointerSet 只在 :hover/:focus/:active 下声明 cursor:pointer 的元素集合（静止态读不到手势，靠样式表扫描兜底）
- */
-export function buildVNode(
+/** Read-only semantic inspection, deliberately accepts no ref allocator or ref map. */
+export function inspectElementA11ySemantics(
   el: Element,
-  refAllocator: RefAllocator,
-  refMap: RefMap,
-  blacklistSet: Set<Element>,
-  whitelistSet: Set<Element>,
-  config: ResolvedA11yConfig,
-  hoverPointerSet: Set<Element> = new Set(),
-  sensitiveCtx?: SensitiveTreeContext,
-): VNode | null {
-  // style/script 等非内容节点：不进树（避免 @font-face base64 等被当成 name）
-  if (isNonContentElement(el) || isHidden(el) || blacklistSet.has(el)) return null
-  sensitiveCtx ??= buildSensitiveTreeContext(el)
-
+  ctx: {
+    config: ResolvedA11yConfig
+    sensitiveCtx: SensitiveTreeContext
+    blacklistSet?: Set<Element>
+    whitelistSet: Set<Element>
+    hoverPointerSet?: Set<Element>
+  }
+) {
+  const { config, sensitiveCtx, blacklistSet = new Set<Element>(), whitelistSet, hoverPointerSet = new Set<Element>() } = ctx
   const sensitive = isSensitiveField(el)
   const isFrame = el.tagName === 'IFRAME'
   const info = resolveA11yInfo(el, config)
@@ -106,7 +98,7 @@ export function buildVNode(
   if (tooltipText) {
     tokens.push(`tooltip="${tooltipText}"`)
   }
-  const hasTooltip = tokens.some(t => t.startsWith('tooltip='))
+  const hasTooltip = tokens.some((t) => t.startsWith('tooltip='))
   // 可滚动区域分配编号，scroll 传该编号即可滚动它（后台面板、列表常没有名称和可交互角色）
   const scrollToken = scrollContainerToken(el)
   if (scrollToken) tokens.push(scrollToken)
@@ -160,7 +152,7 @@ export function buildVNode(
   // 有 tooltip 的元素如果无名称，从 tooltip token 提取文本作为兜底名称，
   // 确保 AI 在 A11y 树中能辨识该元素（非交互文本也有 tooltip 场景）
   if (!name.trim() && hasTooltip) {
-    const tooltipToken = tokens.find(t => t.startsWith('tooltip='))
+    const tooltipToken = tokens.find((t) => t.startsWith('tooltip='))
     if (tooltipToken) {
       name = tooltipToken.replace(/^tooltip="/, '').replace(/"$/, '')
     }
@@ -192,6 +184,63 @@ export function buildVNode(
       }
     }
   }
+
+  return {
+    role,
+    name,
+    declaredName,
+    tokens,
+    isSensitive: sensitive,
+    isFrame,
+    isTrulyInteractive,
+    isWhitelisted,
+    isLabelFor,
+    isVisuallyClickable,
+    hasClickableCursor,
+    hasTooltip,
+    scrollToken
+  }
+}
+
+/**
+ * 递归将 DOM 元素转换为 VNode 中间表示
+ * @param el 当前 DOM 元素
+ * @param refAllocator 稳定元素 #ref 分配器
+ * @param refMap ref 索引 → 元素映射
+ * @param blacklistSet 已解析的黑名单元素集合
+ * @param whitelistSet 已解析的白名单元素集合
+ * @param config 已与默认值合并的统一无障碍配置
+ * @param hoverPointerSet 只在 :hover/:focus/:active 下声明 cursor:pointer 的元素集合（静止态读不到手势，靠样式表扫描兜底）
+ */
+export function buildVNode(
+  el: Element,
+  refAllocator: RefAllocator,
+  refMap: RefMap,
+  blacklistSet: Set<Element>,
+  whitelistSet: Set<Element>,
+  config: ResolvedA11yConfig,
+  hoverPointerSet: Set<Element> = new Set(),
+  sensitiveCtx?: SensitiveTreeContext
+): VNode | null {
+  // style/script 等非内容节点：不进树（避免 @font-face base64 等被当成 name）
+  if (isNonContentElement(el) || isHidden(el) || blacklistSet.has(el)) return null
+  sensitiveCtx ??= buildSensitiveTreeContext(el)
+
+  const {
+    role,
+    tokens,
+    name,
+    declaredName,
+    isFrame,
+    isTrulyInteractive,
+    isWhitelisted,
+    isLabelFor,
+    isVisuallyClickable,
+    hasClickableCursor,
+    hasTooltip,
+    scrollToken,
+    isSensitive: sensitive
+  } = inspectElementA11ySemantics(el, { config, sensitiveCtx, blacklistSet, whitelistSet, hoverPointerSet })
 
   // cursor:pointer 是业界公认的"视觉可点击"通用信号（browser-use 等 DOM 提取器均以此为核心兜底判据）。
   // 但 CSS 的 cursor 会向子孙继承，若直接以 computed cursor 判定，可点击容器（<a>、卡片等）会把
@@ -265,7 +314,7 @@ export function buildVNode(
         whitelistSet,
         config,
         hoverPointerSet,
-        sensitiveCtx,
+        sensitiveCtx
       )
       if (childVNode) children.push(childVNode)
     }
@@ -350,7 +399,7 @@ const NAME_PROHIBITED_ROLES = new Set([
   'presentation',
   'strong',
   'subscript',
-  'superscript',
+  'superscript'
 ])
 
 /** 依赖库对这些 input 类型直接使用 `value` 属性作为名称 */
@@ -559,7 +608,7 @@ const LANDMARK_ROLES = new Set([
   'main',
   'navigation',
   'region',
-  'search',
+  'search'
 ])
 
 function isStructuralNamedNode(vnode: VNode): boolean {
@@ -755,7 +804,10 @@ export function shouldPassThrough(vnode: VNode, opts: A11yTreeShapeOptions): boo
  * 将节点 name 转义为 YAML 引号内文本；空名返回空串（调用方决定是否拼引号）。
  */
 function formatNameAttr(name: string): string {
-  const safe = name.replace(/[\r\n]+/g, ' ').replace(/"/g, '\\"').trim()
+  const safe = name
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/"/g, '\\"')
+    .trim()
   return safe ? ` "${safe}"` : ''
 }
 
@@ -775,13 +827,13 @@ export function serializeVNode(
   emittedRefs?: Set<number>,
   sensitiveCtx?: SensitiveTreeContext,
   excluded?: ReadonlySet<Element>,
+  onPresented?: PresentedNodeVisitor
 ): string[] {
   sensitiveCtx ??= buildSensitiveTreeContext(vnode.el)
   const hasInteractive = hasInteractiveDescendant(vnode)
-  const forceKeepStructure =
-    opts.preserveRoles.includes(vnode.role) || isStructuralNamedNode(vnode)
+  const forceKeepStructure = opts.preserveRoles.includes(vnode.role) || isStructuralNamedNode(vnode)
   const indent = '  '.repeat(depth)
-  const safeTokens = vnode.tokens.map(t => t.replace(/[\r\n]+/g, ' ').replace(/"/g, '\\"'))
+  const safeTokens = vnode.tokens.map((t) => t.replace(/[\r\n]+/g, ' ').replace(/"/g, '\\"'))
   const tokenStr = safeTokens.length > 0 ? ` [${safeTokens.join(' ')}]` : ''
 
   /** 统一格式化节点 #ref 并在实际输出该行时登记到 emittedRefs，避免各分支手工登记遗漏 */
@@ -791,9 +843,15 @@ export function serializeVNode(
     return ` #${ref}`
   }
 
+  const emit = (ref: number | undefined, name: string, target: Element = vnode.el) => {
+    if (ref !== undefined) {
+      onPresented?.(target, vnode.role, name, vnode.el)
+    }
+    return `${indent}- ${vnode.role}${formatEmittedRef(ref)}${tokenStr}${formatNameAttr(name)}`
+  }
   if (isFrameVNode(vnode)) {
-    const line = `${indent}- ${vnode.role}${formatEmittedRef(vnode.ref)}${tokenStr}${formatNameAttr(vnode.name.trim())}`
-    return [line, ...vnode.children.flatMap(c => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx, excluded))]
+    const line = emit(vnode.ref, vnode.name.trim())
+    return [line, ...vnode.children.flatMap(c => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx, excluded, onPresented))]
   }
 
   // 空 landmark 壳：仅有声明名、无交互、无有价值子节点、无直接文本 → 整段省略
@@ -807,14 +865,14 @@ export function serializeVNode(
     if (shouldPassThrough(vnode, opts)) {
       return vnode.children
         .filter(c => hasValue(c))
-        .flatMap(c => serializeVNode(c, depth, opts, emittedRefs, sensitiveCtx, excluded))
+        .flatMap(c => serializeVNode(c, depth, opts, emittedRefs, sensitiveCtx, excluded, onPresented))
     }
     let displayName = vnode.name.trim()
     if (!displayName && vnode.children.length > 0 && !isSensitiveField(vnode.el)) {
       displayName = collectVisiblePlainText(vnode.el, excluded)
     }
     if (isNoiseAccessibleName(displayName)) displayName = ''
-    const line = `${indent}- ${vnode.role}${formatEmittedRef(vnode.ref)}${tokenStr}${formatNameAttr(displayName)}`
+    const line = emit(vnode.ref, displayName)
     // 名称来自内容汇总时可能不含全部子孙文字（如兜底收集遇到禁用按钮即停止）；
     // 未被名称覆盖的静态子节点单独输出，保证折叠不丢字
     const uncovered = vnode.children.filter(
@@ -823,15 +881,15 @@ export function serializeVNode(
     return [
       line,
       ...serializeSelectOptions(vnode.selectOptions ?? [], depth + 1),
-      ...uncovered.flatMap((c) => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx, excluded)),
+      ...uncovered.flatMap((c) => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx, excluded, onPresented)),
     ]
   }
 
   // preserveRoles / 声明名 landmark 且无交互：保留结构，父级只用声明名，子节点照常输出
   if (!hasInteractive && forceKeepStructure) {
     const outputName = resolveDeclaredName(vnode, sensitiveCtx, excluded)
-    const line = `${indent}- ${vnode.role}${formatEmittedRef(vnode.ref)}${tokenStr}${formatNameAttr(outputName)}`
-    const childLines = vnode.children.flatMap(c => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx, excluded))
+    const line = emit(vnode.ref, outputName)
+    const childLines = vnode.children.flatMap(c => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx, excluded, onPresented))
     return [line, ...serializeSelectOptions(vnode.selectOptions ?? [], depth + 1), ...childLines]
   }
 
@@ -841,7 +899,7 @@ export function serializeVNode(
   // 布局 landmark 不参与上提，避免把「右侧面板」吸到外层 generic；
   // 中间层容器（如 .ti-app-layout-right-container）若包裹 landmark，同样排除。
   const staticChildren = vnode.children.filter(
-    (c) => isStaticBranch(c) && !isStructuralNamedNode(c) && !containsStructuralNamed(c),
+    (c) => isStaticBranch(c) && !isStructuralNamedNode(c) && !containsStructuralNamed(c)
   )
   const liftedStaticName = staticChildren
     .map((c) => getStaticDisplayText(c, excluded))
@@ -852,11 +910,7 @@ export function serializeVNode(
   // 纯文字节点不会生成 VNode 子节点，仅靠 staticChildren 会丢字；
   // 只采直接文本节点，避免穿透把内层 cell 文案误提到外层 row。
   const liftedDirectText = collectDirectTextNodes(vnode.el)
-  const effectiveLifted = [liftedStaticName, liftedDirectText]
-    .filter(Boolean)
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim()
+  const effectiveLifted = [liftedStaticName, liftedDirectText].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim()
 
   // 父 name：声明名优先；否则上提静态子树文案（绝不吸收交互文案）
   let outputName = parentUsesOwnDeclaredName ? ownDeclaredName : effectiveLifted
@@ -866,17 +920,13 @@ export function serializeVNode(
     outputName = effectiveLifted && !isNoiseAccessibleName(effectiveLifted) ? effectiveLifted : ''
   }
 
-  const willEmitParent =
-    vnode.ref !== undefined ||
-    outputName !== '' ||
-    forceKeepStructure ||
-    !opts.pruneUnnamed
+  const willEmitParent = vnode.ref !== undefined || outputName !== '' || forceKeepStructure || !opts.pruneUnnamed
 
   // 父节点不会输出时必须穿透，且不得省略静态子节点（保字）
   if (!willEmitParent) {
     return vnode.children
       .filter(c => hasValue(c))
-      .flatMap(c => serializeVNode(c, depth, opts, emittedRefs, sensitiveCtx, excluded))
+      .flatMap(c => serializeVNode(c, depth, opts, emittedRefs, sensitiveCtx, excluded, onPresented))
   }
 
   if (vnode.ref !== undefined && !isEditingHost(vnode.el)) {
@@ -897,17 +947,81 @@ export function serializeVNode(
       const mergedName = outputName.trim() || singleChild.name.trim()
       // 合并输出时使用子节点 ref，避免 refMap 中的 #N 在 YAML 里丢失
       const mergedRef = singleChild.ref !== undefined ? singleChild.ref : vnode.ref
-      return [`${indent}- ${vnode.role}${formatEmittedRef(mergedRef)}${tokenStr}${formatNameAttr(mergedName)}`]
+      return [emit(mergedRef, mergedName, singleChild.el)]
     }
   }
 
   // 仅省略「文案已由父 outputName 承载」的静态子节点；其余（含全部交互分支）按原序输出
-  const childrenToEmit = vnode.children.filter(c => {
+  const childrenToEmit = vnode.children.filter((c) => {
     if (!isStaticBranch(c)) return true
     return !canOmitStaticChild(c, outputName, parentUsesOwnDeclaredName, excluded)
   })
 
-  const line = `${indent}- ${vnode.role}${formatEmittedRef(vnode.ref)}${tokenStr}${formatNameAttr(outputName)}`
-  const childLines = childrenToEmit.flatMap(c => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx, excluded))
+  const line = emit(vnode.ref, outputName)
+  const childLines = childrenToEmit.flatMap(c => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx, excluded, onPresented))
   return [line, ...childLines]
+}
+
+/** Inspect the currently displayed role/name for an actionable ref, including Static-Lift.
+ * The relevant subtree uses a constant interaction marker, never the session allocator.
+ * No DOM, published refs, allocation counters or snapshot cache are modified.
+ */
+export function inspectPresentedRefSemantics(
+  el: Element,
+  ctx: Parameters<typeof inspectElementA11ySemantics>[1],
+  semanticSource: Element = el
+) {
+  let source = semanticSource
+  let contained = false
+  for (
+    let cur: Element | null = el;
+    cur;
+    cur = cur.assignedSlot ?? cur.parentElement ?? (cur.getRootNode() as ShadowRoot).host ?? null
+  ) {
+    if (cur === source) {
+      contained = true
+      break
+    }
+  }
+  if (!source.isConnected || !contained) source = el
+  const blacklistSet = new Set<Element>()
+  for (const item of ctx.config.blacklist) {
+    if (typeof item !== 'string') {
+      blacklistSet.add(item)
+      continue
+    }
+    try {
+      // External labels and aria-labelledby references can live outside the projected subtree.
+      for (const node of deepQuerySelectorAll(item, document.body)) blacklistSet.add(node)
+    } catch {
+      /* Invalid selectors are ignored like tree construction. */
+    }
+  }
+  const markerOnly = { allocate: () => -1, reset: () => {} }
+  const vnode = buildVNode(
+    source,
+    markerOnly,
+    new Map(),
+    blacklistSet,
+    ctx.whitelistSet,
+    ctx.config,
+    ctx.hoverPointerSet,
+    ctx.sensitiveCtx
+  )
+  // Only serializer output for this exact ref target counts as presented semantics.
+  // Its enclosing source can survive even when the target itself has been pruned.
+  let result = { ...inspectElementA11ySemantics(el, ctx), role: '', name: '' }
+  if (!vnode) return result
+  serializeVNode(
+    vnode,
+    0,
+    { pruneUnnamed: true, preserveRoles: [] },
+    undefined,
+    ctx.sensitiveCtx,
+    blacklistSet,
+    (target, role, name) => {
+      if (target === el) result = { ...result, role, name }
+    }
+  )
+  return result
 }
