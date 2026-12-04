@@ -27,11 +27,14 @@ webmcp-cli --mode wxt <命令>   # WXT 扩展桥接模式
 
 CLI 基于 Puppeteer，通过 **CDP（Chrome DevTools Protocol）** 直接连接或启动一个**独立的 Chrome 实例**：
 
-1. **启动浏览器**：CLI 探测本地 `9222` 调试端口，没有就自动拉起一个 Chrome。使用独立的用户目录（默认 `~/.webmcp_chrome_profile`），跟你日常浏览器隔离，但多次打开之间 Cookie 和登录状态可以保留
+1. **启动浏览器**：CLI 探测本地 `9222` 调试端口（可用 `WEBMCP_CDP_PORT` 改端口），没有就自动拉起一个 Chrome，使用独立的用户目录（默认 `~/.webmcp_chrome_profile`），跟你日常浏览器隔离，多次打开之间 Cookie 和登录状态可以保留。**若端口上已有 Chrome 在监听，CLI 会直接接管该实例**——包括它的标签页与登录态，隔离仅对 CLI 自行启动的浏览器成立
 2. **注入工具**：每次页面加载好时，CLI 自动注入 `page-agent-tool` 和 WebMCP 运行环境（polyfill）。对于有专属工具的网站，还会注入对应的领域工具
 3. **命令转发**：AI 调用 `run` 命令时，CLI 通过 CDP 协议把请求转发到页面内执行，拿到结果后返回给 AI
 
-特点：**无需安装任何扩展、全自动、可无头运行**（`WEBMCP_HEADLESS=1`），适合自动化脚本、批量任务、CI 回归测试。代价是它**不复用你日常浏览器的登录态**——需要登录的网站得在这个独立实例里重新登录。
+特点：**无需安装任何扩展、全自动、可无头运行**（`WEBMCP_HEADLESS=1`），适合自动化脚本、批量任务、CI 回归测试。CLI 自行启动的独立实例**不复用你日常浏览器的登录态**——需要登录的网站得在这个独立实例里重新登录。
+
+> [!WARNING]
+> 如果你手动以 `--remote-debugging-port=9222` 启动了日常 Chrome，CLI 会接管它，自动化即可访问该浏览器的所有标签页与登录态。要保持隔离，请让 CLI 自行启动浏览器，或为调试实例使用独立的用户目录。
 
 ### 方式二：WXT 扩展桥接（`--mode wxt`）
 
@@ -52,11 +55,11 @@ webmcp-cli ──WebSocket──→ 本地桥接守护进程(18999) ──→ Ti
 | 对比项 | CDP 直连（默认） | WXT 扩展桥接（`--mode wxt`） |
 | :--- | :--- | :--- |
 | 连接方式 | Puppeteer + CDP 调试协议 | WebSocket + Tiny Robot 扩展 |
-| 浏览器实例 | 自动启动独立 Chrome（独立 profile） | 复用用户正在使用的真实浏览器 |
-| 登录态 / Cookie | 不复用日常浏览器数据 | 完整继承（含内网 SSO） |
+| 浏览器实例 | 自动启动独立 Chrome（独立 profile）；若 9222 端口已有实例则直接接管 | 复用用户正在使用的真实浏览器 |
+| 登录态 / Cookie | CLI 自启实例不复用日常浏览器数据；接管已有实例时继承其登录态 | 完整继承（含内网 SSO） |
 | 前置条件 | 本机有 Chrome 即可 | 需安装并启用 Tiny Robot 扩展，并配对 Token |
 | Tab ID 格式 | 32 位 UUID 字符串（如 `2EA73ED3...`） | 纯数字（Chrome Tab ID，如 `1024`） |
-| 指定标签页参数 | `-t <tabid>` | `--tab <id>` |
+| 指定标签页参数 | `-t <tabid>`（`state` / `run`） | `--tab <id>`（仅 `state`；`tabs` 子命令用位置参数传 Tab ID） |
 | 无头 / CI | 支持（`WEBMCP_HEADLESS=1`） | 不适用（依赖真实浏览器） |
 | 子代理委托 `agent run` | 不支持 | 支持 |
 | 扩展 Skills 查询 `skills` | 不支持 | 支持 |
@@ -232,7 +235,9 @@ webmcp-cli clipboard "需要复制的内容"
 
 ### 前置准备：安装扩展与配对 Token
 
-1. 在 Chrome 中安装并启用 **Tiny Robot 扩展（robot-wxt）**，在扩展侧边栏中开启桥接开关（默认关闭）
+1. 在 Chrome 中安装并启用 **Tiny Robot 扩展（robot-wxt）**，在扩展侧边栏中开启桥接开关（默认关闭）。安装方式：
+   - **下载压缩包安装**：从 [官方下载地址](https://docs.opentiny.design/download/extension-0.0.7.zip) 下载并解压到一个固定文件夹，打开 `chrome://extensions/`，开启右上角「开发者模式」，点击「加载已解压的扩展程序」选择该文件夹（要求 Chrome / Edge >= 120）
+   - **本地构建安装**（开发者）：在仓库根目录执行 `pnpm build:wxt`，然后按上述方式加载输出目录 `packages/next-wxt/.output/chrome-mv3-open-prod`
 2. 配对认证 Token——CLI 与扩展两边的 Token 必须一致：
 
 ```bash
@@ -250,7 +255,7 @@ Token 保存在 `~/.robot-wxt/bridge-token`。配对完成后，执行任何 WXT
 
 ### state / run / tabs —— 与 CDP 模式同构
 
-三个核心命令的语义与 CDP 模式一致，区别只有两点：**加 `--mode wxt`**、**Tab ID 是纯数字**（用 `--tab` 指定）：
+三个核心命令的语义与 CDP 模式一致，区别只有两点：**加 `--mode wxt`**、**Tab ID 是纯数字**。指定标签页时：`state` 用 `--tab <id>`，`tabs` 子命令用位置参数传 Tab ID；`run` 目前作用于当前活跃标签页（不支持 `--tab`）：
 
 ```bash
 # 查看当前活跃标签页与可用工具

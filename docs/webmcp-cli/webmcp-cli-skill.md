@@ -25,7 +25,7 @@
 开始之前，请确保已完成以下准备：
 
 1. **安装 webmcp-cli**：这是 AI 操作浏览器的"手"，没装就用不了。安装方法见 [CLI 使用指南](./webmcp-cli#安装)。
-2. **获取 SKILL.md**：这是教 AI 怎么用 CLI 的"操作手册"，从仓库 `packages/webmcp-cli-skill/cdp/SKILL.md` 或 `packages/webmcp-cli-skill/wxt/SKILL.md` 复制到你自己的项目中。
+2. **获取 SKILL.md**：这是教 AI 怎么用 CLI 的"操作手册"，从仓库 `packages/webmcp-cli-skill/` 复制到你自己的项目中。选择 CDP 模式时建议复制整个 `cdp/` 目录（`SKILL.md` 中链接的 `domains/` 领域子技能文档需要一并可用）；选择 WXT 模式时复制 `wxt/SKILL.md` 即可。
 3. **准备一个 AI Agent**：支持读取系统提示词的 AI 大模型（如 DeepSeek、通义千问、ChatGPT 等），或支持终端命令执行的编程 Agent（如 Cursor、Claude Code 等）。
 4. **（仅 WXT 模式）安装 Tiny Robot 扩展并配对 Token**：在 Chrome 中安装启用 robot-wxt 扩展，用 `webmcp-cli --mode wxt token` 完成 Token 配对，详见 [CLI 使用指南](./webmcp-cli#wxt-扩展桥接模式详解)。
 
