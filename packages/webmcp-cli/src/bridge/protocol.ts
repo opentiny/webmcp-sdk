@@ -8,7 +8,7 @@
 export const DEFAULT_WS_PORT = 18999
 
 /** 协议版本号：主版本号（major）不兼容时两端均拒绝握手 */
-export const PROTOCOL_VERSION = '1.2.0'
+export const PROTOCOL_VERSION = '1.3.0'
 
 /** WebSocket 关闭状态码定义（4000~4999 私有保留区间） */
 export const WS_CLOSE_CODE = {
@@ -30,6 +30,8 @@ export const BRIDGE_ERROR_CODE = {
   EXECUTION_TIMEOUT: -32001,
   /** 命令或系统操作执行失败 */
   EXECUTION_FAILED: -32002,
+  /** 本机终端并发会话数已达上限 */
+  TERMINAL_SESSION_LIMIT: -32003,
   /** 无效参数（如 command 为空） */
   INVALID_PARAMS: -32602,
   /** 不支持的方法 */

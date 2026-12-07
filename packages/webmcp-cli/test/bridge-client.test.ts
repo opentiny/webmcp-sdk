@@ -13,7 +13,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
-import { ExtensionBridgeClient, deriveSharedSecret, computeHmac } from '../src/bridge/bridge-client.js'
+import {
+  ExtensionBridgeClient,
+  deriveSharedSecret,
+  computeHmac,
+  PROTOCOL_VERSION,
+  BRIDGE_ERROR_CODE
+} from '../src/bridge/bridge-client.js'
+import {
+  DEFAULT_MAX_TERMINAL_SESSIONS,
+  TERMINAL_OUTPUT_HIGH_WATER,
+  TerminalSessionLimitError
+} from '../src/bridge/terminal-session.js'
 
 vi.mock('../src/bridge/directory-picker.js', () => ({
   pickDirectory: vi.fn(async () => '/mock/selected/dir')
@@ -72,6 +83,7 @@ function answerHandshake(
     instanceId?: string
     tamperHmac?: boolean
     authToken?: string
+    protocolVersion?: string
   } = {}
 ) {
   const challengeMsg = JSON.parse(socket.sentMessages[0])
@@ -90,7 +102,8 @@ function answerHandshake(
     challenge: challengeMsg.challenge,
     extensionId,
     instanceId: options.instanceId ?? 'instance-a',
-    hmac
+    hmac,
+    ...(options.protocolVersion ? { protocolVersion: options.protocolVersion } : {})
   })
 }
 
@@ -212,9 +225,161 @@ describe('ExtensionBridgeClient (WebSocketServer 模式)', () => {
     expect(mockSocket.closeCode).toBe(4000)
   })
 
+  it('握手成功的 BRIDGE_AUTH_OK 声明协议版本与多会话终端能力', () => {
+    const freshClient = new ExtensionBridgeClient()
+    freshClient.connect()
+    const socket = new MockSocket()
+    mockWss.emit('connection', socket)
+    answerHandshake(socket, freshClient, { instanceId: 'capability-probe' })
+
+    const ack = JSON.parse(socket.sentMessages[1])
+    expect(ack).toMatchObject({
+      type: 'BRIDGE_AUTH_OK',
+      clientType: 'extension',
+      protocolVersion: PROTOCOL_VERSION,
+      terminal: {
+        multiSession: true,
+        maxSessions: DEFAULT_MAX_TERMINAL_SESSIONS
+      }
+    })
+    expect(PROTOCOL_VERSION).toBe('1.3.0')
+    freshClient.destroy()
+  })
+
+  it('显式声明 protocolVersion 1.2.0 的旧客户端只要 major 一致仍可握手', () => {
+    const freshClient = new ExtensionBridgeClient()
+    freshClient.connect()
+    const socket = new MockSocket()
+    mockWss.emit('connection', socket)
+    answerHandshake(socket, freshClient, {
+      instanceId: 'legacy-1.2.0',
+      protocolVersion: '1.2.0'
+    })
+
+    expect(socket.closeCode).toBeUndefined()
+    const ack = JSON.parse(socket.sentMessages[1])
+    expect(ack.type).toBe('BRIDGE_AUTH_OK')
+    expect(ack.protocolVersion).toBe('1.3.0')
+    expect(ack.terminal.multiSession).toBe(true)
+    freshClient.destroy()
+  })
+
+  it('socket 缓冲降到恢复水位后即使没有新的终端帧也会恢复暂停的会话', () => {
+    const paused = { value: false }
+    ;(client as any).terminalSessions = {
+      pauseOutput: () => {
+        paused.value = true
+      },
+      resumeOutput: () => {
+        paused.value = false
+      },
+      isOutputPaused: () => paused.value,
+      disposeAll: () => {}
+    }
+
+    ;(client as any).syncTerminalBackpressure(mockSocket)
+    mockSocket.bufferedAmount = TERMINAL_OUTPUT_HIGH_WATER + 1
+    ;(client as any).syncTerminalBackpressure(mockSocket)
+    expect(paused.value).toBe(true)
+    expect((client as any).terminalBackpressurePoll).toBeTruthy()
+
+    mockSocket.bufferedAmount = TERMINAL_OUTPUT_HIGH_WATER / 2
+    vi.advanceTimersByTime(50)
+    expect(paused.value).toBe(false)
+    expect((client as any).terminalBackpressurePoll).toBeNull()
+  })
+
+  it('复现：扩展重连后按新 socket 缓冲重新同步背压，空闲连接恢复暂停', () => {
+    const paused = { value: false }
+    const disposed: unknown[] = []
+    ;(client as any).terminalSessions = {
+      pauseOutput: () => {
+        paused.value = true
+      },
+      resumeOutput: () => {
+        paused.value = false
+      },
+      isOutputPaused: () => paused.value,
+      disposeAll: () => {
+        paused.value = false
+        disposed.push((client as any).extensionSocket)
+      }
+    }
+
+    mockSocket.bufferedAmount = TERMINAL_OUTPUT_HIGH_WATER + 1
+    ;(client as any).syncTerminalBackpressure(mockSocket)
+    expect(paused.value).toBe(true)
+
+    const newSocket = new MockSocket()
+    newSocket.bufferedAmount = 0
+    mockWss.emit('connection', newSocket)
+    answerHandshake(newSocket, client, { instanceId: 'reconnect-backpressure' })
+
+    expect(disposed[0]).toBe(mockSocket)
+    expect(paused.value).toBe(false)
+    expect((client as any).terminalBackpressurePoll).toBeNull()
+  })
+
+  it('扩展重连时若新 socket 仍拥堵则保持暂停并继续轮询', () => {
+    const paused = { value: false }
+    ;(client as any).terminalSessions = {
+      pauseOutput: () => {
+        paused.value = true
+      },
+      resumeOutput: () => {
+        paused.value = false
+      },
+      isOutputPaused: () => paused.value,
+      disposeAll: () => {
+        paused.value = false
+      }
+    }
+
+    mockSocket.bufferedAmount = TERMINAL_OUTPUT_HIGH_WATER + 1
+    ;(client as any).syncTerminalBackpressure(mockSocket)
+    expect(paused.value).toBe(true)
+
+    const newSocket = new MockSocket()
+    newSocket.bufferedAmount = TERMINAL_OUTPUT_HIGH_WATER + 10
+    mockWss.emit('connection', newSocket)
+    answerHandshake(newSocket, client, { instanceId: 'reconnect-congested' })
+
+    expect(paused.value).toBe(true)
+    expect((client as any).terminalBackpressurePoll).toBeTruthy()
+  })
+
+  it('terminal/open 达到并发上限时返回 TERMINAL_SESSION_LIMIT 错误码', async () => {
+    ;(client as any).terminalSessions = {
+      open: () => {
+        throw new TerminalSessionLimitError(
+          `终端会话数量已达上限（最多 ${DEFAULT_MAX_TERMINAL_SESSIONS} 个），请先关闭不再使用的终端会话`
+        )
+      },
+      disposeAll: () => {}
+    }
+    mockSocket.sentMessages = []
+    mockSocket.reply({
+      jsonrpc: '2.0',
+      id: 'open-overflow',
+      method: 'terminal/open',
+      params: { workspacePath: '/tmp' }
+    })
+
+    await vi.waitFor(() => {
+      expect(mockSocket.sentMessages.length).toBe(1)
+    })
+    const overflow = JSON.parse(mockSocket.sentMessages[0])
+    expect(overflow.id).toBe('open-overflow')
+    expect(overflow.error.code).toBe(BRIDGE_ERROR_CODE.TERMINAL_SESSION_LIMIT)
+    expect(overflow.error.message).toContain('请先关闭不再使用的终端会话')
+  })
+
   it('复现：新扩展连接替换旧连接前先销毁终端', () => {
     const seen: unknown[] = []
     ;(client as any).terminalSessions = {
+      pauseOutput: () => {},
+      resumeOutput: () => {},
+      isOutputPaused: () => false,
       disposeAll: () => {
         seen.push((client as any).extensionSocket)
       }
