@@ -15,7 +15,7 @@ import { deepQuerySelectorAll } from '../utils/dom'
 import { HIGHLIGHT_CONTAINER_ID } from '../page-agent-highlight'
 
 /** 将 whitelist/blacklist 中的 Element 引用与 CSS 选择器字符串统一解析为元素集合（字符串每次动态解析，适配 SPA 重渲染） */
-function resolveElementList(list: Array<Element | string>, root: Element): Set<Element> {
+export function resolveElementList(list: Array<Element | string>, root: Element): Set<Element> {
   const set = new Set<Element>()
   for (const item of list) {
     if (typeof item === 'string') {
@@ -38,6 +38,23 @@ function resolveElementList(list: Array<Element | string>, root: Element): Set<E
  * @param config 统一无障碍配置（角色/状态规则、白/黑名单、自定义属性等）+ 树形状选项（pruneUnnamed/preserveRoles/refAllocator）
  */
 export function buildA11yTree(root: Element = document.body, config?: A11yConfig & A11yTreeOptions): A11yTreeResult {
+  return buildTree(root, config)
+}
+
+/** Internal tool-session collector; ordinary public tree reads have no shared side effects. */
+export function buildA11yTreeWithPresentation(
+  root: Element,
+  config: A11yConfig & A11yTreeOptions,
+  sources: WeakMap<Element, Element>
+): A11yTreeResult {
+  return buildTree(root, config, sources)
+}
+
+function buildTree(
+  root: Element,
+  config?: A11yConfig & A11yTreeOptions,
+  sources?: WeakMap<Element, Element>
+): A11yTreeResult {
   const { pruneUnnamed = true, preserveRoles = [], refAllocator, ...a11yConfig } = config ?? {}
   // 运行期 a11yConfig 通常已是 ResolvedA11yConfig，走快路径避免再次与默认配置拼接
   const resolved = ensureResolvedA11yConfig(a11yConfig)
@@ -61,13 +78,33 @@ export function buildA11yTree(root: Element = document.body, config?: A11yConfig
 
   // 根本身是敏感控件或位于其内部时不展开（如直接以敏感 <select> 为根），与敏感 <select> 不展开 <option> 一致
   const rootChildren =
-    sensitiveCtx.sensitiveFields.has(root) || sensitiveCtx.sensitiveDescendants.has(root) ? [] : getComposedChildren(root)
+    sensitiveCtx.sensitiveFields.has(root) || sensitiveCtx.sensitiveDescendants.has(root)
+      ? []
+      : getComposedChildren(root)
 
   const emittedRefs = new Set<number>()
   for (const child of rootChildren) {
-    const vnode = buildVNode(child, allocator, refMap, blacklistSet, whitelistSet, resolved, hoverPointerSet, sensitiveCtx)
+    const vnode = buildVNode(
+      child,
+      allocator,
+      refMap,
+      blacklistSet,
+      whitelistSet,
+      resolved,
+      hoverPointerSet,
+      sensitiveCtx
+    )
     if (vnode) {
-      lines.push(...serializeVNode(vnode, 0, shapeOpts, emittedRefs, sensitiveCtx))
+      lines.push(
+        ...serializeVNode(
+          vnode,
+          0,
+          shapeOpts,
+          emittedRefs,
+          sensitiveCtx,
+          sources ? (target, _role, _name, source) => sources.set(target, source) : undefined
+        )
+      )
     }
   }
 
@@ -85,6 +122,6 @@ export function buildA11yTree(root: Element = document.body, config?: A11yConfig
     yaml,
     refMap,
     interactiveCount: refMap.size,
-    lines,
+    lines
   }
 }

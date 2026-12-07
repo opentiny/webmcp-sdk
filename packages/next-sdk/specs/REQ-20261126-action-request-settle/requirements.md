@@ -86,3 +86,11 @@
 - [x] 对应自动化测试已在 `tasks.md` 列出并实现
 - [x] `docs/webmcp-sdk/page-agent-tool.md` 与 `skills/page-agent/SKILL.md` 已更新
 - [x] `pnpm -F @opentiny/next-sdk test` 通过
+
+## 后续扩展（2026-12-04）
+
+默认执行改为 fast，原 300ms 无加载指示延迟场景在 simulated 下保留验证；fast 对静默窗内请求和可见 aria-busy/progressbar 期间延迟请求等待。登记/网络/DOM 阶段共用绝对预算，网络耗尽后不叠加 DOM 等待。batch 长作用域、取消和分级等待见 [batch / fast Spec](../REQ-20261204-batch-steps-fast-exec/requirements.md)。
+
+### 等待说明补充
+
+到单次等待上限时，存在未完成请求或仍有可见加载指示都会返回waitResult。batch每次wait/settle同样保留默认2000ms上限，并与整批deadline取较小值；步骤和顶层快照分别保留历史/最近等待说明。

@@ -8,7 +8,7 @@
 
 ## 背景
 
-`page-agent-tool` 的 `fill` 已能对 `input`、`textarea` 以及任意 `contenteditable` 元素写入文本（`handleFill` → `inputTextElement`）。但 `browserState` 构建无障碍树时：
+`page-agent-tool` 的 `fill` 已能对 `input`、`textarea` 以及任意 `contenteditable` 元素写入文本（`handleFill` → `performFill`；默认 fast，simulated 委托 `inputTextElement`）。但 `browserState` 构建无障碍树时：
 
 1. `div[contenteditable]` 等非表单标签隐式角色是 `generic`；
 2. `isMeaningfullyInteractive` 会把「generic 且无 pointer 手势」的可聚焦节点当成结构焦点容器滤掉；

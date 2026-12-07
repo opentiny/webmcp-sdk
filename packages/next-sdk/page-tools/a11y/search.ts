@@ -5,7 +5,7 @@
  */
 
 import type { SearchA11yTreeOptions, SearchA11yTreeResult, A11ySearchMatch } from './types'
-import { buildA11yTree } from './build'
+import { buildA11yTree, buildA11yTreeWithPresentation } from './build'
 
 /**
  * 在无障碍树中按关键词搜索，返回带行号的匹配结果和上下文
@@ -24,20 +24,36 @@ import { buildA11yTree } from './build'
 export function searchA11yTree(
   query: string,
   root: Element = document.body,
-  options?: SearchA11yTreeOptions,
+  options?: SearchA11yTreeOptions
 ): SearchA11yTreeResult {
-  const {
-    contextLines = 2,
-    caseInsensitive = true,
-    maxMatches = 20,
-    ...treeOptions
-  } = options ?? {}
+  return searchTree(query, root, options)
+}
+
+/** Collect presentation provenance only for the requesting tool session. */
+export function searchA11yTreeWithPresentation(
+  query: string,
+  root: Element,
+  options: SearchA11yTreeOptions,
+  sources: WeakMap<Element, Element>
+): SearchA11yTreeResult {
+  return searchTree(query, root, options, sources)
+}
+
+function searchTree(
+  query: string,
+  root: Element,
+  options?: SearchA11yTreeOptions,
+  sources?: WeakMap<Element, Element>
+): SearchA11yTreeResult {
+  const { contextLines = 2, caseInsensitive = true, maxMatches = 20, ...treeOptions } = options ?? {}
 
   const safeContextLines = Math.max(0, contextLines)
   const safeMaxMatches = Math.max(1, maxMatches)
 
   // 复用 buildA11yTree 生成完整树，直接取 lines 数组（不重复构建 DOM 遍历）
-  const { lines, refMap, yaml } = buildA11yTree(root, treeOptions)
+  const { lines, refMap, yaml } = sources
+    ? buildA11yTreeWithPresentation(root, treeOptions, sources)
+    : buildA11yTree(root, treeOptions)
 
   const needle = caseInsensitive ? query.toLowerCase() : query
   const totalLines = lines.length
@@ -86,14 +102,14 @@ export function searchA11yTree(
     line: lines[range.hits[0]],
     context: Array.from({ length: range.end - range.start + 1 }, (_, k) => ({
       lineNumber: range.start + k + 1,
-      line: lines[range.start + k],
-    })),
+      line: lines[range.start + k]
+    }))
   }))
 
   // 格式化为可读文本（模仿 grep -n -C 风格，便于 LLM 直接理解）
   const textParts: string[] = [
     `无障碍树搜索结果 — 关键词: "${query}" | 总行数: ${totalLines} | 命中: ${hitIndices.length} 行 | 返回分组: ${matches.length}`,
-    '',
+    ''
   ]
 
   if (matches.length === 0) {
@@ -122,6 +138,6 @@ export function searchA11yTree(
     totalLines,
     matchCount: hitIndices.length,
     refMap,
-    yaml,
+    yaml
   }
 }

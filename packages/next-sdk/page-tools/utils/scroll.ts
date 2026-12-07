@@ -1,5 +1,5 @@
 import { HIGHLIGHT_CONTAINER_ID } from '../page-agent-highlight'
-import { composedParent, deepQuerySelectorAll, waitForDomSettled } from './dom'
+import { composedParent, deepQuerySelectorAll, waitForDomSettled, inSdkOverlay, isSdkOverlayRecord } from './dom'
 
 /**
  * 容器的滚动原点是否在视觉底端 / 最右端：是时 scrollTop / scrollLeft 从 0 向负值增长。
@@ -42,15 +42,18 @@ export function getScrollInfo(target: Window | Element = window) {
     const pixelsBelow = Math.max(0, pageHeight - (viewHeight + scrollY))
     const pixelsRight = Math.max(0, pageWidth - (viewWidth + scrollX))
     return {
-      scrollY, scrollX,
-      pixelsAbove: scrollY, pixelsBelow,
-      pixelsLeft: scrollX, pixelsRight,
+      scrollY,
+      scrollX,
+      pixelsAbove: scrollY,
+      pixelsBelow,
+      pixelsLeft: scrollX,
+      pixelsRight,
       pagesAbove: viewHeight > 0 ? scrollY / viewHeight : 0,
       pagesBelow: viewHeight > 0 ? pixelsBelow / viewHeight : 0,
       atTop: scrollY <= 1,
       atBottom: pixelsBelow <= 1,
       atLeft: scrollX <= 1,
-      atRight: pixelsRight <= 1,
+      atRight: pixelsRight <= 1
     }
   } else {
     const el = target as Element
@@ -71,21 +74,24 @@ export function getScrollInfo(target: Window | Element = window) {
     const pixelsLeft = leftward ? maxScrollLeft + scrollLeft : scrollLeft
     const pixelsRight = maxScrollLeft - pixelsLeft
     return {
-      scrollY: scrollTop, scrollX: scrollLeft,
-      pixelsAbove: Math.max(0, pixelsAbove), pixelsBelow: Math.max(0, pixelsBelow),
-      pixelsLeft: Math.max(0, pixelsLeft), pixelsRight: Math.max(0, pixelsRight),
+      scrollY: scrollTop,
+      scrollX: scrollLeft,
+      pixelsAbove: Math.max(0, pixelsAbove),
+      pixelsBelow: Math.max(0, pixelsBelow),
+      pixelsLeft: Math.max(0, pixelsLeft),
+      pixelsRight: Math.max(0, pixelsRight),
       pagesAbove: el.clientHeight > 0 ? Math.max(0, pixelsAbove) / el.clientHeight : 0,
       pagesBelow: el.clientHeight > 0 ? Math.max(0, pixelsBelow) / el.clientHeight : 0,
       atTop: pixelsAbove <= 1,
       atBottom: pixelsBelow <= 1,
       atLeft: pixelsLeft <= 1,
-      atRight: pixelsRight <= 1,
+      atRight: pixelsRight <= 1
     }
   }
 }
 
 // 等待 smooth scroll 结束：优先监听 scrollend，超时兜底（边界无位移时 scrollend 可能不触发）
-export function waitForScrollEnd(target: Window | Element, timeout = 2000): Promise<void> {
+export function waitForScrollEnd(target: Window | Element, timeout = 2000, shouldStop = () => false): Promise<void> {
   return new Promise((resolve) => {
     let settled = false
     const el = target === window ? document : (target as Element)
@@ -94,10 +100,14 @@ export function waitForScrollEnd(target: Window | Element, timeout = 2000): Prom
       settled = true
       el.removeEventListener('scrollend', onScrollEnd)
       clearTimeout(timer)
+      clearInterval(cancelTimer)
       resolve()
     }
     const onScrollEnd = () => finish()
     const timer = setTimeout(finish, timeout)
+    const cancelTimer = setInterval(() => {
+      if (shouldStop()) finish()
+    }, 10)
     el.addEventListener('scrollend', onScrollEnd, { once: true })
   })
 }
@@ -134,24 +144,9 @@ export function scrollContainerToken(el: Element): string | undefined {
   return `scrollable="${parts.join('，')}"`
 }
 
-// SDK 自己的操作遮罩与高亮层盖在页面最上层，命中测试和 DOM 变化检测都要跳过它们
-const SDK_OVERLAY_SELECTOR = `#page-agent-runtime_simulator-mask, #${HIGHLIGHT_CONTAINER_ID}`
-
-const inSdkOverlay = (node: Node) => {
-  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement
-  return !!el?.closest(SDK_OVERLAY_SELECTOR)
-}
-
-const firstPageElement = (hits: Element[]) => hits.find((el) => !inSdkOverlay(el)) ?? null
-
-// 高亮层直接挂在 body 下，插入或移除它的记录 target 是 body，要按增删的节点判断。
-// 被移除的节点已脱离文档，closest 只能匹配节点自身，所以 target 在遮罩内的记录仍按 target 判断
-const isSdkOverlayRecord = (r: MutationRecord) =>
-  inSdkOverlay(r.target) ||
-  (r.type === 'childList' && [...Array.from(r.addedNodes), ...Array.from(r.removedNodes)].every(inSdkOverlay))
-
 /** 坐标处最上层的页面元素，跳过 SDK 遮罩与高亮层，并进入 open shadow root 取里面的元素 */
 export function pageElementFromPoint(x: number, y: number): Element | null {
+  const firstPageElement = (hits: Element[]) => hits.find((el) => !inSdkOverlay(el)) ?? null
   let el = firstPageElement(document.elementsFromPoint(x, y))
   // 文档级命中测试对 shadow root 内的节点只返回 shadow host；shadow root 的命中测试也包含 light DOM 的遮罩，同样要跳过
   while (el?.shadowRoot) {

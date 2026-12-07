@@ -19,6 +19,8 @@ export function registerPageAgentTool(options?: PageAgentToolOptions): Registere
 | `enableHighlight`         | `boolean`                             | `false`        | 是否在页面中高亮标注可交互的元素。                                         |
 | `removeMaskAfterToolCall` | `boolean`                             | `true`         | 是否在每次工具调用后移除遮罩。宿主接管 Tab 期间通常设为 `false`。          |
 | `cursorMode`              | `'actionOnly' \| 'always' \| 'never'` | `'actionOnly'` | 鼠标光标展示策略，见下文「遮罩与光标」。                                   |
+| `executionMode` | `'fast' \| 'simulated'` | `'fast'` | DOM 执行通道；fast 去除光标动画硬等待，simulated 保留原拟人交互。 |
+| `maxStepsPerBatch` | `number` | `20` | 每批最大步骤数，整数 1–50；越界抛 `RangeError`。 |
 | `a11yConfig`              | `A11yConfig`                          | -              | 统一无障碍配置，见下文「统一无障碍配置 `a11yConfig`」。                    |
 | `enableExecuteJavascript` | `boolean`                             | `true`         | 是否允许 `executeJavascript` 动作；为 `false` 时工具说明末尾追加禁用提示。 |
 | `promptMode`              | `'full' \| 'toolOnly'`                | `'full'`       | 工具说明的组成，只在注册时生效，见下文「工具说明」。                       |
@@ -77,6 +79,57 @@ registerPageAgentTool({
 
 ---
 
+## 顺序批处理与高速执行
+
+`executionMode` 默认 `'fast'`，去除 click/fill/select 的拟人动画等待；事件仍为合成事件（`isTrusted: false`）。需要旧版演示节奏时使用 `setPageAgentToolConfig({ executionMode: 'simulated' })`。两种通道都保留动作后的请求/DOM 等待，fast 不承诺业务接口耗时。`executionMode` 非法值抛 `TypeError`；这两项配置支持对象 merge、replace 与函数式 patch，未返回的字段保持当前值。
+
+先用 `browserState` 或 `searchTree` 获取真实编号，再将同屏已知步骤按顺序合并：
+
+```json
+{
+  "action": "batch",
+  "sessionId": "s-当前快照中的会话标识",
+  "expectedRev": 1,
+  "batchId": "form-1",
+  "steps": [
+    { "id": "name", "action": "fill", "index": 0, "text": "实例一", "expect": { "role": "textbox", "name": "名称" } },
+    { "id": "region", "action": "select", "index": 1, "text": "华北", "settle": "after" }
+  ]
+}
+```
+
+编号和版本必须取自本页面实际结果；示例中的数字仅说明格式。`sessionId` 每次注册或 `resetSession()` 都改变，`endTurn()` 保留会话标识但使在途调用失效。`expectedRev` 与 `sessionId` 为可选防呆参数，推荐同时携带；锁内不匹配时返回 `STALE_BATCH_CONTEXT`，不执行动作、不推进版本。
+
+| 字段 | 约束 / 默认值 |
+| --- | --- |
+| `steps` | 非空，默认最多 20 步，可配置到 50；只允许 click/fill/select/scroll/hover，禁止嵌套 batch、脚本、状态与剪切板动作 |
+| 步骤 `id` | 可选非空字符串；默认 s1、s2…；归一化后必须唯一 |
+| 步骤 `index` / `text` | click/fill/select/hover 需要非负整数 index；fill/select 需要字符串 text（允许空字符串）；scroll 至少提供 down/right/percent 之一 |
+| 步骤 `expect` | role 忽略大小写精确匹配；name 去首尾空白后，忽略大小写匹配当前安全名称的子串 |
+| `settlePolicy` | smart（默认）/ endOnly / each |
+| 步骤 `settle` | after 强制完整等待；none 延至批末 |
+| `timeoutMs` | 整数 500–25000，默认 20000；从调用到达时计时，包含排队，统一绝对截止时间贯穿全部等待 |
+| `stopOnValidationError` | 默认 true；false 只关闭校验错误中断，不关闭弹窗/导航/取消/超时检查 |
+| `responseMode` | full / diff（默认）/ both；部分失败与超时强制 full |
+
+smart 对 fill 仅让出微任务及一轮宏任务，其余动作等待 60ms 静默窗口；each 每步完整等待；endOnly 各步仅让出事件循环。批末执行一次完整等待（最后一步已完整等待则省略）。整批请求由同一个作用域追踪，之前步骤的延迟请求不会因跳过等待丢失。单次等待受 2000ms 与整批剩余预算双重约束，先到者结束；完整等待包含 30ms 登记、150ms DOM 静默（单次 DOM 阶段最多 600ms）；页面有可见 `[aria-busy="true"]` 或 `[role="progressbar"]` 时，在剩余预算内等待加载结束，包括延迟 300ms 后发出的请求。无指示且超过静默窗口才发生的防抖副作用需要后续检查；`settle: 'after'` 也不会无限延长静默窗口。
+
+同页除 clipboard 外的工具调用均串行（含 browserState/searchTree/executeJavascript），重注册共用队列并立即使旧调用失效。每步使用原编号实时解析目标，检查连接/禁用状态与 expect；新增弹窗、校验错误、原节点消失后重现（覆盖开放 ShadowRoot）或 URL 变化均会停止后续步骤。旧节点持续可见时只改文字不触发中断。closed ShadowRoot 无法观测。无自动 DOM 回滚。
+
+响应保持顶层 `kind/url/title/rev/baseRev/content/sessionId`，附加 `batch`：`batchId/status/totalSteps/completedCount/elapsedMs/steps/failedStep?/remainingStepIds/interruptedReason?`。步骤回执只有 id/action/index/status/elapsedMs、可选原因与滚动摘要，不含输入 text。`completedCount` 统计已完成 DOM 派发的步骤，即使之后等待中断，已生效步骤也计入；failedStep 表示动作未完成或目标校验失败的步骤，remainingStepIds 仅含尚未开始的后续步骤。批内不发布快照，批末只推进 rev 一次并保持 baseRev 链。取消不访问新会话缓存。
+
+| 结果 | MCP 外壳 / 事件桥 | 内容 |
+| --- | --- | --- |
+| completed | 无 isError；success: true | 状态 + batch |
+| partial | isError: true、error 非空；success: false | full 状态 + batch + error；失效编号 REF_NOT_PRESENTED、语义不匹配 STEP_EXPECTATION_MISMATCH、页面阻塞 BATCH_INTERRUPTED；普通动作失败可无码 |
+| timeout | isError: true、BATCH_TIMEOUT；success: false | 已开始的批次返回 full + batch；排队超时返回轻量错误，不推进 rev |
+| cancelled | isError: true、SESSION_RESET；success: false | 轻量 errorCode/error/url/batch，不写新会话状态 |
+| 输入 / 上下文失败 | isError: true、INVALID_BATCH_INPUT / STALE_BATCH_CONTEXT；success: false | 轻量错误，零 DOM 副作用、不推进 rev |
+
+工具事件桥在 result 中保留完整回执。CLI 中途导航销毁执行上下文时返回 `success: false, navigatedMidBatch: true, navigatedTo`，剩余步骤执行状态未知，必须在新页面重新获取状态。
+
+按级联依赖分段，不猜测尚未渲染的 #N；不可逆提交/支付/删除等动作须独立调用，不能与填表混批。收到 partial、timeout、cancelled 后先核对现场再决定重试，避免重复执行已经生效的步骤。
+
 ## 支持的操作（action）
 
 `page-agent-tool` 通过 `action` 字段分发到不同 handler。常用动作如下：
@@ -91,6 +144,7 @@ registerPageAgentTool({
 | `scroll`            | 滚动页面或容器              | `down` / `right`、`numPages` / `pixels`、`percent`  |
 | `hover`             | 悬浮元素（触发 tooltip 等） | `index`                                  |
 | `executeJavascript` | 在页面执行 JS               | `script`                                 |
+| `batch` | 顺序执行一批已知页面操作 | `steps`（非空，详见下文） |
 | `clipboard`         | 读写系统剪切板              | `text`（见下文）                         |
 
 需要 `#N` 的动作（`click`、`fill`、`select`、`hover`）及按索引滚动须传入有效 `#N`：当前上下文还没有该页面的 `#N` 时先调用 `browserState` 或 `searchTree`；操作动作（`click`、`fill`、`select`、`hover`、`scroll`）成功后工具会返回最新页面状态。`clipboard` 不依赖 `index`，也不展示 SimulatorMask。
@@ -107,10 +161,10 @@ registerPageAgentTool({
 
 `click`、`fill`、`select`、`scroll` 执行后，工具会等待动作期间页面发起的 `fetch` / `XMLHttpRequest` 请求完成，再等待 DOM 稳定，然后返回页面状态。具体行为如下：
 
-- **等待方式与上限**：工具先等待动作期间发起的 `fetch` 和 `XMLHttpRequest` 请求完成（最多 2 秒），再等待 DOM 稳定。DOM 稳定后如果又有动作期间发起的请求，会在 2 秒上限内继续等待。`fetch` 等到响应体接收完毕，包括请求失败、被中止或页面取消响应体的情况，由浏览器产出的 Resource Timing 条目判断。以下 `fetch` 只等到响应头：`text/event-stream` 响应、没有 URL 的响应（页面封装合成的 `Response`、`no-cors` 的不透明响应）、`data:` / `blob:` 等非 http(s) 地址，以及不支持 Resource Timing 的环境。
-- **计入范围**：工具按请求开始时间判断是否等待。动作开始前已在进行的请求（如轮询、长连接）不会等待；从动作开始到等待结束之间发起的 `fetch` / `XMLHttpRequest` 请求都会等待，包括与动作无关的轮询和埋点。WebSocket、`EventSource`、定时器延迟渲染的内容，以及 DOM 稳定之后才由定时器发出的请求（如超过约 150ms 的输入防抖）不会等待。
+- **等待方式与上限**：工具在统一 2 秒预算内等待动作期间发起的 `fetch` / `XMLHttpRequest`、可见加载指示消失及 DOM 稳定。DOM 稳定后如果又有动作期间发起的请求，会在 2 秒上限内继续等待。`fetch` 等到响应体接收完毕，包括请求失败、被中止或页面取消响应体的情况，由浏览器产出的 Resource Timing 条目判断。以下 `fetch` 只等到响应头：`text/event-stream` 响应、没有 URL 的响应（页面封装合成的 `Response`、`no-cors` 的不透明响应）、`data:` / `blob:` 等非 http(s) 地址，以及不支持 Resource Timing 的环境。
+- **计入范围**：工具按请求开始时间判断是否等待。动作开始前已在进行的请求（如轮询、长连接）不会等待；从动作开始到等待结束之间发起的 `fetch` / `XMLHttpRequest` 请求都会等待，包括与动作无关的轮询和埋点。WebSocket、`EventSource`、定时器延迟渲染的内容，以及无可见加载指示、DOM 稳定之后才由定时器发出的请求（如超过约 150ms 的输入防抖）不会等待。
 - **`scroll` 的等待顺序**：`scroll` 在滚动结束并派发合成 `wheel` 事件（如有）之后开始等待。滚动位移按等待前的位置计算，边界提示与当前位置按等待后的位置给出；加载出更多内容后，结果不会提示已到达底部。如果等待期间页面改变了滚动位置，结果会注明变化的像素数，派发合成 `wheel` 事件时同样注明。
-- **超时与 `waitResult`**：到达 2 秒上限后，工具不再等待请求，只等待 DOM 稳定，然后返回页面状态。此时如果仍有动作期间发起的请求未完成，结果 JSON 中增加 `waitResult` 字段。该字段列出未完成请求总数，以及前 3 个请求的方法、地址与已耗时；页面上有可见的 `[aria-busy="true"]` 或 `[role="progressbar"]` 时一并注明。由于请求地址常在查询串里带 token 或签名，同源请求只列路径，跨域请求只列 origin 与路径，均不含查询串、hash 与用户信息。
+- **超时与 `waitResult`**：到达 2 秒上限后，工具立即停止等待并返回页面状态，不再叠加 DOM 静默等待。此时如果仍有动作期间发起的请求未完成或可见加载指示未消失，结果 JSON 中增加 `waitResult` 字段。该字段列出未完成请求总数，以及前 3 个请求的方法、地址与已耗时；页面上有可见的 `[aria-busy="true"]` 或 `[role="progressbar"]` 时一并注明。由于请求地址常在查询串里带 token 或签名，同源请求只列路径，跨域请求只列 origin 与路径，均不含查询串、hash 与用户信息。
 - **对页面的影响**：工具会在第一次执行上述动作时包装页面的 `window.fetch` 与 `XMLHttpRequest.prototype.open` / `send`，只记录请求的开始与结束，不改变请求参数、返回值和异常，也不读取或复制 `fetch` 响应体，页面对响应体的读取与取消不受影响。动作之外的请求不计入等待，`fetch` 只保留最近一次调用的时刻与地址，用于识别与动作开始落在同一时钟精度区间内、在动作开始前发出的同地址请求。浏览器没有为某个 `fetch` 产出 Resource Timing 条目时（如页面先安装的封装不发网络请求、直接返回缓存的 `Response`），或条目无法与请求对应时（页面先安装的封装改写了请求地址，请求又发生重定向），该请求会等到 2 秒上限并出现在 `waitResult` 中。如果页面在首次动作之后整体替换 `window.fetch`，且新函数不经过包装后的 `fetch`，后续 `fetch` 请求不再计入等待，`XMLHttpRequest` 仍然计入。
 
 `browserState` 产出的无障碍树会把**编辑宿主**（元素自身声明 `contenteditable="true"` / `""` / `"plaintext-only"`，不含仅从祖先继承的子孙）识别为可填写控件：隐式角色 `textbox`（显式 `role` 与 `a11yConfig.roles` 优先），分配 `#N` ref，并带 `[contenteditable]` token（`plaintext-only` 时为 `[contenteditable=plaintext-only]`）。有可见文本时还会输出 `value="…"`，便于 `fill` 前后做 Diff。`contenteditable="false"` 与 `aria-disabled` 的编辑区不分配 ref。`fill` 使用该 `#N` 即可写入富文本框，无需再为每个站点单独配 whitelist。
@@ -124,7 +178,7 @@ registerPageAgentTool({
 - **编号稳定不漂移**：同一会话中（宿主调用 `resetSession()` 之前），存活 DOM 元素的 `#N` 恒定不变；在页面顶部插入新元素只会分配新的递增编号，不会导致下方元素的 `#N` 连锁偏移；已移除元素的旧编号作废且不复用。
 - **结构化增量 Diff 与三项熔断回退**：同父容器内同一 `#N` 的修改按 `- 旧行` / `+ 新行` 成对紧邻输出，跨父移动在旧父级与新父级各自位置分别输出 `-` 与 `+`，嵌套变更自动补充去重后的最小父级缩进锚点；当命中三项熔断条件之一——前置大窗口 O(N) 低重合预判或 Myers 编辑距离上限超限、变更行数超过整页一半（`> 50%`）、或 Diff 字符体积达到/超过整页树（`>= 100%`，防体积倒挂）——时，自动熔断回退返回完整无障碍树。
 - **结构化快照元数据**：状态 JSON 包含 `kind`（`'full' | 'diff'`）、`url`、`title`、`rev`（单调递增版本号），且 `kind === 'diff'` 时附带 `baseRev` 标明基准版本（`responseMode: 'both'` 因已含完整页面树固定为 `kind: 'full'`、不带 `baseRev`），便于上层宿主整链保留或整链折叠历史快照。
-- **过期编号与过期续体报错（`REF_NOT_PRESENTED` / `SESSION_RESET`）**：`click`、`fill`、`select`、`hover`、`scroll(带 index)` 收到不在最新页面快照中（或已脱离 DOM）的编号时，统一返回 `isError: true` 与 `errorCode: 'REF_NOT_PRESENTED'` 轻量错误（不塞整页树）；若异步操作等待期间触发了单轮结束或会话重置，旧续体返回 `errorCode: 'SESSION_RESET'` 并不再污染新状态（DOM 操作若已触发可能已生效，需重新调用 `browserState`）。
+- **单步过期编号与过期续体报错（`REF_NOT_PRESENTED` / `SESSION_RESET`）**：`click`、`fill`、`select`、`hover`、`scroll(带 index)` 收到不在最新页面快照中（或已脱离 DOM）的编号时，统一返回 `isError: true` 与 `errorCode: 'REF_NOT_PRESENTED'` 轻量错误（单步不塞整页树；batch 的 partial 返回 full 现场）；若异步操作等待期间触发了单轮结束或会话重置，旧续体返回 `errorCode: 'SESSION_RESET'` 并不再污染新状态（DOM 操作若已触发可能已生效，需重新调用 `browserState`）。
 - **单轮结束与会话重置**：派发 `PAGE_AGENT_CHAT_END_EVENT`（单轮流式回复结束）仅清空 Diff 缓存基线（下一轮首次返回 `kind: 'full'`），保持 `rev` 单调递增与 `#N` 跨轮不复用；新建或清空会话时由宿主显式调用句柄 `handle.resetSession()`（重复注册后旧句柄同样委托给当前生效实例），将快照缓存、`rev` 与元素 `#N` 映射完整归零，使新会话从 `#0` 和 `rev: 1 (full)` 干净起步。
 
 ---
@@ -311,3 +365,9 @@ window.__webmcpcli_beforeGetBrowserState = () => {
   setPageAgentToolConfig({ a11yConfig: { whitelist: ['.dynamic-list .row'] } })
 }
 ```
+
+### batch 等待结果与故障优先级
+
+单次等待到2000ms但整批仍有预算时，返回等待说明并继续按协议完成，不将其误判为整批超时。仍有请求或可见加载指示时，当前步骤的`waitResult`与顶层`waitResult`保留说明；后续等待完全落定会清除顶层旧说明，历史逐步说明保留。`BrowserStateSnapshot.waitResult`为可选字符串。
+
+第一个步骤故障或中断结果锁定，后续超时、弹窗或URL变化不改写原故障；会话重置/取消始终优先，并禁止向新会话发布快照。输入结构失败也返回当前url/rev/sessionId，不触发DOM动作、不推进rev。expect按当前blacklist过滤来源自身和开放ShadowRoot，被剪枝的来源不参与名称/角色匹配。

@@ -1,16 +1,22 @@
+import { shimUIEventView } from './ui-event-view-fixture'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ActionContext } from '../../page-tools/context'
 import { handleClick } from '../../page-tools/handlers/click'
+import { setPageAgentToolConfig } from '../../page-tools/tool-config'
+import { beginAction } from '../../page-tools/utils/network'
 import { handleScroll } from '../../page-tools/handlers/scroll'
 
 // jsdom 没有实现 scrollIntoView 和 elementFromPoint，page-controller 的 clickElement 依赖这两个方法
 beforeEach(() => {
+  shimUIEventView()
+  setPageAgentToolConfig({ executionMode: 'fast' }, { mode: 'replace' })
   Element.prototype.scrollIntoView = () => {}
   document.elementFromPoint = () => document.querySelector('button')
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
 
@@ -171,6 +177,7 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
   })
 
   it('复现：点击后先显示加载态，300ms 后才发出请求；步骤 click；期望返回的页面状态里已有查询结果', async () => {
+    setPageAgentToolConfig({ executionMode: 'simulated' })
     // clickElement 派发 click 后自带 200ms 等待，延迟 300ms 才能让请求落在 settle() 的 DOM 稳定等待期间
     fetchImpl = slowFetch(300, { total: 2 })
     document.body.innerHTML = '<button>查询</button><p id="out"></p>'
@@ -251,7 +258,8 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
 
   it('复现：页面在包装前安装的 fetch 封装给请求地址加上网关前缀，响应体 600ms 后才到；步骤 click；期望返回的页面状态里已有查询结果', async () => {
     // fetchImpl 位于工具的包装之下，相当于页面先安装的封装：工具看到的是 api/search，实际请求的是 /gateway/api/search
-    fetchImpl = ((input: RequestInfo | URL) => networkFetch(0, 600, { total: 4 })(`/gateway/${String(input)}`)) as typeof fetch
+    fetchImpl = ((input: RequestInfo | URL) =>
+      networkFetch(0, 600, { total: 4 })(`/gateway/${String(input)}`)) as typeof fetch
     document.body.innerHTML = '<button>查询</button><p id="out"></p>'
     const button = document.querySelector('button')!
     button.addEventListener('click', async () => {
@@ -693,4 +701,77 @@ describe('handleScroll - 滚动后等待页面请求完成再返回状态', () =
     expect(res.content[0].text).toContain('页面内容有变化')
     expect(res.content[0].text).not.toContain('可能已到达')
   })
+})
+
+describe('fast 等待、取消与绝对预算', () => {
+  it.each([80, 300])('fast 捕获延迟 %d ms 请求（300ms 场景提供 aria-busy）', async (delay) => {
+    fetchImpl = slowFetch(80, { ok: true })
+    document.body.innerHTML = '<button>执行</button><p id="out"></p>'
+    const button = document.querySelector('button')!,
+      out = document.querySelector('p')!
+    button.addEventListener('click', () => {
+      if (delay === 300) out.setAttribute('aria-busy', 'true')
+      setTimeout(async () => {
+        await window.fetch('/late')
+        out.textContent = '完成'
+        out.removeAttribute('aria-busy')
+      }, delay)
+    })
+    const snapshots: string[] = []
+    await handleClick({ index: 0 }, contextFor(button, snapshots))
+    expect(snapshots.at(-1)).toContain('完成')
+  })
+  it('网络耗尽绝对 deadline 后不继续等 DOM 静默', async () => {
+    document.body.innerHTML = '<div aria-busy="true">加载中</div>'
+    const started = Date.now()
+    const scope = beginAction({ maxWaitMs: 2000, deadlineMs: started + 120 })
+    await scope.settle()
+    expect(Date.now() - started).toBeLessThan(200)
+    scope.dispose()
+  })
+  it('取消快速退出 DOM 与网络等待', async () => {
+    document.body.innerHTML = '<div aria-busy="true">加载中</div>'
+    let cancelled = false
+    const started = Date.now(),
+      scope = beginAction({ isCancelled: () => cancelled })
+    setTimeout(() => {
+      cancelled = true
+    }, 40)
+    await scope.settle()
+    expect(Date.now() - started).toBeLessThan(120)
+  })
+  it('超过 10s 的长批次仍追踪后续请求，dispose 幂等', async () => {
+    vi.useFakeTimers()
+    try {
+      fetchImpl = slowFetch(300, {})
+      const scope = beginAction({ abandonMs: 30_000 })
+      await vi.advanceTimersByTimeAsync(11_000)
+      const pending = window.fetch('/long-batch')
+      let finished = false
+      const settled = scope.settle().then(() => {
+        finished = true
+      })
+      await vi.advanceTimersByTimeAsync(200)
+      expect(finished).toBe(false)
+      await vi.advanceTimersByTimeAsync(400)
+      await pending
+      await settled
+      expect(finished).toBe(true)
+      scope.dispose()
+      scope.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+it.each(['self', 'ancestor'])('复现：opacity:0 的 %s 加载指示不应该耗尽等待预算', async (where) => {
+  document.body.innerHTML =
+    where === 'self'
+      ? '<div role="progressbar" style="opacity:0"></div>'
+      : '<div style="opacity:0"><div role="progressbar"></div></div>'
+  const start = Date.now(),
+    scope = beginAction({ maxWaitMs: 500 })
+  await scope.settle()
+  expect(Date.now() - start).toBeLessThan(350)
 })

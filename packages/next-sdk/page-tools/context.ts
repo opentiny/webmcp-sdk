@@ -1,14 +1,26 @@
 import type { PageController } from '@page-agent/page-controller'
 import type { SnapshotKind } from './page-state-cache'
 import type { RefMap, RefAllocator } from './a11y-tree'
+import type { BatchStepAction } from './schema'
 import type { DetectedDialog } from './utils/dom'
 
 export const REF_NOT_PRESENTED_ERROR_CODE = 'REF_NOT_PRESENTED' as const
 export const SESSION_RESET_ERROR_CODE = 'SESSION_RESET' as const
 
+export const INVALID_BATCH_INPUT_ERROR_CODE = 'INVALID_BATCH_INPUT' as const
+export const STALE_BATCH_CONTEXT_ERROR_CODE = 'STALE_BATCH_CONTEXT' as const
+export const STEP_EXPECTATION_MISMATCH_ERROR_CODE = 'STEP_EXPECTATION_MISMATCH' as const
+export const BATCH_INTERRUPTED_ERROR_CODE = 'BATCH_INTERRUPTED' as const
+export const BATCH_TIMEOUT_ERROR_CODE = 'BATCH_TIMEOUT' as const
+
 export type PageAgentToolErrorCode =
   | typeof REF_NOT_PRESENTED_ERROR_CODE
   | typeof SESSION_RESET_ERROR_CODE
+  | typeof INVALID_BATCH_INPUT_ERROR_CODE
+  | typeof STALE_BATCH_CONTEXT_ERROR_CODE
+  | typeof STEP_EXPECTATION_MISMATCH_ERROR_CODE
+  | typeof BATCH_INTERRUPTED_ERROR_CODE
+  | typeof BATCH_TIMEOUT_ERROR_CODE
 
 export type BrowserStateResponseMode = 'full' | 'diff' | 'both'
 
@@ -26,17 +38,13 @@ export type RefActionName = keyof typeof REF_ACTION_LABELS
 /** 指针/输入类 DOM 交互动作集合（执行抛错时附带最新整页状态恢复上下文；由 REF_ACTION_LABELS 派生，排除 scroll） */
 export type PointerInputActionName = Exclude<RefActionName, 'scroll'>
 
-const POINTER_INPUT_ACTIONS = new Set<string>(
-  Object.keys(REF_ACTION_LABELS).filter((k) => k !== 'scroll')
-)
+const POINTER_INPUT_ACTIONS = new Set<string>(Object.keys(REF_ACTION_LABELS).filter((k) => k !== 'scroll'))
 
 export function isPointerInputAction(action: string): action is PointerInputActionName {
   return POINTER_INPUT_ACTIONS.has(action)
 }
 
-export type ResolvedRefElement =
-  | { ok: true; el: HTMLElement }
-  | { ok: false; error: PageAgentToolErrorResult }
+export type ResolvedRefElement = { ok: true; el: HTMLElement } | { ok: false; error: PageAgentToolErrorResult }
 
 export type PageAgentToolContentResult = {
   content: Array<{ type: 'text'; text: string }>
@@ -56,6 +64,10 @@ export interface BrowserStateSnapshot {
   rev: number
   baseRev?: number
   content: string
+  sessionId?: string
+  /** Latest bounded settle still has pending requests or visible loading indicators. */
+  waitResult?: string
+  batch?: BatchExecutionSummary
   dialogs?: DetectedDialog[]
   validationErrors?: string[]
   tooltips?: string[]
@@ -141,6 +153,12 @@ export async function createActionErrorResult(
 }
 
 export interface ActionContext {
+  presentationSources?: WeakMap<Element, Element>
+  indicateTarget?: (el: HTMLElement) => void
+  isStale?: () => boolean
+  getSessionId?: () => string
+  getCurrentRev?: () => number
+  getRef?: (index: number) => HTMLElement | undefined
   pageController: PageController
   refAllocator: RefAllocator
   setRefMap: (map: RefMap) => void
@@ -151,4 +169,45 @@ export interface ActionContext {
   resolveRefOrError: (action: RefActionName, index: number) => Promise<ResolvedRefElement>
   errContent: (msg: string) => Promise<{ content: Array<{ type: 'text'; text: string }> }>
   actionError: (msg: string) => Promise<PageAgentToolErrorResult>
+}
+
+export type BatchStatus = 'completed' | 'partial' | 'cancelled' | 'timeout'
+export type BatchStepStatus = 'succeeded' | 'failed' | 'interrupted' | 'skipped'
+export interface BatchStepReport {
+  id: string
+  action: BatchStepAction
+  index?: number
+  status: BatchStepStatus
+  elapsedMs: number
+  errorCode?: string
+  message?: string
+  waitResult?: string
+  scrollResult?: string
+}
+export interface BatchExecutionSummary {
+  batchId: string
+  status: BatchStatus
+  totalSteps: number
+  completedCount: number
+  elapsedMs: number
+  interruptedReason?: 'dialog_opened' | 'validation_error' | 'url_changed' | 'session_reset' | 'timeout' | 'step_failed'
+  failedStep?: BatchStepReport
+  steps: BatchStepReport[]
+  remainingStepIds: string[]
+}
+
+/** Keep the snapshot and batch on errors, including event-bridge failures. */
+export function createBatchOutcomeResult(
+  state: PageAgentToolContentResult,
+  batch: BatchExecutionSummary,
+  errorCode?: PageAgentToolErrorCode
+) {
+  const error = `批量操作${batch.status}（${batch.completedCount}/${batch.totalSteps}）`
+  state.content[0].text = withStateFields(state.content[0].text, {
+    batch,
+    ...(batch.status !== 'completed' ? { error, ...(errorCode ? { errorCode } : {}) } : {})
+  })
+  return batch.status === 'completed'
+    ? state
+    : { ...state, isError: true as const, error, ...(errorCode ? { errorCode } : {}) }
 }
