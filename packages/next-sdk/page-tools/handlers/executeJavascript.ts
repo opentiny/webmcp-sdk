@@ -1,20 +1,22 @@
 import type { ActionContext } from '../context'
 
+// 脚本可能有副作用（提交表单、发请求），只能执行一次，所以在执行前按语法选择包裹方式：
+// 能整体作为表达式解析时按表达式求值，不写 return 也能拿到结果（如 "Array.from(...).map(...)"）；
+// 否则包进 async 函数体执行，由脚本自己 return 结果。
+function compileScript(script: string): () => Promise<unknown> {
+  try {
+    // eslint-disable-next-line no-new-func
+    return new Function(`return (async () => (${script}))()`) as () => Promise<unknown>
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+  }
+  // eslint-disable-next-line no-new-func
+  return new Function(`return (async () => { ${script} })()`) as () => Promise<unknown>
+}
+
 export async function handleExecuteJavascript(args: any, ctx: ActionContext) {
   if (!args.script) return ctx.errContent('脚本执行异常: 缺少javascript代码')
-  // eslint-disable-next-line no-new-func
-  // 方式1：将脚本包裹在 async IIFE 中执行，允许 return 语句
-  let result = await new Function(`return (async () => { ${args.script} })()`)()
-  // 方式2：若 result 为 undefined（脚本没有 return），降级尝试以表达式方式求值
-  // 场景：Agent 写了 "Array.from(...).map(...)" 但没有 return 关键字
-  if (result === undefined) {
-    try {
-      // eslint-disable-next-line no-new-func
-      result = await new Function(`return (async () => (${args.script}))()`)()
-    } catch {
-      // 表达式求值也失败（如含 await/let/const 等语句），保持 undefined
-    }
-  }
+  const result = await compileScript(args.script)()
   return {
     content: [{ type: 'text' as const, text: `脚本执行结果: ${JSON.stringify(result)}` }]
   }
