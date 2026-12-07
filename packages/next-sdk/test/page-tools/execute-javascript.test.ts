@@ -33,6 +33,12 @@ describe('handleExecuteJavascript', () => {
     expect(sideEffect).toHaveBeenCalledTimes(1)
   })
 
+  it('复现：脚本以行注释结尾时正常执行 —— 步骤 script 末尾带 `// 注释`；期望按表达式或函数体正常执行并返回结果（修复前两种包裹的闭合括号都被注释掉，报 SyntaxError）', async () => {
+    expect(await run('[1, 2].length // 注释')).toBe('脚本执行结果: 2')
+    expect(await run('__sideEffect(); return 2 // 提交表单')).toBe('脚本执行结果: 2')
+    expect(sideEffect).toHaveBeenCalledTimes(1)
+  })
+
   it('不写 return 的表达式返回其值', async () => {
     expect(await run('[1, 2].map((n) => n * 2)')).toBe('脚本执行结果: [2,4]')
     expect(await run('await Promise.resolve(3)')).toBe('脚本执行结果: 3')
