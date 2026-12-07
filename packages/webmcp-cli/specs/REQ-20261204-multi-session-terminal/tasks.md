@@ -4,3 +4,4 @@
 - [x] T2：改造 `packages/webmcp-cli/src/bridge/terminal-session.ts` 为多会话 `Map` 管理并支持 `maxSessions` 上限（TDD Green）
 - [x] T3：运行 `@opentiny/webmcp-cli` 单元测试与构建验证
 - [x] T4：补充空 `sessionId` 关闭语义、`kill()` 异常清理与多会话合并定时器独立性测试，并修正实现
+- [x] T5：响应检视——`BRIDGE_AUTH_OK` 声明多会话能力、`PROTOCOL_VERSION` 升至 `1.3.0`、会话上限专用错误码 `-32003`，并回写 Spec 风险与已知限制

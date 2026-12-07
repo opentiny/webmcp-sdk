@@ -9,6 +9,15 @@ const DEFAULT_COALESCE_MS = 16
 export const DEFAULT_MAX_TERMINAL_SESSIONS = 12
 export const TERMINAL_OUTPUT_HIGH_WATER = 1024 * 1024
 
+export class TerminalSessionLimitError extends Error {
+  readonly code = 'TERMINAL_SESSION_LIMIT' as const
+
+  constructor(message: string) {
+    super(message)
+    this.name = 'TerminalSessionLimitError'
+  }
+}
+
 export function applyTerminalBackpressure(
   bufferedAmount: number,
   flow: { pauseOutput(): void; resumeOutput(): void }
@@ -73,7 +82,9 @@ export class TerminalSessionManager {
 
   open(params: TerminalOpenParams = {}): { sessionId: string; cwd: string } {
     if (this.sessions.size >= this.maxSessions) {
-      throw new BashInvalidParamsError(`终端会话数量已达上限（最多 ${this.maxSessions} 个），请先关闭空闲页签`)
+      throw new TerminalSessionLimitError(
+        `终端会话数量已达上限（最多 ${this.maxSessions} 个），请先关闭不再使用的终端会话`
+      )
     }
     const cwd = resolveWorkspaceDir(params)
     const cols = clampDimension(params.cols, 80)

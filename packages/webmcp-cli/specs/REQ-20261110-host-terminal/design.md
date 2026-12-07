@@ -79,7 +79,7 @@ flowchart LR
 
 - POSIX 超时路径使用 `detached`。execa 在该模式下不会在父进程退出时自动清理，超时与正常结束仍由本模块结束进程组或等待命令自己退出。
 - 关闭终端时按进程树 `SIGKILL`，不依赖 macOS `pkill` 没有的按会话结束能力。已经脱离该进程树的守护进程不在范围内。
-- 协议方法名与 `PROTOCOL_VERSION` 不变。非法 id 的响应 id 从「原样回显」改为 `null`。
+- 协议方法名与本 Spec 落地时的 `PROTOCOL_VERSION`（`1.2.0`）不变；后续多会话并行在 `REQ-20261204-multi-session-terminal` 将 minor 升至 `1.3.0`。非法 id 的响应 id 从「原样回显」改为 `null`。
 
 ## 备选方案
 

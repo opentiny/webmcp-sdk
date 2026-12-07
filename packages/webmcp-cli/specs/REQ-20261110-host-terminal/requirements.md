@@ -70,7 +70,7 @@
 
 ## 非功能要求
 
-- 不提高协议主版本。`PROTOCOL_VERSION` 保持 `1.2.0`。
+- 不提高协议主版本。本 Spec 落地时 `PROTOCOL_VERSION` 为 `1.2.0`；后续多会话并行（`REQ-20261204-multi-session-terminal`）将 minor 升至 `1.3.0`，major 仍为 `1`。
 - 最终 stdout/stderr 默认仍最多保留 512KiB。
 - 默认命令超时仍为 30 秒，上限 10 分钟。
 

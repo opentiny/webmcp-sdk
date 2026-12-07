@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BashInvalidParamsError } from '../src/bridge/workspace-manager.js'
 import {
   TerminalSessionManager,
+  TerminalSessionLimitError,
   applyTerminalBackpressure,
   TERMINAL_OUTPUT_HIGH_WATER
 } from '../src/bridge/terminal-session.js'
@@ -177,7 +178,7 @@ describe('TerminalSessionManager', () => {
     expect(created[1].killed).toBe(true)
   })
 
-  it('复现：单个 PTY kill 抛错时 close 与 disposeAll 仍清理其余会话', () => {
+  it('自定义 spawnPty 的 kill 抛错时 close 与 disposeAll 仍清理其余会话', () => {
     const { manager, root, created } = createManager()
     const first = manager.open({ workspacePath: root })
     manager.open({ workspacePath: root })
@@ -248,7 +249,10 @@ describe('TerminalSessionManager', () => {
 
     const first = manager.open({ workspacePath: root })
     manager.open({ workspacePath: root })
-    expect(() => manager.open({ workspacePath: root })).toThrow('终端会话数量已达上限')
+    expect(() => manager.open({ workspacePath: root })).toThrow(TerminalSessionLimitError)
+    expect(() => manager.open({ workspacePath: root })).toThrow(
+      '终端会话数量已达上限（最多 2 个），请先关闭不再使用的终端会话'
+    )
     expect(created[0].killed).toBe(false)
     expect(created[1].killed).toBe(false)
 

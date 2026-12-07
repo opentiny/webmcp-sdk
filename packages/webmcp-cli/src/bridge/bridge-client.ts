@@ -26,7 +26,12 @@ import {
 } from './protocol.js'
 import { executeBash, BashTimeoutError, BashInvalidParamsError } from './bash-executor.js'
 import { pickDirectory } from './directory-picker.js'
-import { TerminalSessionManager, applyTerminalBackpressure } from './terminal-session.js'
+import {
+  TerminalSessionManager,
+  TerminalSessionLimitError,
+  applyTerminalBackpressure,
+  DEFAULT_MAX_TERMINAL_SESSIONS
+} from './terminal-session.js'
 
 export { PROTOCOL_VERSION, BRIDGE_ERROR_CODE }
 
@@ -692,7 +697,12 @@ export class ExtensionBridgeClient extends EventEmitter {
       socket.send(
         JSON.stringify({
           type: 'BRIDGE_AUTH_OK',
-          clientType: msg.clientType
+          clientType: msg.clientType,
+          protocolVersion: PROTOCOL_VERSION,
+          terminal: {
+            multiSession: true,
+            maxSessions: DEFAULT_MAX_TERMINAL_SESSIONS
+          }
         })
       )
     } catch {}
@@ -769,6 +779,13 @@ export class ExtensionBridgeClient extends EventEmitter {
   }
 
   private formatSystemRpcError(err: any): { code: number; message: string } {
+    if (
+      err instanceof TerminalSessionLimitError ||
+      err?.code === 'TERMINAL_SESSION_LIMIT' ||
+      err?.name === 'TerminalSessionLimitError'
+    ) {
+      return { code: BRIDGE_ERROR_CODE.TERMINAL_SESSION_LIMIT, message: err?.message || '终端会话数量已达上限' }
+    }
     if (err instanceof BashInvalidParamsError || err?.code === 'INVALID_PARAMS' || err?.message === '命令不能为空') {
       return { code: BRIDGE_ERROR_CODE.INVALID_PARAMS, message: err?.message || '参数错误' }
     }

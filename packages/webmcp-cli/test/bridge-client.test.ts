@@ -13,7 +13,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
-import { ExtensionBridgeClient, deriveSharedSecret, computeHmac } from '../src/bridge/bridge-client.js'
+import {
+  ExtensionBridgeClient,
+  deriveSharedSecret,
+  computeHmac,
+  PROTOCOL_VERSION,
+  BRIDGE_ERROR_CODE
+} from '../src/bridge/bridge-client.js'
+import {
+  DEFAULT_MAX_TERMINAL_SESSIONS,
+  TerminalSessionLimitError
+} from '../src/bridge/terminal-session.js'
 
 vi.mock('../src/bridge/directory-picker.js', () => ({
   pickDirectory: vi.fn(async () => '/mock/selected/dir')
@@ -210,6 +220,53 @@ describe('ExtensionBridgeClient (WebSocketServer 模式)', () => {
     expect((res as any).activeTabUrl).toBe('https://reconnected.com')
     // 验证旧连接通过非 1000 错误码（4000）被替换，使得旧扩展端能够触发 scheduleReconnect 支持重连
     expect(mockSocket.closeCode).toBe(4000)
+  })
+
+  it('握手成功的 BRIDGE_AUTH_OK 声明协议版本与多会话终端能力', () => {
+    const freshClient = new ExtensionBridgeClient()
+    freshClient.connect()
+    const socket = new MockSocket()
+    mockWss.emit('connection', socket)
+    answerHandshake(socket, freshClient, { instanceId: 'capability-probe' })
+
+    const ack = JSON.parse(socket.sentMessages[1])
+    expect(ack).toMatchObject({
+      type: 'BRIDGE_AUTH_OK',
+      clientType: 'extension',
+      protocolVersion: PROTOCOL_VERSION,
+      terminal: {
+        multiSession: true,
+        maxSessions: DEFAULT_MAX_TERMINAL_SESSIONS
+      }
+    })
+    expect(PROTOCOL_VERSION).toBe('1.3.0')
+    freshClient.destroy()
+  })
+
+  it('terminal/open 达到并发上限时返回 TERMINAL_SESSION_LIMIT 错误码', async () => {
+    ;(client as any).terminalSessions = {
+      open: () => {
+        throw new TerminalSessionLimitError(
+          `终端会话数量已达上限（最多 ${DEFAULT_MAX_TERMINAL_SESSIONS} 个），请先关闭不再使用的终端会话`
+        )
+      },
+      disposeAll: () => {}
+    }
+    mockSocket.sentMessages = []
+    mockSocket.reply({
+      jsonrpc: '2.0',
+      id: 'open-overflow',
+      method: 'terminal/open',
+      params: { workspacePath: '/tmp' }
+    })
+
+    await vi.waitFor(() => {
+      expect(mockSocket.sentMessages.length).toBe(1)
+    })
+    const overflow = JSON.parse(mockSocket.sentMessages[0])
+    expect(overflow.id).toBe('open-overflow')
+    expect(overflow.error.code).toBe(BRIDGE_ERROR_CODE.TERMINAL_SESSION_LIMIT)
+    expect(overflow.error.message).toContain('请先关闭不再使用的终端会话')
   })
 
   it('复现：新扩展连接替换旧连接前先销毁终端', () => {
