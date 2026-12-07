@@ -9,6 +9,7 @@ const ctx = {
 const sideEffect = vi.fn()
 
 afterEach(() => {
+  vi.restoreAllMocks()
   sideEffect.mockReset()
   Reflect.deleteProperty(globalThis, '__sideEffect')
 })
@@ -40,5 +41,19 @@ describe('handleExecuteJavascript', () => {
   it('多条语句的脚本用 return 返回结果，且只执行一次', async () => {
     expect(await run('__sideEffect(); const n = 1; return n + 1')).toBe('脚本执行结果: 2')
     expect(sideEffect).toHaveBeenCalledTimes(1)
+  })
+
+  it('构造脚本函数时出现非 SyntaxError（如 CSP 禁止 new Function）时原样抛出，不改用函数体包裹', async () => {
+    // 只让第一次构造抛错：若实现错误地改用函数体包裹，第二次构造会得到真实函数并正常执行，断言随之失败
+    const FunctionSpy = vi.spyOn(globalThis, 'Function').mockImplementationOnce(function () {
+      throw new EvalError('blocked by CSP')
+    } as never)
+
+    await expect(run('1')).rejects.toThrow(EvalError)
+    expect(FunctionSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('脚本按表达式和函数体都无法解析时抛出 SyntaxError', async () => {
+    await expect(run('let x =')).rejects.toThrow(SyntaxError)
   })
 })
