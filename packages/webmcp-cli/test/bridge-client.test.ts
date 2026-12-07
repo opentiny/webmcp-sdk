@@ -289,6 +289,65 @@ describe('ExtensionBridgeClient (WebSocketServer 模式)', () => {
     expect((client as any).terminalBackpressurePoll).toBeNull()
   })
 
+  it('复现：扩展重连后按新 socket 缓冲重新同步背压，空闲连接恢复暂停', () => {
+    const paused = { value: false }
+    const disposed: unknown[] = []
+    ;(client as any).terminalSessions = {
+      pauseOutput: () => {
+        paused.value = true
+      },
+      resumeOutput: () => {
+        paused.value = false
+      },
+      isOutputPaused: () => paused.value,
+      disposeAll: () => {
+        paused.value = false
+        disposed.push((client as any).extensionSocket)
+      }
+    }
+
+    mockSocket.bufferedAmount = TERMINAL_OUTPUT_HIGH_WATER + 1
+    ;(client as any).syncTerminalBackpressure(mockSocket)
+    expect(paused.value).toBe(true)
+
+    const newSocket = new MockSocket()
+    newSocket.bufferedAmount = 0
+    mockWss.emit('connection', newSocket)
+    answerHandshake(newSocket, client, { instanceId: 'reconnect-backpressure' })
+
+    expect(disposed[0]).toBe(mockSocket)
+    expect(paused.value).toBe(false)
+    expect((client as any).terminalBackpressurePoll).toBeNull()
+  })
+
+  it('扩展重连时若新 socket 仍拥堵则保持暂停并继续轮询', () => {
+    const paused = { value: false }
+    ;(client as any).terminalSessions = {
+      pauseOutput: () => {
+        paused.value = true
+      },
+      resumeOutput: () => {
+        paused.value = false
+      },
+      isOutputPaused: () => paused.value,
+      disposeAll: () => {
+        paused.value = false
+      }
+    }
+
+    mockSocket.bufferedAmount = TERMINAL_OUTPUT_HIGH_WATER + 1
+    ;(client as any).syncTerminalBackpressure(mockSocket)
+    expect(paused.value).toBe(true)
+
+    const newSocket = new MockSocket()
+    newSocket.bufferedAmount = TERMINAL_OUTPUT_HIGH_WATER + 10
+    mockWss.emit('connection', newSocket)
+    answerHandshake(newSocket, client, { instanceId: 'reconnect-congested' })
+
+    expect(paused.value).toBe(true)
+    expect((client as any).terminalBackpressurePoll).toBeTruthy()
+  })
+
   it('terminal/open 达到并发上限时返回 TERMINAL_SESSION_LIMIT 错误码', async () => {
     ;(client as any).terminalSessions = {
       open: () => {
@@ -318,6 +377,9 @@ describe('ExtensionBridgeClient (WebSocketServer 模式)', () => {
   it('复现：新扩展连接替换旧连接前先销毁终端', () => {
     const seen: unknown[] = []
     ;(client as any).terminalSessions = {
+      pauseOutput: () => {},
+      resumeOutput: () => {},
+      isOutputPaused: () => false,
       disposeAll: () => {
         seen.push((client as any).extensionSocket)
       }

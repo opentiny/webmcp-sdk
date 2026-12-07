@@ -29,7 +29,8 @@
 export interface HostPty {
   write(data: string): void
   resize(cols: number, rows: number): void
-  kill(): void
+  /** @returns false 表示终止失败且进程可能仍存活；已退出视为成功。后续多会话 Spec 依赖该返回值保留并发名额。 */
+  kill(): boolean
   pause(): void
   resume(): void
   onData(cb: (data: string) => void): void

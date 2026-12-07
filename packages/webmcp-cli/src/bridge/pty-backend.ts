@@ -14,7 +14,8 @@ export interface HostPtyExit {
 export interface HostPty {
   write(data: string): void
   resize(cols: number, rows: number): void
-  kill(): void
+  /** @returns false 表示终止失败且进程可能仍存活；已退出视为成功 */
+  kill(): boolean
   pause(): void
   resume(): void
   onData(cb: (data: string) => void): void
@@ -146,31 +147,58 @@ function descendantPids(rootPid: number): number[] {
   return out
 }
 
-function killPtySession(term: IPty): void {
+function isNoSuchProcessError(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && 'code' in err && (err as NodeJS.ErrnoException).code === 'ESRCH')
+}
+
+function isPidAlive(pid: number): boolean {
+  if (!pid || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 终止 PTY 会话。已退出视为成功；其它失败且进程仍存活时返回 false。 */
+export function killPtySession(term: Pick<IPty, 'pid' | 'kill'>): boolean {
   const pid = term.pid
+  let shellKillFailed = false
   if (pid && pid > 0) {
     if (process.platform === 'win32') {
       try {
-        spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 3000 })
+        const result = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 3000 })
+        // 128：进程不存在；其它非零且进程仍在则视为失败
+        if (result.error || (result.status !== 0 && result.status !== 128 && isPidAlive(pid))) {
+          shellKillFailed = true
+        }
       } catch {
-        // 进程已退出
+        if (isPidAlive(pid)) shellKillFailed = true
       }
     } else {
       // 前台作业会另起进程组，并且可能忽略 SIGHUP。先记下子孙再 SIGKILL。
-      for (const victim of [...descendantPids(pid), pid]) {
+      for (const victim of descendantPids(pid)) {
         try {
           process.kill(victim, 'SIGKILL')
         } catch {
-          // 进程已退出
+          // 子孙进程尽力清理
         }
+      }
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch (err) {
+        if (!isNoSuchProcessError(err)) shellKillFailed = true
       }
     }
   }
   try {
     term.kill('SIGHUP')
   } catch {
-    // 进程已退出
+    // node-pty 侧可能已退出
   }
+  if (shellKillFailed && pid && pid > 0 && isPidAlive(pid)) return false
+  return true
 }
 
 export function spawnHostPty(options: SpawnHostPtyOptions): HostPty {
@@ -235,7 +263,8 @@ export function spawnHostPty(options: SpawnHostPtyOptions): HostPty {
       }
     },
     kill() {
-      if (term) killPtySession(term)
+      if (!term) return true
+      return killPtySession(term)
     },
     pause() {
       try {

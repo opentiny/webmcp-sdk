@@ -694,6 +694,7 @@ export class ExtensionBridgeClient extends EventEmitter {
         } catch {}
       }
       this.extensionSocket = socket
+      if (this.terminalSessions) this.syncTerminalBackpressure(socket)
       this.emit('connected')
     }
 

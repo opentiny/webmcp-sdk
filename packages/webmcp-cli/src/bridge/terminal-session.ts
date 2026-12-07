@@ -176,6 +176,7 @@ export class TerminalSessionManager {
     const activeList = [...this.sessions.values(), ...this.retainedSessions.values()]
     this.sessions.clear()
     this.retainedSessions.clear()
+    this.outputPaused = false
     for (const entry of activeList) {
       this.clearTimer(entry)
       entry.buffer = ''
@@ -241,8 +242,7 @@ export class TerminalSessionManager {
 
   private killSession(entry: ManagedTerminalSession): boolean {
     try {
-      entry.pty.kill()
-      return true
+      return entry.pty.kill() !== false
     } catch {
       // kill 为尽力而为；失败时由调用方保留名额供重试
       return false

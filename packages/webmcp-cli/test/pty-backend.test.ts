@@ -1,9 +1,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isProcessAlive } from '../src/bridge/daemon.js'
-import { describeSpawnHelperChmodError, resolveSpawnFile, spawnHostPty } from '../src/bridge/pty-backend.js'
+import {
+  describeSpawnHelperChmodError,
+  killPtySession,
+  resolveSpawnFile,
+  spawnHostPty
+} from '../src/bridge/pty-backend.js'
 
 const describePty = process.platform === 'win32' ? describe.skip : describe
 
@@ -61,6 +66,33 @@ describePty('spawnHostPty', () => {
     }
     expect(isProcessAlive(pid)).toBe(false)
   }, 20000)
+})
+
+describe('killPtySession', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('进程已不存在（ESRCH）视为终止成功', () => {
+    if (process.platform === 'win32') return
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      const err = new Error('kill ESRCH') as NodeJS.ErrnoException
+      err.code = 'ESRCH'
+      throw err
+    })
+    expect(killPtySession({ pid: 424242, kill: () => {} })).toBe(true)
+  })
+
+  it('复现：生产 kill 路径在非 ESRCH 失败且进程仍存活时返回 false 并保留名额语义', () => {
+    if (process.platform === 'win32') return
+    vi.spyOn(process, 'kill').mockImplementation((_pid: number, signal?: NodeJS.Signals | number) => {
+      if (signal === 0) return true
+      const err = new Error('kill EPERM') as NodeJS.ErrnoException
+      err.code = 'EPERM'
+      throw err
+    })
+    expect(killPtySession({ pid: 424242, kill: () => {} })).toBe(false)
+  })
 })
 
 describe('resolveSpawnFile', () => {

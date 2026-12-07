@@ -30,11 +30,12 @@ class FakePty implements HostPty {
     this.sizes.push([cols, rows])
   }
 
-  kill(): void {
+  kill(): boolean {
     if (this.killError) throw this.killError
-    if (this.killed) return
+    if (this.killed) return true
     this.killed = true
     this.exitCb?.({ exitCode: 0, signal: null })
+    return true
   }
 
   pause(): void {
@@ -231,6 +232,68 @@ describe('TerminalSessionManager', () => {
     manager.open({ workspacePath: root })
     expect(created[1].paused).toBe(true)
     expect(manager.isOutputPaused()).toBe(true)
+  })
+
+  it('主动 close 失败后进程自行退出只释放名额，不发 terminal_exit', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'terminal-retained-exit-'))
+    const frames: Array<{ method: string; params: Record<string, unknown> }> = []
+    const created: FakePty[] = []
+    const manager = new TerminalSessionManager({
+      coalesceMs: 0,
+      maxSessions: 1,
+      send: (frame) => frames.push({ method: frame.method, params: frame.params }),
+      spawnPty: () => {
+        const pty = new FakePty()
+        created.push(pty)
+        return pty
+      }
+    })
+    const opened = manager.open({ workspacePath: root })
+    created[0].killError = new Error('kill failed')
+    expect(manager.close({ sessionId: opened.sessionId })).toEqual({ ok: true })
+    expect(() => manager.open({ workspacePath: root })).toThrow(TerminalSessionLimitError)
+
+    frames.length = 0
+    created[0].exit({ exitCode: 1, signal: null })
+    expect(frames).toEqual([])
+    expect(manager.open({ workspacePath: root }).sessionId).toBeTruthy()
+  })
+
+  it('disposeAll 后清除背压暂停标记，避免重连后新会话误暂停', () => {
+    const { manager, root, created } = createManager()
+    manager.open({ workspacePath: root })
+    applyTerminalBackpressure(TERMINAL_OUTPUT_HIGH_WATER + 1, manager)
+    expect(manager.isOutputPaused()).toBe(true)
+
+    manager.disposeAll()
+    expect(manager.isOutputPaused()).toBe(false)
+    expect(created[0].killed).toBe(true)
+
+    manager.open({ workspacePath: root })
+    expect(created[1].paused).toBe(false)
+  })
+
+  it('kill 返回 false 时仍占并发名额', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'terminal-kill-false-'))
+    let failKill = true
+    const manager = new TerminalSessionManager({
+      coalesceMs: 0,
+      maxSessions: 1,
+      send: () => {},
+      spawnPty: () => {
+        const pty = new FakePty()
+        const originalKill = pty.kill.bind(pty)
+        pty.kill = () => (failKill ? false : originalKill())
+        return pty
+      }
+    })
+    const opened = manager.open({ workspacePath: root })
+    expect(manager.close({ sessionId: opened.sessionId })).toEqual({ ok: true })
+    expect(() => manager.open({ workspacePath: root })).toThrow(TerminalSessionLimitError)
+
+    failKill = false
+    expect(manager.close({ sessionId: opened.sessionId })).toEqual({ ok: true })
+    expect(manager.open({ workspacePath: root }).sessionId).toBeTruthy()
   })
 
   it('多会话的输出合并定时器互不影响，关闭会话会清理自己的定时器', () => {
