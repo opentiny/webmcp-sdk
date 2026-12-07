@@ -22,6 +22,7 @@ import {
 } from '../src/bridge/bridge-client.js'
 import {
   DEFAULT_MAX_TERMINAL_SESSIONS,
+  TERMINAL_OUTPUT_HIGH_WATER,
   TerminalSessionLimitError
 } from '../src/bridge/terminal-session.js'
 
@@ -82,6 +83,7 @@ function answerHandshake(
     instanceId?: string
     tamperHmac?: boolean
     authToken?: string
+    protocolVersion?: string
   } = {}
 ) {
   const challengeMsg = JSON.parse(socket.sentMessages[0])
@@ -100,7 +102,8 @@ function answerHandshake(
     challenge: challengeMsg.challenge,
     extensionId,
     instanceId: options.instanceId ?? 'instance-a',
-    hmac
+    hmac,
+    ...(options.protocolVersion ? { protocolVersion: options.protocolVersion } : {})
   })
 }
 
@@ -241,6 +244,49 @@ describe('ExtensionBridgeClient (WebSocketServer 模式)', () => {
     })
     expect(PROTOCOL_VERSION).toBe('1.3.0')
     freshClient.destroy()
+  })
+
+  it('显式声明 protocolVersion 1.2.0 的旧客户端只要 major 一致仍可握手', () => {
+    const freshClient = new ExtensionBridgeClient()
+    freshClient.connect()
+    const socket = new MockSocket()
+    mockWss.emit('connection', socket)
+    answerHandshake(socket, freshClient, {
+      instanceId: 'legacy-1.2.0',
+      protocolVersion: '1.2.0'
+    })
+
+    expect(socket.closeCode).toBeUndefined()
+    const ack = JSON.parse(socket.sentMessages[1])
+    expect(ack.type).toBe('BRIDGE_AUTH_OK')
+    expect(ack.protocolVersion).toBe('1.3.0')
+    expect(ack.terminal.multiSession).toBe(true)
+    freshClient.destroy()
+  })
+
+  it('socket 缓冲降到恢复水位后即使没有新的终端帧也会恢复暂停的会话', () => {
+    const paused = { value: false }
+    ;(client as any).terminalSessions = {
+      pauseOutput: () => {
+        paused.value = true
+      },
+      resumeOutput: () => {
+        paused.value = false
+      },
+      isOutputPaused: () => paused.value,
+      disposeAll: () => {}
+    }
+
+    ;(client as any).syncTerminalBackpressure(mockSocket)
+    mockSocket.bufferedAmount = TERMINAL_OUTPUT_HIGH_WATER + 1
+    ;(client as any).syncTerminalBackpressure(mockSocket)
+    expect(paused.value).toBe(true)
+    expect((client as any).terminalBackpressurePoll).toBeTruthy()
+
+    mockSocket.bufferedAmount = TERMINAL_OUTPUT_HIGH_WATER / 2
+    vi.advanceTimersByTime(50)
+    expect(paused.value).toBe(false)
+    expect((client as any).terminalBackpressurePoll).toBeNull()
   })
 
   it('terminal/open 达到并发上限时返回 TERMINAL_SESSION_LIMIT 错误码', async () => {

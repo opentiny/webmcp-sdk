@@ -165,7 +165,7 @@ describe('TerminalSessionManager', () => {
   })
 
   it('复现：close 传入空字符串 sessionId 时不应关闭全部会话，未传时才关闭全部', () => {
-    const { manager, root, created } = createManager()
+    const { manager, frames, root, created } = createManager()
     manager.open({ workspacePath: root })
     manager.open({ workspacePath: root })
 
@@ -176,22 +176,61 @@ describe('TerminalSessionManager', () => {
     expect(manager.close({})).toEqual({ ok: true })
     expect(created[0].killed).toBe(true)
     expect(created[1].killed).toBe(true)
+    expect(frames.some((frame) => frame.method === TERMINAL_EVENTS.EXIT)).toBe(false)
   })
 
-  it('自定义 spawnPty 的 kill 抛错时 close 与 disposeAll 仍清理其余会话', () => {
-    const { manager, root, created } = createManager()
+  it('自定义 spawnPty 的 kill 抛错时仍占并发名额，可重试 close，且不阻断其余会话清理', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'terminal-kill-retain-'))
+    const created: FakePty[] = []
+    const manager = new TerminalSessionManager({
+      coalesceMs: 0,
+      maxSessions: 2,
+      send: () => {},
+      spawnPty: () => {
+        const pty = new FakePty()
+        created.push(pty)
+        return pty
+      }
+    })
     const first = manager.open({ workspacePath: root })
-    manager.open({ workspacePath: root })
-    manager.open({ workspacePath: root })
+    const second = manager.open({ workspacePath: root })
 
     created[0].killError = new Error('kill failed')
     expect(manager.close({ sessionId: first.sessionId })).toEqual({ ok: true })
+    expect(created[0].killed).toBe(false)
     expect(created[1].killed).toBe(false)
-    expect(created[2].killed).toBe(false)
+    expect(() => manager.open({ workspacePath: root })).toThrow(TerminalSessionLimitError)
+
+    created[0].killError = null
+    expect(manager.close({ sessionId: first.sessionId })).toEqual({ ok: true })
+    expect(created[0].killed).toBe(true)
+
+    const third = manager.open({ workspacePath: root })
+    expect(third.sessionId).toBeTruthy()
 
     created[1].killError = new Error('kill failed again')
     expect(() => manager.disposeAll()).not.toThrow()
     expect(created[2].killed).toBe(true)
+    expect(created[1].killed).toBe(false)
+
+    manager.open({ workspacePath: root })
+    expect(() => manager.open({ workspacePath: root })).toThrow(TerminalSessionLimitError)
+
+    created[1].killError = null
+    expect(manager.close({ sessionId: second.sessionId })).toEqual({ ok: true })
+    expect(created[1].killed).toBe(true)
+    expect(manager.open({ workspacePath: root }).sessionId).toBeTruthy()
+  })
+
+  it('背压暂停期间新 open 的会话立即继承暂停状态', () => {
+    const { manager, root, created } = createManager()
+    manager.open({ workspacePath: root })
+    applyTerminalBackpressure(TERMINAL_OUTPUT_HIGH_WATER + 1, manager)
+    expect(created[0].paused).toBe(true)
+
+    manager.open({ workspacePath: root })
+    expect(created[1].paused).toBe(true)
+    expect(manager.isOutputPaused()).toBe(true)
   })
 
   it('多会话的输出合并定时器互不影响，关闭会话会清理自己的定时器', () => {

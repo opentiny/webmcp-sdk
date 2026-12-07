@@ -68,10 +68,13 @@ function clampDimension(value: unknown, fallback: number): number {
 
 export class TerminalSessionManager {
   private readonly sessions = new Map<string, ManagedTerminalSession>()
+  /** kill() 抛错后仍占并发名额，供 close 重试与上限核算 */
+  private readonly retainedSessions = new Map<string, ManagedTerminalSession>()
   private readonly send: (frame: TerminalNotificationFrame) => void
   private readonly spawnPty: TerminalPtySpawn
   private readonly coalesceMs: number
   private readonly maxSessions: number
+  private outputPaused = false
 
   constructor(options: TerminalSessionManagerOptions) {
     this.send = options.send
@@ -80,8 +83,12 @@ export class TerminalSessionManager {
     this.maxSessions = options.maxSessions ?? DEFAULT_MAX_TERMINAL_SESSIONS
   }
 
+  isOutputPaused(): boolean {
+    return this.outputPaused
+  }
+
   open(params: TerminalOpenParams = {}): { sessionId: string; cwd: string } {
-    if (this.sessions.size >= this.maxSessions) {
+    if (this.trackedSessionCount() >= this.maxSessions) {
       throw new TerminalSessionLimitError(
         `终端会话数量已达上限（最多 ${this.maxSessions} 个），请先关闭不再使用的终端会话`
       )
@@ -92,24 +99,39 @@ export class TerminalSessionManager {
 
     const id = randomUUID()
     const pty = this.spawnPty({ cwd, cols, rows })
+    if (this.outputPaused) {
+      try {
+        pty.pause()
+      } catch {
+        // 进程已退出
+      }
+    }
     const entry: ManagedTerminalSession = { id, pty, cwd, buffer: '', timer: null }
     this.sessions.set(id, entry)
 
     pty.onData((data) => this.pushOutput(id, data))
     pty.onExit((info) => {
-      if (!this.sessions.has(id)) return
-      this.flush(id)
-      this.clearTimer(entry)
-      this.sessions.delete(id)
-      this.send({
-        jsonrpc: '2.0',
-        method: TERMINAL_EVENTS.EXIT,
-        params: {
-          sessionId: id,
-          exitCode: info.exitCode,
-          signal: info.signal
-        }
-      })
+      const active = this.sessions.get(id)
+      if (active) {
+        this.flush(id)
+        this.clearTimer(active)
+        this.sessions.delete(id)
+        this.send({
+          jsonrpc: '2.0',
+          method: TERMINAL_EVENTS.EXIT,
+          params: {
+            sessionId: id,
+            exitCode: info.exitCode,
+            signal: info.signal
+          }
+        })
+        return
+      }
+      // 主动 close 失败后保留的会话：进程稍后自行退出时只释放名额，不再发 exit
+      if (this.retainedSessions.delete(id)) {
+        this.clearTimer(entry)
+        entry.buffer = ''
+      }
     })
     return { sessionId: id, cwd }
   }
@@ -137,25 +159,34 @@ export class TerminalSessionManager {
       this.disposeAll()
       return { ok: true }
     }
-    const target = this.sessions.get(params.sessionId)
-    if (!target) {
+    const active = this.sessions.get(params.sessionId)
+    if (active) {
+      this.terminateSession(active)
       return { ok: true }
     }
-    this.terminateSession(target)
+    const retained = this.retainedSessions.get(params.sessionId)
+    if (retained) {
+      this.retryRetainedSession(retained)
+      return { ok: true }
+    }
     return { ok: true }
   }
 
   disposeAll(): void {
-    const activeList = [...this.sessions.values()]
+    const activeList = [...this.sessions.values(), ...this.retainedSessions.values()]
     this.sessions.clear()
+    this.retainedSessions.clear()
     for (const entry of activeList) {
       this.clearTimer(entry)
       entry.buffer = ''
-      this.killSession(entry)
+      if (!this.killSession(entry)) {
+        this.retainedSessions.set(entry.id, entry)
+      }
     }
   }
 
   pauseOutput(): void {
+    this.outputPaused = true
     for (const session of this.sessions.values()) {
       try {
         session.pty.pause()
@@ -166,6 +197,7 @@ export class TerminalSessionManager {
   }
 
   resumeOutput(): void {
+    this.outputPaused = false
     for (const session of this.sessions.values()) {
       try {
         session.pty.resume()
@@ -173,6 +205,10 @@ export class TerminalSessionManager {
         // 进程已退出
       }
     }
+  }
+
+  private trackedSessionCount(): number {
+    return this.sessions.size + this.retainedSessions.size
   }
 
   private requireSession(sessionId?: string): ManagedTerminalSession {
@@ -190,14 +226,26 @@ export class TerminalSessionManager {
     this.sessions.delete(entry.id)
     this.clearTimer(entry)
     entry.buffer = ''
-    this.killSession(entry)
+    if (!this.killSession(entry)) {
+      this.retainedSessions.set(entry.id, entry)
+    }
   }
 
-  private killSession(entry: ManagedTerminalSession): void {
+  private retryRetainedSession(entry: ManagedTerminalSession): void {
+    this.clearTimer(entry)
+    entry.buffer = ''
+    if (this.killSession(entry)) {
+      this.retainedSessions.delete(entry.id)
+    }
+  }
+
+  private killSession(entry: ManagedTerminalSession): boolean {
     try {
       entry.pty.kill()
+      return true
     } catch {
-      // kill 为尽力而为；单个会话清理失败不应阻断其余会话
+      // kill 为尽力而为；失败时由调用方保留名额供重试
+      return false
     }
   }
 

@@ -38,6 +38,7 @@ export { PROTOCOL_VERSION, BRIDGE_ERROR_CODE }
 const WS_PORT = DEFAULT_WS_PORT
 const REQUEST_TIMEOUT_MS = 30_000
 const HANDSHAKE_TIMEOUT_MS = 5_000
+const TERMINAL_BACKPRESSURE_POLL_MS = 50
 const WS_OPEN = 1
 
 function isJsonRpcId(id: unknown): id is string | number | null {
@@ -178,6 +179,7 @@ export class ExtensionBridgeClient extends EventEmitter {
   private socketAuthStates = new Map<WebSocket, SocketAuthState>()
   private destroyed = false
   private terminalSessions: TerminalSessionManager | null = null
+  private terminalBackpressurePoll: ReturnType<typeof setInterval> | null = null
   private idCounter = 0
   private isClientMode = false
   private readonly explicitAuthToken?: string
@@ -541,6 +543,7 @@ export class ExtensionBridgeClient extends EventEmitter {
 
         if (socket === this.extensionSocket) {
           this.extensionSocket = null
+          this.clearTerminalBackpressurePoll()
           this.terminalSessions?.disposeAll()
           this.emit('disconnected')
           for (const [reqId, fwdInfo] of this.forwardedRequests.entries()) {
@@ -684,6 +687,7 @@ export class ExtensionBridgeClient extends EventEmitter {
 
     if (msg.clientType === 'extension') {
       if (this.extensionSocket && this.extensionSocket !== socket) {
+        this.clearTerminalBackpressurePoll()
         this.terminalSessions?.disposeAll()
         try {
           this.extensionSocket.close(WS_CLOSE_CODE.REPLACED, 'Replaced by new connection')
@@ -989,14 +993,38 @@ export class ExtensionBridgeClient extends EventEmitter {
     })
   }
 
+  private syncTerminalBackpressure(socket: WebSocket): void {
+    const sessions = this.terminalSessions
+    if (!sessions || socket.readyState !== WS_OPEN) return
+    applyTerminalBackpressure(socket.bufferedAmount ?? 0, sessions)
+    if (sessions.isOutputPaused()) this.ensureTerminalBackpressurePoll(socket)
+    else this.clearTerminalBackpressurePoll()
+  }
+
+  private ensureTerminalBackpressurePoll(socket: WebSocket): void {
+    if (this.terminalBackpressurePoll) return
+    this.terminalBackpressurePoll = setInterval(() => {
+      if (this.destroyed || this.extensionSocket !== socket || socket.readyState !== WS_OPEN || !this.terminalSessions) {
+        this.clearTerminalBackpressurePoll()
+        return
+      }
+      this.syncTerminalBackpressure(socket)
+    }, TERMINAL_BACKPRESSURE_POLL_MS)
+  }
+
+  private clearTerminalBackpressurePoll(): void {
+    if (!this.terminalBackpressurePoll) return
+    clearInterval(this.terminalBackpressurePoll)
+    this.terminalBackpressurePoll = null
+  }
+
   private getTerminalSessions(): TerminalSessionManager {
     if (!this.terminalSessions) {
       this.terminalSessions = new TerminalSessionManager({
         send: (frame) => {
           const socket = this.extensionSocket
           if (!socket || socket.readyState !== WS_OPEN) return
-          const sessions = this.terminalSessions
-          if (sessions) applyTerminalBackpressure(socket.bufferedAmount ?? 0, sessions)
+          this.syncTerminalBackpressure(socket)
           let payload: string
           try {
             payload = JSON.stringify(frame)
@@ -1006,7 +1034,7 @@ export class ExtensionBridgeClient extends EventEmitter {
           try {
             socket.send(payload, () => {
               if (this.terminalSessions && socket.readyState === WS_OPEN) {
-                applyTerminalBackpressure(socket.bufferedAmount ?? 0, this.terminalSessions)
+                this.syncTerminalBackpressure(socket)
               }
             })
           } catch {
@@ -1021,6 +1049,7 @@ export class ExtensionBridgeClient extends EventEmitter {
   /** 销毁服务，断开所有连接 */
   destroy(): void {
     this.destroyed = true
+    this.clearTerminalBackpressurePoll()
     this.terminalSessions?.disposeAll()
     this._rejectAllPending('ExtensionBridgeClient 已销毁')
     this.forwardedRequests.clear()
