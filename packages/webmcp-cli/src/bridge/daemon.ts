@@ -183,8 +183,8 @@ export async function ensureBridgeDaemon(
       throw new Error(
         `本地 127.0.0.1:${port} 已有桥接服务在运行，但 Token 不匹配（${probe.error || 'HMAC 认证失败'}）。\n` +
           `为避免中断正在运行中的扩展连接或本机终端会话，已阻止自动重启。\n` +
-          `请同步当前客户端的 ROBOT_WXT_BRIDGE_TOKEN（或移除该环境变量以复用 ~/.robot-wxt/bridge-token），` +
-          `若确认要切换 Token，请显式执行: webmcp-cli --mode wxt token set <token>`
+          `请修正或移除显式传入的 --token 参数，并同步当前客户端的 ROBOT_WXT_BRIDGE_TOKEN（或移除该环境变量以复用 ~/.robot-wxt/bridge-token），` +
+          `若确认要切换 Token，请显式执行: webmcp-cli --mode wxt token set <token> --ws-port ${port}`
       )
     }
     if (!options.silent) {

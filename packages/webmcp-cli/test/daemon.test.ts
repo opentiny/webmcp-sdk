@@ -283,7 +283,11 @@ describe('daemon unit tests', () => {
 
     await expect(
       ensureBridgeDaemon({ port: testPort, token: staleToken, silent: true })
-    ).rejects.toThrow(/Token 不匹配/)
+    ).rejects.toThrow(
+      new RegExp(
+        `Token 不匹配[\\s\\S]*--token[\\s\\S]*ROBOT_WXT_BRIDGE_TOKEN[\\s\\S]*~/.robot-wxt/bridge-token[\\s\\S]*webmcp-cli --mode wxt token set <token> --ws-port ${testPort}`
+      )
+    )
 
     // 原服务必须仍在运行且继续接受原 Token 认证
     const afterProbe = await probeServerReady(testPort, serverToken, 800)
