@@ -463,7 +463,7 @@ async function handleWxtMode(args: string[]): Promise<void> {
       console.log('✅ Token 已成功保存至 ~/.robot-wxt/bridge-token')
       const { stopBridgeDaemon, ensureBridgeDaemon } = await import('./bridge/daemon.js')
       await stopBridgeDaemon(wsPort)
-      await ensureBridgeDaemon({ token: tokenToSet, port: wsPort })
+      await ensureBridgeDaemon({ token: tokenToSet, port: wsPort, restartOnAuthMismatch: true })
       console.log('💡 后续所有 CLI 命令与 MCP 工具均将自动使用此凭据，无需重复输入。')
       return
     }

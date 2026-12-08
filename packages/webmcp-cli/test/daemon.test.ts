@@ -2,7 +2,14 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { ExtensionBridgeClient } from '../src/bridge/bridge-client.js'
-import { probeServerReady, isProcessAlive, findPidByPort, stopBridgeDaemon, getDaemonPidFile } from '../src/bridge/daemon.js'
+import {
+  ensureBridgeDaemon,
+  probeServerReady,
+  isProcessAlive,
+  findPidByPort,
+  stopBridgeDaemon,
+  getDaemonPidFile
+} from '../src/bridge/daemon.js'
 
 describe('daemon unit tests', () => {
   let serverClient: ExtensionBridgeClient | null = null
@@ -259,5 +266,28 @@ describe('daemon unit tests', () => {
         fs.unlinkSync(customPidFile)
       }
     }
+  })
+
+  it('当已有桥接服务在运行且客户端携带不匹配 Token 时，ensureBridgeDaemon 默认直接报错而不得强杀或替换现有服务', async () => {
+    const testPort = 19885
+    const serverToken = 'active-daemon-token-1111111111111111'
+    const staleToken = 'stale-mcp-token-22222222222222222222'
+
+    serverClient = new ExtensionBridgeClient(testPort, serverToken)
+    serverClient.connect()
+    await new Promise((r) => setTimeout(r, 50))
+
+    const beforeProbe = await probeServerReady(testPort, serverToken, 800)
+    expect(beforeProbe.running).toBe(true)
+    expect(beforeProbe.authed).toBe(true)
+
+    await expect(
+      ensureBridgeDaemon({ port: testPort, token: staleToken, silent: true })
+    ).rejects.toThrow(/Token 不匹配/)
+
+    // 原服务必须仍在运行且继续接受原 Token 认证
+    const afterProbe = await probeServerReady(testPort, serverToken, 800)
+    expect(afterProbe.running).toBe(true)
+    expect(afterProbe.authed).toBe(true)
   })
 })
