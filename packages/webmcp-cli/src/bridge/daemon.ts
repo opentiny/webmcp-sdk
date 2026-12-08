@@ -157,11 +157,19 @@ export function isDaemonProcessAlive(port: number = WS_PORT): boolean {
 
 /** 确保 18999 桥接后台服务在运行，若未运行则自动拉起常驻守护进程 */
 export async function ensureBridgeDaemon(
-  options: { port?: number; token?: string; timeoutMs?: number; silent?: boolean } = {}
+  options: {
+    port?: number
+    token?: string
+    timeoutMs?: number
+    silent?: boolean
+    /** 检测到端口已有桥接服务但 Token 不匹配时是否允许自动重启；默认 false，避免携带过期 Token 的客户端误杀正在运行的守护进程 */
+    restartOnAuthMismatch?: boolean
+  } = {}
 ): Promise<{ newlyStarted: boolean }> {
   const port = options.port ?? WS_PORT
   const token = options.token ?? resolveOrCreateAuthToken()
   const timeoutMs = options.timeoutMs ?? 6000
+  const restartOnAuthMismatch = options.restartOnAuthMismatch ?? false
 
   // 1. 先探测是否已有服务
   const probe = await probeServerReady(port, token, 800)
@@ -171,6 +179,14 @@ export async function ensureBridgeDaemon(
   }
 
   if (probe.running && !probe.authed) {
+    if (!restartOnAuthMismatch) {
+      throw new Error(
+        `本地 127.0.0.1:${port} 已有桥接服务在运行，但 Token 不匹配（${probe.error || 'HMAC 认证失败'}）。\n` +
+          `为避免中断正在运行中的扩展连接或本机终端会话，已阻止自动重启。\n` +
+          `请修正或移除显式传入的 --token 参数，并同步当前客户端的 ROBOT_WXT_BRIDGE_TOKEN（或移除该环境变量以复用 ~/.robot-wxt/bridge-token），` +
+          `若确认要切换 Token，请显式执行: webmcp-cli --mode wxt token set <token> --ws-port ${port}`
+      )
+    }
     if (!options.silent) {
       console.log(
         `\x1b[33m[webmcp-cli]\x1b[0m 🔄 检测到后台桥接服务 Token 不匹配，正在验证旧守护进程归属并尝试自动重启...`
