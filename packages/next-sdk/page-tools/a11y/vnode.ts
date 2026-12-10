@@ -22,6 +22,7 @@ import {
   listSelectableOptions,
 } from './utils'
 import { scrollContainerToken } from '../utils/scroll'
+import { getFrameDocument, frameSourceToken } from './frame'
 import {
   buildSensitiveTreeContext,
   isNameSourceTainted,
@@ -81,13 +82,25 @@ export function buildVNode(
   sensitiveCtx ??= buildSensitiveTreeContext(el)
 
   const sensitive = isSensitiveField(el)
-  const { role, tokens, name: ruleName } = resolveA11yInfo(el, config)
+  const isFrame = el.tagName === 'IFRAME'
+  const info = resolveA11yInfo(el, config)
+  const { tokens, name: ruleName } = info
+  const role = isFrame && info.role === 'generic' ? 'iframe' : info.role
+  // iframe 的 title 是它的名称（不是 tooltip），作为声明名保留，子文档有可交互元素时也不清空
   const declaredName =
-    (typeof ruleName === 'string' && ruleName.trim()) || getOwnDeclaredName(el as HTMLElement, sensitiveCtx) || ''
+    (typeof ruleName === 'string' && ruleName.trim()) ||
+    getOwnDeclaredName(el as HTMLElement, sensitiveCtx) ||
+    (isFrame ? (el.getAttribute('title') ?? '').trim() : '') ||
+    ''
+  if (isFrame) {
+    const sourceToken = frameSourceToken(el)
+    if (sourceToken) tokens.push(sourceToken)
+    if (!getFrameDocument(el)) tokens.push('cross-origin')
+  }
 
   // Tooltip / 帮助提示文本检测：提取 title、aria-describedby、框架级 tooltip 内容
   // 非交互元素也可能有 tooltip，需分配 ref 使 AI 能 hover 触发动态 tip
-  const tooltipText = extractTooltipText(el)
+  const tooltipText = isFrame ? '' : extractTooltipText(el)
   if (tooltipText) {
     tokens.push(`tooltip="${tooltipText}"`)
   }
@@ -201,7 +214,8 @@ export function buildVNode(
 
   const isDisabled = tokens.includes('disabled')
 
-  const interactive =
+  // iframe 本身不可操作（默认可聚焦），只输出其中的内容
+  const interactive = !isFrame && (
     (!isDisabled && isMeaningfullyInteractive) ||
     isWhitelisted ||
     isLabelFor ||
@@ -221,6 +235,7 @@ export function buildVNode(
     // 不分配编号时，它们会被折叠进触发器那一行，Agent 无法点击。
     // 要求 computed cursor 为 pointer，普通正文列表不分配编号
     (!isDisabled && role === 'listitem' && isVisuallyClickable && name.trim() !== '')
+  )
 
   let ref: number | undefined
   if (interactive) {
@@ -421,7 +436,7 @@ function isKept(vnode: VNode): boolean {
 
 /** 子节点自身不单独成行，且子树没有需要单独成行的子孙 → 纯静态分支（可上提文案） */
 function isStaticBranch(vnode: VNode): boolean {
-  return !isKept(vnode) && !hasInteractiveDescendant(vnode)
+  return !isKept(vnode) && !isFrameVNode(vnode) && !hasInteractiveDescendant(vnode)
 }
 
 /**
@@ -577,7 +592,15 @@ export function hasValue(vnode: VNode): boolean {
  * 用于判断父节点是否可以安全省略其子节点输出。
  */
 function hasInteractiveDescendant(vnode: VNode): boolean {
-  return vnode.children.some(c => isKept(c) || hasInteractiveDescendant(c))
+  return vnode.children.some(c => isKept(c) || isFrameVNode(c) || hasInteractiveDescendant(c))
+}
+
+/**
+ * iframe 是文档边界：祖先的内容汇总（innerText）读不到其中的文字。
+ * 按交互分支处理，祖先不折叠、不上提、不省略它，iframe 行下单独输出子文档内容。
+ */
+function isFrameVNode(vnode: VNode): boolean {
+  return vnode.el.tagName === 'IFRAME'
 }
 
 const isScrollContainerVNode = (v: VNode) => v.tokens.some((t) => t.startsWith('scrollable='))
@@ -589,7 +612,8 @@ const isScrollContainerVNode = (v: VNode) => v.tokens.some((t) => t.startsWith('
 function findSingleKeptDescendant(vnode: VNode): VNode | null {
   const refs: VNode[] = []
   const collect = (v: VNode) => {
-    if (isKept(v)) refs.push(v)
+    // iframe 计入：合并输出会丢弃其余子节点，含 iframe 的子树不能合并
+    if (isKept(v) || isFrameVNode(v)) refs.push(v)
     if (refs.length > 1) return  // 超过一个就提前退出
     v.children.forEach(collect)
   }
@@ -654,6 +678,11 @@ export function serializeVNode(
     if (ref === undefined) return ''
     emittedRefs?.add(ref)
     return ` #${ref}`
+  }
+
+  if (isFrameVNode(vnode)) {
+    const line = `${indent}- ${vnode.role}${formatEmittedRef(vnode.ref)}${tokenStr}${formatNameAttr(vnode.name.trim())}`
+    return [line, ...vnode.children.flatMap(c => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx))]
   }
 
   // 空 landmark 壳：仅有声明名、无交互、无有价值子节点、无直接文本 → 整段省略

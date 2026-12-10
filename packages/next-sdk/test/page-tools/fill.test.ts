@@ -157,3 +157,22 @@ describe('handleFill - 禁用的输入框', () => {
     expect(el.value).toBe('已锁定')
   })
 })
+
+describe('handleFill - 同源 iframe 内的输入框', () => {
+  it('复现：iframe 内的 input 属于另一个 realm，instanceof 判断失败，不补发 change；步骤 fill；期望只在 change 时写回的表单拿到新值', async () => {
+    const frame = document.createElement('iframe')
+    document.body.append(frame)
+    const frameDoc = frame.contentDocument!
+    // iframe 是另一个 realm，beforeEach 补的 scrollIntoView 不在它的原型链上
+    ;(frame.contentWindow as unknown as typeof window).Element.prototype.scrollIntoView = () => {}
+    frameDoc.elementFromPoint = () => null
+    const input = frameDoc.createElement('input')
+    frameDoc.body.append(input)
+    let committed = ''
+    input.addEventListener('change', () => (committed = input.value))
+
+    await handleFill({ index: 0, text: '杭州某某科技有限公司' }, contextFor(input))
+
+    expect(committed).toBe('杭州某某科技有限公司')
+  })
+})

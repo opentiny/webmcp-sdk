@@ -1,6 +1,7 @@
 import { Motion } from 'ai-motion'
 
 import { isPageDark } from './checkDarkMode'
+import { frameOffset } from '../a11y/frame'
 
 const injectStyles = `
 .webmcp-page-agent-cursor {
@@ -357,7 +358,9 @@ export class SimulatorMask extends EventTarget {
 
     this.wrapper.querySelector('.webmcp-page-agent-border')?.remove()
 
-    const rect = targetElement.getBoundingClientRect()
+    const frame = frameOffset(targetElement)
+    const elRect = targetElement.getBoundingClientRect()
+    const rect = { left: elRect.left + frame.x, top: elRect.top + frame.y, width: elRect.width, height: elRect.height }
     const gap = 2
     const borderWidth = 2
     const offset = gap + borderWidth
