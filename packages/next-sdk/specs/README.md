@@ -20,6 +20,7 @@
 
 | Spec                                                                                      | 说明                                                                                                        |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [`REQ-20261210-insecure-context-bypass`](./REQ-20261210-insecure-context-bypass/) | 非安全上下文（纯 HTTP）无条件注入 JS polyfill：初始化窗口内影子化 `isSecureContext`，结束后恢复；成功后 warn 明文风险 |
 | [`REQ-20261126-action-request-settle`](./REQ-20261126-action-request-settle/) | `click` / `fill` / `select` / `scroll` 后等待动作期间发起的 `fetch` / XHR 完成（最多 2 秒）再返回状态；超时时在结果中列出未完成的请求 |
 | [`REQ-20261201-mask-lazy-mount`](./REQ-20261201-mask-lazy-mount/)                         | SimulatorMask 首次 `show()` 才注入样式 / 插入 wrapper / 创建 Motion；注册不改动页面 DOM                       |
 | [`REQ-20261128-page-agent-tool-description`](./REQ-20261128-page-agent-tool-description/) | 工具说明拆为工具契约与自主 Agent 规则；注册选项 `promptMode` / `description`；修正与工具行为不符的条款      |

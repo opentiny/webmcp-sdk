@@ -317,3 +317,97 @@ describe('initializeBuiltinWebMCP forcePolyfill', () => {
     }
   })
 })
+
+describe('initializeBuiltinWebMCP 非安全上下文（isSecureContext === false）', () => {
+  type InsecureHost = typeof globalThis & { isSecureContext?: boolean }
+
+  function shadowInsecureContext(): PropertyDescriptor | undefined {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'isSecureContext')
+    Object.defineProperty(globalThis, 'isSecureContext', {
+      configurable: true,
+      enumerable: true,
+      get: () => false
+    })
+    return previous
+  }
+
+  function restoreIsSecureContext(previous: PropertyDescriptor | undefined) {
+    try {
+      if (previous) Object.defineProperty(globalThis, 'isSecureContext', previous)
+      else Reflect.deleteProperty(globalThis as InsecureHost, 'isSecureContext')
+    } catch {
+      /* ignore */
+    }
+  }
+
+  it('复现：纯 HTTP 站点 isSecureContext === false 时 polyfill 入口直接 return 无法注入 —— 前置 globalThis.isSecureContext === false；步骤无参 initializeBuiltinWebMCP()；期望注入 JS polyfill 且 registerTool/getTools 可用，调用后 isSecureContext 恢复 false', async () => {
+    const previous = shadowInsecureContext()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    try {
+      initializeBuiltinWebMCP()
+
+      // 影子化只覆盖初始化窗口，返回后必须恢复真实值
+      expect((globalThis as InsecureHost).isSecureContext).toBe(false)
+
+      const ctx = (document as Document & ModelContextHost).modelContext as {
+        [key: string]: unknown
+        registerTool: (tool: Record<string, unknown>) => Promise<unknown>
+        getTools: () => Promise<Array<{ name: string }>>
+      }
+      expect(ctx).toBeTruthy()
+      expect(ctx[POLYFILL_MARKER]).toBe(true)
+
+      const toolName = `probe-insecure-context-${Date.now()}`
+      await expect(
+        ctx.registerTool({
+          name: toolName,
+          description: 'probe insecure context bypass',
+          inputSchema: { type: 'object', properties: {} },
+          execute: async () => ({ ok: true })
+        })
+      ).resolves.toBeUndefined()
+
+      const tools = await ctx.getTools()
+      expect(tools.some((tool) => tool.name === toolName)).toBe(true)
+      expect((globalThis as InsecureHost).isSecureContext).toBe(false)
+    } finally {
+      warnSpy.mockRestore()
+      restoreIsSecureContext(previous)
+    }
+  })
+
+  it('复现：forcePolyfill: false 路径同样受 isSecureContext 入口检查影响 —— 前置 globalThis.isSecureContext === false 且无 native；步骤 initializeBuiltinWebMCP({ forcePolyfill: false })；期望仍注入 JS polyfill', () => {
+    const previous = shadowInsecureContext()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    try {
+      initializeBuiltinWebMCP({ forcePolyfill: false })
+
+      const ctx = (document as Document & ModelContextHost).modelContext as Record<string, unknown>
+      expect(ctx).toBeTruthy()
+      expect(ctx[POLYFILL_MARKER]).toBe(true)
+      expect((globalThis as InsecureHost).isSecureContext).toBe(false)
+    } finally {
+      warnSpy.mockRestore()
+      restoreIsSecureContext(previous)
+    }
+  })
+
+  it('复现：非安全上下文注入成功须提示明文风险 —— 前置 globalThis.isSecureContext === false；步骤 initializeBuiltinWebMCP()；期望 console.warn 恰好一次包含「非安全上下文」的风险提示', () => {
+    const previous = shadowInsecureContext()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    try {
+      initializeBuiltinWebMCP()
+
+      const riskWarns = warnSpy.mock.calls.filter(
+        (args) => typeof args[0] === 'string' && args[0].includes('非安全上下文')
+      )
+      expect(riskWarns).toHaveLength(1)
+    } finally {
+      warnSpy.mockRestore()
+      restoreIsSecureContext(previous)
+    }
+  })
+})

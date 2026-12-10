@@ -77,7 +77,7 @@ flowchart TD
 
 - **Chrome 内置 Agent 看不到页内工具**：工具只在 JS polyfill 注册表。对本 SDK / remoter 链路是预期。
 - **已捕获的 native 引用**：须在入口最先调用本函数。
-- **5.x `isSecureContext === false` 时 polyfill 直接 return**：非安全上下文本来也不该走 WebMCP。
+- **5.x `isSecureContext === false` 时 polyfill 入口直接 return**：该默认行为已由 [`REQ-20261210-insecure-context-bypass`](../REQ-20261210-insecure-context-bypass/) 变更——SDK 现在在初始化调用窗口内临时影子化 `isSecureContext`，非安全上下文（纯 HTTP）也注入 JS polyfill，成功后 `console.warn` 明文风险。
 - **`registerTool` Promise**：5.1.0 校验失败会 reject。`registerPageAgentTool` 已 `.catch`；其它调用方须自行 `await` 或 `.catch`，否则可能出现未处理 rejection。
 - **不可配置 native 原型属性**：删不掉则实例影子化为 `undefined` 并 warn，避免调用 native `getTools`。
 
