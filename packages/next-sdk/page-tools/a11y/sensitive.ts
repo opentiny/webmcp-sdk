@@ -5,6 +5,7 @@
  */
 
 import { isHidden } from './visibility'
+import { getFrameDocument } from './frame'
 
 export const REDACTED_VALUE = '[已脱敏]'
 
@@ -88,6 +89,9 @@ function walkDeep(root: Element | ShadowRoot, selector: string, out: Element[]):
   while (cur) {
     const sr = (cur as Element).shadowRoot
     if (sr) walkDeep(sr, selector, out)
+    // 同源 iframe 的内容也进入快照，其中的敏感控件同样要扫描
+    const frameRoot = getFrameDocument(cur as Element)?.documentElement
+    if (frameRoot) walkDeep(frameRoot, selector, out)
     cur = walker.nextNode()
   }
 }

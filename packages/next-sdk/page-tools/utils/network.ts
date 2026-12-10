@@ -1,5 +1,6 @@
 import { withStateFields } from '../context'
 import { waitForDomSettled } from './dom'
+import { displayUrl } from './url'
 
 interface TrackedRequest {
   method: string
@@ -238,21 +239,6 @@ function installRequestTracker() {
       }
     }
   }
-}
-
-/**
- * 请求地址不会显示在页面上，且查询串、hash 与用户信息常包含 token 或签名，不能发给模型：
- * 同源请求只保留路径，跨域请求保留 origin + 路径
- */
-function displayUrl(url: string): string {
-  let shown: string
-  try {
-    const parsed = new URL(url, location.href)
-    shown = parsed.origin === location.origin ? parsed.pathname : parsed.origin + parsed.pathname
-  } catch {
-    shown = url.split(/[?#]/)[0]
-  }
-  return shown.length > 80 ? `${shown.slice(0, 77)}...` : shown
 }
 
 const LOADING_INDICATOR_SELECTOR = '[aria-busy="true"], [role="progressbar"]'

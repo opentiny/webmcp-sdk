@@ -191,3 +191,18 @@ describe('handleSelect - 选项匹配与失败提示', () => {
     expect(events).toEqual(['input', 'change'])
   })
 })
+
+describe('handleSelect - 同源 iframe 内的下拉框', () => {
+  it('复现：iframe 内的 <select> 属于另一个 realm，instanceof 判断失败后报错；步骤 select；期望选中对应选项', async () => {
+    const frame = document.createElement('iframe')
+    document.body.append(frame)
+    const select = frame.contentDocument!.createElement('select')
+    select.innerHTML = '<option>华北</option><option>华南</option>'
+    frame.contentDocument!.body.append(select)
+
+    const res = await handleSelect({ index: 0, text: '华南' }, contextFor(select))
+
+    expect(res).not.toHaveProperty('isError', true)
+    expect(select.value).toBe('华南')
+  })
+})

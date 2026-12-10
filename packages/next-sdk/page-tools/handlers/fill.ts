@@ -3,6 +3,10 @@ import { dispatchComposedEvents, isDisabledControl, isInShadowDom } from '../uti
 import { beginAction, withSettleNote } from '../utils/network'
 import { REF_ACTION_LABELS, type ActionContext } from '../context'
 
+// 按 tagName 判断：同源 iframe 内的元素属于另一个 realm，instanceof HTMLInputElement 为 false
+const isInput = (el: Element): el is HTMLInputElement => el.tagName === 'INPUT'
+const isTextArea = (el: Element): el is HTMLTextAreaElement => el.tagName === 'TEXTAREA'
+
 export async function handleFill(args: any, ctx: ActionContext) {
   const mode = args.responseMode ?? 'diff'
   if (args.index === undefined || typeof args.text !== 'string')
@@ -12,7 +16,7 @@ export async function handleFill(args: any, ctx: ActionContext) {
   const el = resolved.el
 
   let targetEl = el
-  if (!(targetEl instanceof HTMLInputElement) && !(targetEl instanceof HTMLTextAreaElement)) {
+  if (!isInput(targetEl) && !isTextArea(targetEl)) {
     // querySelector 不穿透 shadow boundary，对 shadow host 补查其 shadowRoot
     const innerInput =
       el.querySelector('input, textarea') ?? (el.shadowRoot?.querySelector('input, textarea') as HTMLElement | null)
@@ -28,14 +32,14 @@ export async function handleFill(args: any, ctx: ActionContext) {
   }
 
   const action = beginAction()
-  if (targetEl instanceof HTMLInputElement && targetEl.readOnly) {
+  if (isInput(targetEl) && targetEl.readOnly) {
     targetEl.value = args.text
     // composed:true 确保事件穿透 shadow boundary，事件委托框架可捕获
     dispatchComposedEvents(targetEl, 'input', 'change', 'blur')
   } else {
     // 优先尝试标准方式（支持 contenteditable、普通 input/textarea）
     let fillSuccess = false
-    const isTextField = targetEl instanceof HTMLInputElement || targetEl instanceof HTMLTextAreaElement
+    const isTextField = isInput(targetEl) || isTextArea(targetEl)
     try {
       await inputTextElement(targetEl, args.text)
       fillSuccess = true
@@ -49,11 +53,11 @@ export async function handleFill(args: any, ctx: ActionContext) {
     } catch (fillErr) {
       // inputTextElement 失败时（如 Angular/React 组件包装的密码框），
       // 降级使用原生 input value 描述符触发框架变更检测
-      const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
-        (targetEl instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement).prototype,
-        'value'
-      )?.set
-      if (nativeInputValueSetter && (targetEl instanceof HTMLInputElement || targetEl instanceof HTMLTextAreaElement)) {
+      // 取元素自身 realm 的原型上的 setter
+      const nativeInputValueSetter = isTextField
+        ? Object.getOwnPropertyDescriptor(Object.getPrototypeOf(targetEl), 'value')?.set
+        : undefined
+      if (nativeInputValueSetter && isTextField) {
         nativeInputValueSetter.call(targetEl, args.text)
         // 发送完整事件序列，触发 Angular ngModel / React 合成事件的变更检测
         targetEl.dispatchEvent(new Event('focus', { bubbles: true, composed: true }))

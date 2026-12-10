@@ -23,6 +23,7 @@
 | [`REQ-20261210-insecure-context-bypass`](./REQ-20261210-insecure-context-bypass/) | 非安全上下文（纯 HTTP）无条件注入 JS polyfill：初始化窗口内影子化 `isSecureContext`，结束后恢复；成功后 warn 明文风险 |
 | [`REQ-20261210-hidden-child-row-text`](./REQ-20261210-hidden-child-row-text/) | `browserState` 中子元素全部隐藏、自身无名称的元素（如 `:hover` 才显示按钮的行）输出可见文字，不再整行丢失 |
 | [`REQ-20261210-dropdown-options`](./REQ-20261210-dropdown-options/) | `browserState` 在原生下拉框行下列出选项，自定义下拉的选项分配 `#N`，折叠子树不丢字；`select` 按选项文字或 `value` 匹配，失败时列出可选项 |
+| [`REQ-20261210-same-origin-iframe`](./REQ-20261210-same-origin-iframe/) | `browserState` 进入同源 iframe 输出其内容并分配编号，跨源 iframe 标 `cross-origin`；`fill` / `select` 支持 iframe 内控件，敏感控件同样脱敏 |
 | [`REQ-20261126-action-request-settle`](./REQ-20261126-action-request-settle/) | `click` / `fill` / `select` / `scroll` 后等待动作期间发起的 `fetch` / XHR 完成（最多 2 秒）再返回状态；超时时在结果中列出未完成的请求 |
 | [`REQ-20261201-mask-lazy-mount`](./REQ-20261201-mask-lazy-mount/)                         | SimulatorMask 首次 `show()` 才注入样式 / 插入 wrapper / 创建 Motion；注册不改动页面 DOM                       |
 | [`REQ-20261128-page-agent-tool-description`](./REQ-20261128-page-agent-tool-description/) | 工具说明拆为工具契约与自主 Agent 规则；注册选项 `promptMode` / `description`；修正与工具行为不符的条款      |
