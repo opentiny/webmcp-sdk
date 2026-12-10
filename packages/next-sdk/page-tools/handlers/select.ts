@@ -1,5 +1,5 @@
-import { selectOptionElement } from '@page-agent/page-controller'
-import { dispatchComposedEvents, isDisabledControl, isInShadowDom } from '../utils/dom'
+import { isDisabledControl, isInShadowDom } from '../utils/dom'
+import { optionLabel } from '../a11y/utils'
 import { beginAction, withSettleNote } from '../utils/network'
 import { REF_ACTION_LABELS, type ActionContext } from '../context'
 
@@ -31,13 +31,53 @@ export async function handleSelect(args: any, ctx: ActionContext) {
     return ctx.actionError(`${REF_ACTION_LABELS.select}结果: ${subject} 已禁用，不能选择`)
   }
 
-  const action = beginAction()
-  await selectOptionElement(targetSelect, args.text)
-  // shadow DOM 内元素：补发 composed:true 的 change 事件
-  if (isInShadowDom(targetSelect)) {
-    dispatchComposedEvents(targetSelect, 'change')
+  const match = matchOption(targetSelect, args.text)
+  if ('error' in match) {
+    return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 元素 ${args.index} ${match.error}`)
   }
+  if (match.option.disabled || match.option.parentElement?.matches('optgroup[disabled]')) {
+    return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 元素 ${args.index} 的选项「${optionLabel(match.option)}」已禁用，不能选择`)
+  }
+
+  const action = beginAction()
+  match.option.selected = true
+  // 与用户操作一致：input 为 composed，change 只在 shadow DOM 内需要穿透到宿主外的监听者时设为 composed
+  targetSelect.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+  targetSelect.dispatchEvent(new Event('change', { bubbles: true, composed: isInShadowDom(targetSelect) }))
   // 等待动作期间发起的请求完成、框架异步插入的内容稳定后再采集状态
   const settleNote = await action.settle()
   return withSettleNote(await ctx.buildBrowserStateResponse(mode), settleNote)
+}
+
+const MAX_LISTED_OPTIONS = 50
+
+function describeOptions(options: HTMLOptionElement[]): string {
+  const shown = options.slice(0, MAX_LISTED_OPTIONS).map((o) => {
+    const label = optionLabel(o)
+    return o.value === label ? label : `${label}（value=${o.value}）`
+  })
+  const more = options.length > MAX_LISTED_OPTIONS ? `…共 ${options.length} 个` : ''
+  return shown.join('、') + more
+}
+
+/**
+ * 按选项文字（空白折叠）→ value → 不区分大小写的选项文字依次匹配。
+ * 快照列出的是选项文字，所以文字优先；文字与另一个选项的 value 相同时不会误选。
+ */
+function matchOption(select: HTMLSelectElement, text: string): { option: HTMLOptionElement } | { error: string } {
+  const options = Array.from(select.options)
+  const wanted = text.replace(/\s+/g, ' ').trim()
+  const passes: Array<(o: HTMLOptionElement) => boolean> = [
+    (o) => optionLabel(o) === wanted,
+    (o) => o.value === text,
+    (o) => optionLabel(o).toLowerCase() === wanted.toLowerCase(),
+  ]
+  for (const pass of passes) {
+    const matched = options.filter(pass)
+    if (matched.length === 1) return { option: matched[0] }
+    if (matched.length > 1) {
+      return { error: `中有 ${matched.length} 个选项与「${text}」匹配，请改用 value 指定：${describeOptions(matched)}` }
+    }
+  }
+  return { error: `中没有与「${text}」匹配的选项。可选项：${describeOptions(options)}` }
 }

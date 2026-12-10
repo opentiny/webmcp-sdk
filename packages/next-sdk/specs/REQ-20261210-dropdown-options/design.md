@@ -1,0 +1,42 @@
+# Design：下拉选项进入快照，select 按文字或 value 匹配
+
+## 方案概述
+
+**原生选项**：`buildVNode` 遇到 `<select>` 不再递归 `<option>` / `<optgroup>` 子元素，改为读 `select.options`，过滤 `hidden` 选项，把 `{ label, selected, disabled }` 写入 `VNode.selectOptions`。敏感下拉框不收集。`serializeVNode` 先按原规则输出下拉框行，再在下一级插入选项行。选项行不分配 ref，`select` 动作仍用下拉框的编号。
+
+选项文字由 `a11y/utils.ts` 的 `optionLabel` 计算（`label` 属性优先，空白折叠），快照和 `select` 匹配共用，保证 Agent 照抄快照里的文字能匹配上。
+
+**自定义选项**：`INTERACTIVE_ROLES` 加入 `option`。`listitem` 在未禁用、computed `cursor` 为 `pointer`（`isVisuallyClickable`，含继承）且有名称时分配 ref。`hasOwnPointerCursor` 排除了继承的手势，不能覆盖手势设在触发器上的下拉选项，所以单独为 `listitem` 放宽。
+
+**规则 1 不丢字**：规则 1 输出折叠行后，再输出 `getStaticDisplayText` 非空且 `canOmitStaticChild` 判定未被行名称覆盖的子节点。名称覆盖全部子节点时输出不变。
+
+**select 匹配**：`handlers/select.ts` 不再调用 `@page-agent/page-controller` 的 `selectOptionElement`，自行匹配并设置 `option.selected`，然后派发 `input`（`composed: true`）和 `change`（shadow DOM 内为 `composed`）。三轮匹配依次为选项文字、`value`、不区分大小写的选项文字；快照里给出的是选项文字，所以文字优先。
+
+## 涉及模块 / 文件
+
+| 路径                                                                  | 职责                                                                  |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `packages/next-sdk/page-tools/a11y/types.ts`                          | `VNode.selectOptions`、`SelectOptionInfo`                             |
+| `packages/next-sdk/page-tools/a11y/utils.ts`                          | `optionLabel`                                                         |
+| `packages/next-sdk/page-tools/a11y/vnode.ts`                          | 收集与序列化选项、`option` / `listitem` 编号、规则 1 输出未覆盖子节点 |
+| `packages/next-sdk/page-tools/handlers/select.ts`                     | 选项匹配、错误信息、事件派发                                          |
+| `packages/next-sdk/page-tools/page-agent-prompt.md`、`schema.ts`      | 工具说明                                                              |
+| `docs/webmcp-sdk/page-agent-tool.md`、`docs/webmcp-cli/webmcp-cli.md` | 用户文档                                                              |
+
+## 依赖变更
+
+无。`handlers/select.ts` 不再使用 `@page-agent/page-controller` 的 `selectOptionElement`，该包的其他导出照常使用。
+
+## API / 行为变更
+
+| 符号或行为            | 变更类型 | 说明                                                                                               |
+| --------------------- | -------- | -------------------------------------------------------------------------------------------------- |
+| `browserState` 快照   | 修改     | 原生下拉框下列出选项；`option` 与带手势的 `listitem` 分配编号；规则 1 折叠时输出未覆盖的静态子节点 |
+| `select` 动作         | 修改     | 匹配顺序改为文字 → `value` → 不区分大小写的文字；失败时返回带候选的错误；禁用选项返回错误          |
+| `VNode.selectOptions` | 新增     | 内部类型字段                                                                                       |
+
+## 风险与兼容
+
+- 下拉框和自定义列表的快照行数、编号数增加，token 用量随选项数上升；原生选项最多列 30 个加选中项。
+- 菜单、导航等带手势的 `listitem` 也会分配编号，与已有的 `hasClickableCursor` 规则相比编号更多。
+- 下拉框选中项变化时，Diff 中对应的两行 `option` 会同时变化。

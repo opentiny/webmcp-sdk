@@ -1,0 +1,129 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { buildA11yTree } from '../../../page-tools/a11y/build'
+
+function setupRoot(html: string): HTMLElement {
+  const root = document.createElement('div')
+  root.innerHTML = html.trim()
+  document.body.appendChild(root)
+  return root
+}
+
+afterEach(() => {
+  document.body.innerHTML = ''
+})
+
+describe('buildA11yTree - 原生 select 列出选项', () => {
+  it('复现：原生 select 只输出 value，选项被折叠丢失 —— 期望选项逐行列在下拉框下，选中项带 [selected]，选项不分配编号', () => {
+    const root = setupRoot(`
+      <label>配送城市
+        <select><option value="beijing">北京</option><option value="shanghai" selected>上海</option><option value="hangzhou">杭州</option></select>
+      </label>
+    `)
+    const select = root.querySelector('select')!
+    const { lines, refMap } = buildA11yTree(root)
+
+    const selectLine = lines.findIndex((l) => /#\d+/.test(l) && l.includes('配送城市'))
+    expect(selectLine).toBeGreaterThanOrEqual(0)
+    const indent = lines[selectLine].indexOf('-')
+    expect(lines.slice(selectLine + 1, selectLine + 4)).toEqual([
+      `${' '.repeat(indent + 2)}- option "北京"`,
+      `${' '.repeat(indent + 2)}- option [selected] "上海"`,
+      `${' '.repeat(indent + 2)}- option "杭州"`
+    ])
+    expect(Array.from(refMap.values())).toEqual([select])
+  })
+
+  it('选项文字只出现一次，optgroup 内的选项按顺序列出，禁用选项带 [disabled]', () => {
+    const root = setupRoot(`
+      <select aria-label="套餐">
+        <optgroup label="包月"><option>基础版</option><option disabled>专业版</option></optgroup>
+        <optgroup label="包年"><option>旗舰版</option></optgroup>
+      </select>
+    `)
+    const { lines } = buildA11yTree(root)
+
+    // 下拉框行的 value token 带选中项文字，选项名称只出现在选项行
+    expect(lines.filter((l) => l.includes('"基础版"'))).toHaveLength(1)
+    expect(lines.filter((l) => l.includes('- option')).map((l) => l.trim())).toEqual([
+      '- option [selected] "基础版"',
+      '- option [disabled] "专业版"',
+      '- option "旗舰版"'
+    ])
+  })
+
+  it('选项超过 30 个时只列出前 30 个与选中项，并写出总数', () => {
+    const options = Array.from(
+      { length: 50 },
+      (_, i) => `<option value="c${i}"${i === 40 ? ' selected' : ''}>城市 ${i}</option>`
+    )
+    const root = setupRoot(`<select aria-label="城市">${options.join('')}</select>`)
+    const { lines } = buildA11yTree(root)
+
+    const optionLines = lines.filter((l) => l.includes('- option'))
+    expect(optionLines).toHaveLength(31)
+    expect(optionLines[29].trim()).toBe('- option "城市 29"')
+    expect(optionLines[30].trim()).toBe('- option [selected] "城市 40"')
+    expect(
+      lines.some((l) => l.trim() === '- text "共 50 个选项，未列出 19 个；select 可按选项文字或 value 选择"')
+    ).toBe(true)
+  })
+})
+
+describe('buildA11yTree - 自定义下拉展开后的选项', () => {
+  it('复现：点击展开的自定义下拉，选项被折叠进触发器一行 —— 期望每个选项单独一行并带编号', () => {
+    const root = setupRoot(`
+      <div>所在城市：
+        <span id="city" style="cursor: pointer"><span>请选择城市</span>
+          <ul class="options"><li>北京</li><li>上海</li></ul>
+        </span>
+      </div>
+    `)
+    const items = Array.from(root.querySelectorAll('li'))
+    const { lines, refMap } = buildA11yTree(root)
+
+    expect(lines.some((l) => /- listitem #\d+ (\[[^\]]*\] )*"北京"$/.test(l))).toBe(true)
+    expect(lines.some((l) => /- listitem #\d+ (\[[^\]]*\] )*"上海"$/.test(l))).toBe(true)
+    expect(Array.from(refMap.values())).toEqual(expect.arrayContaining(items))
+  })
+
+  it('普通正文列表的列表项不分配编号', () => {
+    const root = setupRoot(`<ul><li>第一条说明</li><li>第二条说明</li></ul>`)
+    const { lines, refMap } = buildA11yTree(root)
+
+    expect(refMap.size).toBe(0)
+    expect(lines.some((l) => l.includes('第一条说明'))).toBe(true)
+  })
+
+  it('role="option" 的元素分配编号，禁用的选项不分配', () => {
+    const root = setupRoot(`
+      <div role="listbox" aria-label="水果">
+        <div role="option">苹果</div>
+        <div role="option" aria-disabled="true">香蕉</div>
+      </div>
+    `)
+    const { lines } = buildA11yTree(root)
+
+    expect(lines.some((l) => /- option #\d+ "苹果"/.test(l))).toBe(true)
+    expect(lines.some((l) => /- option \[disabled\] "香蕉"/.test(l))).toBe(true)
+  })
+})
+
+describe('serializeVNode - 折叠全静态子树时不丢字', () => {
+  it('复现：可点击卡片内的禁用按钮被折叠进卡片名称后丢失 —— 期望未被卡片名称覆盖的静态子节点单独输出', () => {
+    const root = setupRoot(`
+      <div style="cursor: pointer">限量款 T 恤<button disabled>已售罄</button></div>
+    `)
+    const { lines } = buildA11yTree(root)
+
+    expect(lines[0]).toMatch(/^- generic #\d+ \[cursor=pointer\] "限量款 T 恤"$/)
+    expect(lines[1]).toMatch(/^ {2}- button \[disabled[^\]]*\] "已售罄"$/)
+  })
+
+  it('名称已覆盖子节点文字时仍折叠为一行', () => {
+    const root = setupRoot(`<div style="cursor: pointer"><span>商品</span><span>详情</span></div>`)
+    const { lines } = buildA11yTree(root)
+
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/"商品 详情"$/)
+  })
+})
