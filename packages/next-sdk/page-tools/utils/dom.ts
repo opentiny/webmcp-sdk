@@ -3,7 +3,7 @@ import { collectTextExcludingSensitive } from '../a11y/sensitive'
 import { getPageAgentToolConfig } from '../tool-config'
 
 // ─── 辅助：Shadow DOM 事件穿透 ───────────────────────────────────────────
-// 外部包 inputTextElement/selectOptionElement 派发的合成事件 composed:false，
+// 外部包 inputTextElement 派发的合成事件 composed:false，
 // 无法穿透 shadow boundary，导致事件委托框架（如 React）收不到 shadow 内元素的
 // input/change 事件。这里对 shadow DOM 内元素补发 composed:true 事件。
 export function isInShadowDom(el: Element): boolean {

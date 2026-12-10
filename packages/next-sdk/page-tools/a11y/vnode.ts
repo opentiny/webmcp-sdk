@@ -6,7 +6,7 @@
 
 import { computeAccessibleName, getRole } from 'dom-accessibility-api'
 import { isTabbable } from 'tabbable'
-import type { VNode, RefMap, A11yTreeShapeOptions } from './types'
+import type { VNode, RefMap, A11yTreeShapeOptions, SelectOptionInfo } from './types'
 import type { RefAllocator } from './ref-allocator'
 import type { ResolvedA11yConfig } from './config'
 import { isEditingHost, resolveA11yInfo } from './config'
@@ -18,6 +18,7 @@ import {
   getComposedChildren,
   hasOwnPointerCursor,
   extractTooltipText,
+  optionLabel,
 } from './utils'
 import { scrollContainerToken } from '../utils/scroll'
 import {
@@ -35,6 +36,7 @@ import {
  */
 const INTERACTIVE_ROLES = new Set([
   'button',
+  'option',
   'link',
   'textbox',
   'searchbox',
@@ -212,7 +214,11 @@ export function buildVNode(
     (hasTooltip && !(isDisabled && isEditingHost(el))) ||
     // 编辑宿主可 fill，即使显式 role 不是 textbox（如 combobox）也要暴露 ref
     (!isDisabled && isEditingHost(el)) ||
-    !!scrollToken
+    !!scrollToken ||
+    // 自定义下拉、菜单展开后的选项常是无 tabindex、手势继承自触发器的 <li>；
+    // 不分配编号时，它们会被折叠进触发器那一行，Agent 无法点击。
+    // 要求 computed cursor 为 pointer，普通正文列表不分配编号
+    (!isDisabled && role === 'listitem' && isVisuallyClickable && name.trim() !== '')
 
   let ref: number | undefined
   if (interactive) {
@@ -228,8 +234,10 @@ export function buildVNode(
   }
 
   const children: VNode[] = []
-  // 敏感 <select> 不展开 <option> 子节点，与 <label for> 场景折叠行为一致，防止候选项/选中态泄密
-  if (!(tagName === 'select' && sensitive)) {
+  // 原生 <select> 不递归 <option> / <optgroup>：选项由 select.options 收集后在序列化时逐行列出，避免重复输出。
+  // 敏感 <select> 不收集选项，防止候选项/选中态泄密
+  const selectOptions = tagName === 'select' && !sensitive ? collectSelectOptions(el as HTMLSelectElement) : undefined
+  if (tagName !== 'select') {
     for (const child of getComposedChildren(el)) {
       const childVNode = buildVNode(
         child,
@@ -253,6 +261,7 @@ export function buildVNode(
     ref,
     el: el as HTMLElement,
     children,
+    ...(selectOptions ? { selectOptions } : {}),
   }
 
   // 有可交互子孙时：清空 AccName 内容汇总，仅保留自身声明名。
@@ -262,6 +271,33 @@ export function buildVNode(
   }
 
   return vnode
+}
+
+function collectSelectOptions(select: HTMLSelectElement): SelectOptionInfo[] {
+  return Array.from(select.options)
+    .filter((o) => !o.hidden)
+    .map((o) => ({
+      label: optionLabel(o),
+      selected: o.selected,
+      disabled: o.disabled || (o.parentElement?.tagName === 'OPTGROUP' && (o.parentElement as HTMLOptGroupElement).disabled),
+    }))
+}
+
+/** 原生 <select> 最多逐行列出的选项数；未列出的选中项仍会列出 */
+const MAX_LISTED_SELECT_OPTIONS = 30
+
+function serializeSelectOptions(options: SelectOptionInfo[], depth: number): string[] {
+  const indent = '  '.repeat(depth)
+  const listed = options.filter((o, i) => i < MAX_LISTED_SELECT_OPTIONS || o.selected)
+  const lines = listed.map((o) => {
+    const tokens = [o.selected ? 'selected' : '', o.disabled ? 'disabled' : ''].filter(Boolean)
+    return `${indent}- option${tokens.length > 0 ? ` [${tokens.join(' ')}]` : ''}${formatNameAttr(o.label)}`
+  })
+  const omitted = options.length - listed.length
+  if (omitted > 0) {
+    lines.push(`${indent}- text "共 ${options.length} 个选项，未列出 ${omitted} 个；select 可按选项文字或 value 选择"`)
+  }
+  return lines
 }
 
 /**
@@ -591,6 +627,10 @@ export function serializeVNode(
   sensitiveCtx?: SensitiveTreeContext,
 ): string[] {
   sensitiveCtx ??= buildSensitiveTreeContext(vnode.el)
+  if (vnode.selectOptions) {
+    const [head, ...rest] = serializeVNode({ ...vnode, selectOptions: undefined }, depth, opts, emittedRefs, sensitiveCtx)
+    return head === undefined ? rest : [head, ...serializeSelectOptions(vnode.selectOptions, depth + 1), ...rest]
+  }
   const hasInteractive = hasInteractiveDescendant(vnode)
   const forceKeepStructure =
     opts.preserveRoles.includes(vnode.role) || isStructuralNamedNode(vnode)
@@ -623,7 +663,13 @@ export function serializeVNode(
       displayName = collectVisiblePlainText(vnode.el)
     }
     if (isNoiseAccessibleName(displayName)) displayName = ''
-    return [`${indent}- ${vnode.role}${formatEmittedRef(vnode.ref)}${tokenStr}${formatNameAttr(displayName)}`]
+    const line = `${indent}- ${vnode.role}${formatEmittedRef(vnode.ref)}${tokenStr}${formatNameAttr(displayName)}`
+    // 名称来自内容汇总时可能不含全部子孙文字（如兜底收集遇到禁用按钮即停止）；
+    // 未被名称覆盖的静态子节点单独输出，保证折叠不丢字
+    const uncovered = vnode.children.filter(
+      (c) => getStaticDisplayText(c) !== '' && !canOmitStaticChild(c, displayName, false),
+    )
+    return [line, ...uncovered.flatMap((c) => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx))]
   }
 
   // preserveRoles / 声明名 landmark 且无交互：保留结构，父级只用声明名，子节点照常输出

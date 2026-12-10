@@ -326,7 +326,7 @@ WXT 桥接是**双向**的：不仅本地 Agent 能操控浏览器，浏览器�
 | `searchTree` | **按关键词搜索**页面元素，只返回匹配结果 | `query`（搜索词）、`contextLines`（默认 2）、`maxMatches`（默认 20） |
 | `click` | 点击某个元素 | `index`（元素编号） |
 | `fill` | 在输入框里填文字 | `index`、`text` |
-| `select` | 选择下拉框选项 | `index`、`text`（选项文本） |
+| `select` | 选择原生下拉框（`<select>`）的选项 | `index`、`text`（选项文字或 `value`） |
 | `hover` | 悬浮到元素上（触发 tooltip、悬浮菜单） | `index` |
 | `scroll` | 滚动页面或指定区域 | `down`（是否向下）、`right`（水平滚动）、`numPages` / `pixels` / `percent`、`index`（可选，滚动指定区域） |
 | `executeJavascript` | 在页面里执行 JavaScript 代码 | `script`（JS 代码） |

@@ -298,3 +298,8 @@ export function extractTooltipText(el: Element): string {
 
   return ''
 }
+
+/** 选项的显示文字：`label` 属性优先，其次文本内容，空白折叠 */
+export function optionLabel(option: HTMLOptionElement): string {
+  return (option.label || option.textContent || '').replace(/\s+/g, ' ').trim()
+}

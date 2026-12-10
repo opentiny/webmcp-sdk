@@ -29,6 +29,15 @@ export interface VNode {
   el: HTMLElement
   /** 包含的子节点列表 */
   children: VNode[]
+  /** 原生 `<select>` 的选项（敏感下拉框不收集）；序列化时逐行列在下拉框行下 */
+  selectOptions?: SelectOptionInfo[]
+}
+
+/** 原生 `<select>` 的一个选项 */
+export interface SelectOptionInfo {
+  label: string
+  selected: boolean
+  disabled: boolean
 }
 
 /**
