@@ -9,7 +9,7 @@
 3. `finally` 恢复原描述符（无原描述符则删除实例属性，露出 `Window.prototype` 原生 getter）。
 4. 窗口结束后若原本是非安全上下文且 `document.modelContext` 已是 polyfill，`console.warn` 一次，提示明文风险。
 
-影子化失败（defineProperty 抛错）时降级为直接执行初始化（此时 polyfill 会因检查自行 return，等价旧行为），不抛异常。`isSecureContext !== false`（含 jsdom/SSR 下 undefined）时不做任何影子化，走原路径。
+影子化失败（defineProperty 抛错）时降级为直接执行初始化（此时 polyfill 会因检查自行 return，等价旧行为），不抛异常；页面无 `modelContext` 时工具注册被跳过，也不发出风险 warn。`isSecureContext !== false`（含 jsdom/SSR 下 undefined）时不做任何影子化，走原路径。
 
 ## 涉及模块 / 文件
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { initializeBuiltinWebMCP } from '../../page-tools/initialize-builtin-WebMCP'
 
 const POLYFILL_MARKER = '__isWebMCPPolyfill'
@@ -320,6 +320,29 @@ describe('initializeBuiltinWebMCP forcePolyfill', () => {
 
 describe('initializeBuiltinWebMCP 非安全上下文（isSecureContext === false）', () => {
   type InsecureHost = typeof globalThis & { isSecureContext?: boolean }
+
+  /**
+   * 上游 5.x 把 getter 装在 Document.prototype，且 WeakMap 按 document 保留 context：
+   * 文件级 afterEach 只删实例属性，前面的用例会给本组留下可经原型 getter 读到的旧 polyfill。
+   * 必须连原型 getter 一起摘掉并断言 modelContext 不存在，才能验证「HTTP 首次注入」而非复用旧 context。
+   */
+  function resetPolyfillState() {
+    try {
+      delete (document as Document & ModelContextHost).modelContext
+    } catch {
+      /* ignore */
+    }
+    try {
+      delete (navigator as Navigator & ModelContextHost).modelContext
+    } catch {
+      /* ignore */
+    }
+    const protoDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'modelContext')
+    if (protoDesc?.configurable) Reflect.deleteProperty(Document.prototype, 'modelContext')
+    expect((document as Document & ModelContextHost).modelContext).toBeUndefined()
+  }
+
+  beforeEach(resetPolyfillState)
 
   function shadowInsecureContext(): PropertyDescriptor | undefined {
     const previous = Object.getOwnPropertyDescriptor(globalThis, 'isSecureContext')
