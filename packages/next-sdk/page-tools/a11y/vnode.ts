@@ -161,9 +161,11 @@ export function buildVNode(
   // 最终兜底：非交互元素（如错误提示 ti-error-msg、状态信息）的纯文本捕获。
   // 仅当元素没有有价值的子元素时触发，避免与子节点文本重复：
   // - 叶子 span（只有文本节点）→ 捕获文本作为 name
-  // - 容器元素（有 element 子节点）→ 不触发，由子节点各自捕获
+  // - 容器元素（有会生成 VNode 的子节点）→ 不触发，由子节点各自捕获
+  // 隐藏、非内容或黑名单子元素不生成 VNode，不能算作「由子节点捕获」，
+  // 否则「文件名文本 + :hover 才显示的按钮组」这类行会整行丢失。
   if (!name.trim() && !sensitive) {
-    const hasElementChildren = getComposedChildren(el).length > 0
+    const hasElementChildren = getComposedChildren(el).some((c) => !isHidden(c) && !blacklistSet.has(c))
     if (!hasElementChildren) {
       const text = collectDescendantText(el, config)
       if (text) {
