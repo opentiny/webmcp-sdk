@@ -87,6 +87,38 @@ describe('handleFill - 依赖 change / blur 的表单', () => {
   })
 })
 
+describe('handleFill - 降级写值', () => {
+  beforeEach(() => {
+    // 去掉 scrollIntoView 桩，让 inputTextElement 抛错，handleFill 改用原生 value setter 写值
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+  })
+
+  it('复现：继承 HTMLInputElement 的自定义元素在降级分支写不进值 —— 前置：customized built-in 输入框，inputTextElement 失败；步骤：fill；期望：写入新值并返回成功', async () => {
+    class PlainInput extends HTMLInputElement {}
+    customElements.define('fill-plain-input', PlainInput, { extends: 'input' })
+    const input = document.createElement('input', { is: 'fill-plain-input' })
+    document.body.append(input)
+
+    const res = await handleFill({ index: 0, text: '杭州' }, contextFor(input))
+
+    expect(input).toBeInstanceOf(PlainInput)
+    expect(res.isError).toBeFalsy()
+    expect(input.value).toBe('杭州')
+  })
+
+  it('iframe 内的输入框在降级分支同样写入新值', async () => {
+    const frame = document.createElement('iframe')
+    document.body.append(frame)
+    const input = frame.contentDocument!.createElement('textarea')
+    frame.contentDocument!.body.append(input)
+
+    const res = await handleFill({ index: 0, text: '杭州' }, contextFor(input as unknown as HTMLElement))
+
+    expect(res.isError).toBeFalsy()
+    expect(input.value).toBe('杭州')
+  })
+})
+
 describe('handleFill - 禁用的输入框', () => {
   it('复现：编号指向滚动面板，面板里只有一个 disabled 输入框；步骤 fill(面板)；期望返回错误，输入框的值不变', async () => {
     const panel = document.createElement('div')

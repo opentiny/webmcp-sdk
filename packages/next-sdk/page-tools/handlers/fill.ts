@@ -53,10 +53,12 @@ export async function handleFill(args: any, ctx: ActionContext) {
     } catch (fillErr) {
       // inputTextElement 失败时（如 Angular/React 组件包装的密码框），
       // 降级使用原生 input value 描述符触发框架变更检测
-      // 取元素自身 realm 的原型上的 setter
-      const nativeInputValueSetter = isTextField
-        ? Object.getOwnPropertyDescriptor(Object.getPrototypeOf(targetEl), 'value')?.set
-        : undefined
+      // 取元素所在 realm 的原生 HTMLInputElement / HTMLTextAreaElement 原型上的 setter：
+      // 不用 instanceof（iframe 内是另一个 realm），也不取直接原型（继承原生输入框的自定义元素的原型上没有 value）
+      const view = targetEl.ownerDocument.defaultView as (Window & typeof globalThis) | null
+      const nativeCtor = isTextArea(targetEl) ? view?.HTMLTextAreaElement : view?.HTMLInputElement
+      const nativeInputValueSetter =
+        isTextField && nativeCtor ? Object.getOwnPropertyDescriptor(nativeCtor.prototype, 'value')?.set : undefined
       if (nativeInputValueSetter && isTextField) {
         nativeInputValueSetter.call(targetEl, args.text)
         // 发送完整事件序列，触发 Angular ngModel / React 合成事件的变更检测

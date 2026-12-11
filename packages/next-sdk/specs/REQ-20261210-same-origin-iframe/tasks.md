@@ -10,7 +10,7 @@
   - [x] 测试：`iframe.test.ts`（iframe 内的敏感输入框按同样规则脱敏）
 - [x] Task 3: 跨 realm 的类型判断
   - 产物：`packages/next-sdk/page-tools/a11y/config.ts`、`handlers/fill.ts`、`handlers/select.ts`、`utils/dom.ts`
-  - [x] 测试：`iframe.test.ts`（编辑宿主与 `label for`）、`test/page-tools/fill.test.ts`（`handleFill - 同源 iframe 内的输入框`）、`test/page-tools/select.test.ts`（`handleSelect - 同源 iframe 内的下拉框`，含 shadow DOM 中的下拉框）
+  - [x] 测试：`iframe.test.ts`（编辑宿主与 `label for`）、`test/page-tools/fill.test.ts`（`handleFill - 同源 iframe 内的输入框`、`handleFill - 降级写值`）、`test/page-tools/select.test.ts`（`handleSelect - 同源 iframe 内的下拉框`，含 shadow DOM 中的下拉框）
 - [x] Task 4: 遮罩边框、光标与高亮的 iframe 偏移
   - 产物：`frame.ts` 的 `frameOffset`、`page-agent-mask/SimulatorMask.ts`、`page-agent-highlight/index.ts`、`page-agent-tool.ts`
   - [x] 测试：`packages/next-sdk/test/page-tools/a11y/frame-offset.test.ts`（`frameOffset`：嵌套两层 iframe 逐层累加位置、边框与内边距；当前文档元素偏移为 0）
