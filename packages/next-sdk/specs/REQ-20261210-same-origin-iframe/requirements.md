@@ -44,7 +44,7 @@
    - 验收：iframe 行为 `- iframe "开票表单"`，下一级输出带编号的输入框和按钮，`refMap` 指向 iframe 内的元素，不包含 iframe 本身。
    - 验收：`fill` iframe 内的 `input` 时补发 `change`；`select` iframe 内的 `<select>` 时选中对应选项；`<select>` 位于 iframe 内的 shadow DOM 中时，宿主外的监听者收到 `change`。
    - 验收：在真实浏览器中填写两个输入框、点击提交后，快照出现提交结果。
-2. iframe 只有静态文字时（包括 `body` 直接包含文字、没有子元素），文字在 iframe 行下输出，不被外层带名称的节点折叠掉。
+2. iframe 只有静态文字时（包括 `body` 直接包含文字、没有子元素），文字在 iframe 行下输出，不被外层带名称的节点折叠掉。iframe 的 `body` 隐藏时，iframe 行下没有内容，其中的元素不分配编号。
 3. 跨源 iframe 输出 `- iframe [src="https://…/checkout" cross-origin] "支付"`，来源不含查询串与 hash，不分配编号。
 4. iframe 内的密码框、`autocomplete="one-time-code"` 输入框，以及引用它们的名称，不出现原值。
 5. iframe 内的 `contenteditable` 编辑宿主识别为 `textbox` 并分配编号；`label for` 关联的复选框选中态输出在 label 行。

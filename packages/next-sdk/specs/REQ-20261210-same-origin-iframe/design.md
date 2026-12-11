@@ -4,7 +4,7 @@
 
 `a11y/frame.ts` 的 `getFrameDocument(el)` 返回同源 iframe 的 `contentDocument`，跨源时返回 null。下面三处经由它进入 iframe：
 
-- `getComposedChildren`：iframe 的子节点是其文档 `body` 的子元素；`body` 没有子元素时返回 `body` 本身，由末级文本兜底输出 `body` 的文字（`body` 带 `cursor: pointer` 时按常规规则分配编号）。`buildVNode` 递归时沿用同一个 `ElementRefAllocator`，编号与页面其他元素连续；`WeakMap` 可以持有同一 JS 上下文中其他同源文档的节点。
+- `getComposedChildren`：iframe 的子节点是其文档 `body` 的子元素，`body` 被 `isHidden` 判为隐藏时没有子节点（`body` 有子元素时不经过 `buildVNode`，隐藏判断在这里做）；`body` 没有子元素时返回 `body` 本身，由末级文本兜底输出 `body` 的文字（`body` 带 `cursor: pointer` 时按常规规则分配编号）。`buildVNode` 递归时沿用同一个 `ElementRefAllocator`，编号与页面其他元素连续；`WeakMap` 可以持有同一 JS 上下文中其他同源文档的节点。
 - `sensitive.ts` 的 `walkDeep`：扫描敏感控件和 `aria-labelledby` / `aria-owns` 引用时进入 iframe 文档。构树时的敏感上下文和 `page-agent-tool.ts` 的新敏感控件检测都基于它，iframe 内的控件按相同规则脱敏。
 - `buildVNode`：iframe 的角色为 `iframe`（显式 role 与 `a11yConfig.roles` 优先），`title` 作为声明名，不再当作 tooltip；`frameSourceToken` 输出 `src`，读不到文档时追加 `cross-origin`。iframe 不分配编号。
 
