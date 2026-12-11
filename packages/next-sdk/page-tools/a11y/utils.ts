@@ -115,18 +115,29 @@ export function collectHoverPointerElements(root: Element): Set<Element> {
 }
 
 
+/** node 或它到 root（不含）之间的某个祖先是否在 excluded 中 */
+function isWithinExcluded(node: Element, root: Element, excluded?: ReadonlySet<Element>): boolean {
+  if (!excluded?.size) return false
+  for (let cur: Element | null = node; cur && cur !== root; cur = cur.parentElement) {
+    if (excluded.has(cur)) return true
+  }
+  return false
+}
+
 /**
  * 收集元素自身或子孙节点的 title，用作图标按钮等无文本节点的名字兜底。
  * 云控制台常见模式：可点击容器无 aria-label，title 挂在内部 span 上。
+ * @param excluded 不读取 title 的元素（如黑名单），跳过其整棵子树
  */
-export function collectTitleLabel(el: Element): string {
+export function collectTitleLabel(el: Element, excluded?: ReadonlySet<Element>): string {
   const selfTitle = el.getAttribute('title')?.trim()
   if (selfTitle) return selfTitle
 
-  // 跳过敏感控件内部节点（如敏感 <select> 的 <option title>），避免以 title 暴露选项
+  // 跳过敏感控件内部节点（如敏感 <select> 的 <option title>），避免以 title 暴露选项；跳过 excluded 子树
+  const usable = (node: Element) => !isInsideSensitiveControl(node) && !isWithinExcluded(node, el, excluded)
   let titled = el.querySelector('[title]')
-  if (titled && isInsideSensitiveControl(titled)) {
-    titled = Array.from(el.querySelectorAll('[title]')).find((node) => !isInsideSensitiveControl(node)) ?? null
+  if (titled && !usable(titled)) {
+    titled = Array.from(el.querySelectorAll('[title]')).find(usable) ?? null
   }
   const childTitle = titled?.getAttribute('title')?.trim()
   if (childTitle) return childTitle

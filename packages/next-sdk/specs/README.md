@@ -20,6 +20,7 @@
 
 | Spec                                                                                      | 说明                                                                                                        |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [`REQ-20261210-blacklist-text-in-names`](./REQ-20261210-blacklist-text-in-names/) | 配置 `blacklist` 时，黑名单元素的文字与 `title` 不进入祖先、关联控件的名称及序列化时上提的文字 |
 | [`REQ-20261210-insecure-context-bypass`](./REQ-20261210-insecure-context-bypass/) | 非安全上下文（纯 HTTP）无条件注入 JS polyfill：初始化窗口内影子化 `isSecureContext`，结束后恢复；成功后 warn 明文风险 |
 | [`REQ-20261210-hidden-child-row-text`](./REQ-20261210-hidden-child-row-text/) | `browserState` 中子元素全部隐藏、自身无名称的元素（如 `:hover` 才显示按钮的行）输出可见文字，不再整行丢失 |
 | [`REQ-20261210-dropdown-options`](./REQ-20261210-dropdown-options/) | `browserState` 在原生下拉框行下列出选项，自定义下拉的选项分配 `#N`，折叠子树不丢字；`select` 按选项文字或 `value` 匹配，失败时列出可选项 |
