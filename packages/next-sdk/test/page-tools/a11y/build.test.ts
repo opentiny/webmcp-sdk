@@ -932,4 +932,11 @@ describe('buildA11yTree - 行内子元素全部隐藏时保留行文字', () => 
     expect(yaml.split('可见说明').length - 1).toBe(1)
     expect(yaml).not.toContain('隐藏说明')
   })
+
+  it('复现：行内唯一的子元素命中黑名单 —— 前置：行内只有文件名文本和黑名单中的埋点元素；步骤：生成快照；期望：行保留文件名，黑名单元素的文字不进入名称', () => {
+    const root = setupRoot(`<div class="row">季度报告.pdf<span class="track">埋点编号 X9</span></div>`)
+    const { lines } = buildA11yTree(root, { blacklist: ['.track'] })
+
+    expect(lines).toEqual(['- generic "季度报告.pdf"'])
+  })
 })

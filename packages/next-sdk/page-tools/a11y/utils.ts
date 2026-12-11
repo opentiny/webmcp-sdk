@@ -137,8 +137,9 @@ export function collectTitleLabel(el: Element): string {
  * 收集子孙节点的文本内容，用作无障碍名字的兜底。
  * 当普通计算无法提取文本时，遍历后代并拼接可见文本。
  * @param config 已规整的无障碍配置；传入后角色判断会尊重页面自定义 roles 规则
+ * @param excluded 不收集文字的元素（如黑名单），跳过其整棵子树
  */
-export function collectDescendantText(el: Element, config?: ResolvedA11yConfig): string {
+export function collectDescendantText(el: Element, config?: ResolvedA11yConfig, excluded?: ReadonlySet<Element>): string {
   if (isSensitiveField(el)) return ''
   let text = ''
   const walk = (node: Node) => {
@@ -149,6 +150,7 @@ export function collectDescendantText(el: Element, config?: ResolvedA11yConfig):
       // 根节点若是 style/script 则整段丢弃；子孙遇到非内容标签则跳过子树
       if (element !== el && isNonContentElement(element)) return
       if (isHidden(element) && element !== el) return
+      if (excluded?.has(element)) return
       // 根为非内容元素时不收集（防御）
       if (element === el && isNonContentElement(element)) return
 

@@ -29,7 +29,7 @@
 ### In Scope
 
 - 末级文本兜底判断「是否有元素子节点」时，只计入会生成 VNode 的子元素：`isHidden` 为真（含 `display: none`、`visibility: hidden`、`hidden` 属性、`aria-hidden="true"`、`opacity: 0`、宽或高为 0 且裁剪、非内容元素）或命中黑名单的子元素不计入。
-- 兜底收集文本时沿用 `collectDescendantText`，隐藏子元素内的文字不进入名称。
+- 兜底收集文本时沿用 `collectDescendantText`，隐藏子元素与命中黑名单的子元素内的文字不进入名称。
 
 ### Out of Scope
 
@@ -43,6 +43,7 @@
    - 验收：行内只有文件名文本和 `display: none` 的按钮组时，每行输出 `- generic "<文件名>"`，按钮文字不出现，不分配编号。
 2. 子元素以 `hidden` 属性、`aria-hidden="true"`、`visibility: hidden` 隐藏时，行文字同样保留。
 3. 元素还有可见子元素时，仍由子元素各自输出文字，隐藏子元素的文字不进入快照，文字不重复。
+4. 行内唯一的子元素命中黑名单时，行保留自身文字，黑名单元素的文字不进入名称。
 
 ## 非功能要求
 

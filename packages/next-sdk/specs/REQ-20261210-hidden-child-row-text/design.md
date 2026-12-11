@@ -8,15 +8,16 @@
 const hasElementChildren = getComposedChildren(el).some((c) => !isHidden(c) && !blacklistSet.has(c))
 ```
 
-`buildVNode` 对 `isHidden` 为真或命中黑名单的元素返回 `null`，判断条件与之一致。子元素全部被过滤时，兜底调用 `collectDescendantText`，它同样跳过隐藏元素，所以名称只含可见文字。行获得名称后，序列化规则 1（子树无可交互节点）输出为一行，不再被穿透。
+`buildVNode` 对 `isHidden` 为真或命中黑名单的元素返回 `null`，判断条件与之一致。子元素全部被过滤时，兜底调用 `collectDescendantText` 并传入黑名单集合；它跳过隐藏元素和黑名单元素，所以名称只含会进入快照的文字。行获得名称后，序列化规则 1（子树无可交互节点）输出为一行，不再被穿透。
 
 ## 涉及模块 / 文件
 
-| 路径                                           | 职责                     |
-| ---------------------------------------------- | ------------------------ |
-| `packages/next-sdk/page-tools/a11y/vnode.ts`   | 末级文本兜底的子元素判断 |
-| `packages/next-sdk/skills/page-agent/SKILL.md` | 编码 Agent Skill         |
-| `packages/next-sdk/specs/README.md`            | Spec 索引                |
+| 路径                                           | 职责                                           |
+| ---------------------------------------------- | ---------------------------------------------- |
+| `packages/next-sdk/page-tools/a11y/vnode.ts`   | 末级文本兜底的子元素判断                       |
+| `packages/next-sdk/page-tools/a11y/utils.ts`   | `collectDescendantText` 接受可选的排除元素集合 |
+| `packages/next-sdk/skills/page-agent/SKILL.md` | 编码 Agent Skill                               |
+| `packages/next-sdk/specs/README.md`            | Spec 索引                                      |
 
 ## 依赖变更
 
