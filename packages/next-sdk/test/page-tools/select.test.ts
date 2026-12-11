@@ -81,6 +81,18 @@ describe('handleSelect - 选项匹配与失败提示', () => {
     expect(select.value).toBe('bj')
   })
 
+  it('复现：用户在下拉里看不到的选项能被选中 —— 前置：选项在 hidden 的 optgroup 内；步骤：select 该选项；期望：返回未找到，可选项不含隐藏选项，选中项不变', async () => {
+    const select = setup('<option>北京</option><option>上海</option><optgroup label="停用" hidden><option>天津</option></optgroup>')
+
+    const res = await handleSelect({ index: 0, text: '天津' }, contextFor(select))
+
+    expect(res).toMatchObject({
+      isError: true,
+      content: [{ text: '选择结果: 元素 0 中没有与「天津」匹配的选项。可选项：北京、上海' }],
+    })
+    expect(select.value).toBe('北京')
+  })
+
   it('多个选项文字相同时返回错误，提示改用 value', async () => {
     const select = setup('<option value="a">标准</option><option value="b">标准</option>')
 
