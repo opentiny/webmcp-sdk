@@ -37,7 +37,6 @@
 - 动作后的等待只覆盖当前文档：iframe 内页面发起的请求不计入等待，DOM 稳定检测只观察当前文档。iframe 内的异步结果没有出现在 Diff 中时，需要再调用 `browserState`。
 - `dialogs` / `validationErrors` / `tooltips` 的检测、只在 `:hover` 时声明手势的样式表扫描、`whitelist` / `blacklist` 选择器的解析，仍只作用于当前文档。
 - `scroll` 不跨 iframe 查找可滚动容器（见 `REQ-20261126-scroll-inner-container`）。
-- 依赖 `@page-agent/page-controller` 的 `clickElement` 用 `instanceof HTMLElement` 判断点击位置命中的元素，iframe 内的命中元素不满足，点击事件派发给编号元素本身，而不是编号元素内部更具体的命中元素。
 
 ## 用户故事与验收标准
 
