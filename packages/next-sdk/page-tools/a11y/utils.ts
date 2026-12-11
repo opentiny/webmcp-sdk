@@ -218,10 +218,10 @@ function composedChildNodes(el: Element): Node[] {
  */
 export function getComposedChildren(el: Element): Element[] {
   // 同源 iframe：子节点是其文档 body 的子元素；body 只有文字时返回 body 本身，由文本兜底输出这些文字。
-  // 跨源时 getFrameDocument 返回 null，没有子节点
+  // 跨源时 getFrameDocument 返回 null，没有子节点。body 不经过 buildVNode，隐藏判断在这里做
   if (el.tagName === 'IFRAME') {
     const body = getFrameDocument(el)?.body
-    if (!body) return []
+    if (!body || isHidden(body)) return []
     return body.children.length > 0 ? Array.from(body.children) : [body]
   }
   // <slot> 可嵌套在 shadow tree 的任意层级（如 <div><slot/></div>），递归时

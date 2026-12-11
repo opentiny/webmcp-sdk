@@ -62,6 +62,17 @@ describe('buildA11yTree - 同源 iframe', () => {
     expect(lines[frameLine + 1]).toMatch(/^\s+- .*"发票金额 ¥399"$/)
   })
 
+  it('复现：iframe 的 body 隐藏时其中的按钮仍分配编号 —— 前置：iframe 文档的 body 带 hidden；步骤：生成快照；期望：iframe 行下没有内容，按钮不进入 refMap', () => {
+    const root = setupRoot(`<h2>申请开票</h2><iframe title="开票表单"></iframe>`)
+    const frame = root.querySelector('iframe')!
+    const doc = fillFrame(frame, `<button>提交</button>`)
+    doc.body.hidden = true
+    const { lines, refMap } = buildA11yTree(root)
+
+    expect(lines).toEqual(['- heading [level=2] "申请开票"', '- iframe "开票表单"'])
+    expect(refMap.size).toBe(0)
+  })
+
   it('跨源 iframe 读不到文档时，输出带来源与 cross-origin 的 iframe 行，来源不含查询串与 hash，不分配编号', () => {
     const root = setupRoot(`<iframe title="支付" src="https://pay.example.com/checkout?token=abc123#step2"></iframe>`)
     Object.defineProperty(root.querySelector('iframe')!, 'contentDocument', { get: () => null })

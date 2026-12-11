@@ -4,7 +4,7 @@
 
 - [x] Task 1: 遍历与序列化进入同源 iframe
   - 产物：`packages/next-sdk/page-tools/a11y/frame.ts`、`a11y/utils.ts`、`a11y/vnode.ts`、`utils/url.ts`、`utils/network.ts`
-  - [x] 测试：`packages/next-sdk/test/page-tools/a11y/iframe.test.ts`（表单进入快照与编号；静态文字不被折叠；`body` 只有文字；跨源占位与来源脱敏）
+  - [x] 测试：`packages/next-sdk/test/page-tools/a11y/iframe.test.ts`（表单进入快照与编号；静态文字不被折叠；`body` 只有文字；`body` 隐藏；跨源占位与来源脱敏）
 - [x] Task 2: 敏感控件扫描进入 iframe
   - 产物：`packages/next-sdk/page-tools/a11y/sensitive.ts`
   - [x] 测试：`iframe.test.ts`（iframe 内的敏感输入框按同样规则脱敏）
