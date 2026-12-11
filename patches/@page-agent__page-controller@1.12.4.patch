@@ -1,0 +1,23 @@
+diff --git a/dist/lib/page-controller.js b/dist/lib/page-controller.js
+index abc5d1e6ca2f2602e6b0a98f3aac5bb3740646af..91e32853393e4b1c86623d7ff4a158f9191c702d 100644
+--- a/dist/lib/page-controller.js
++++ b/dist/lib/page-controller.js
+@@ -119,7 +119,7 @@ async function clickElement(element) {
+ 	await enablePassThrough();
+ 	const hitTarget = doc.elementFromPoint(x, y);
+ 	await disablePassThrough();
+-	const target = hitTarget instanceof HTMLElement && element.contains(hitTarget) ? hitTarget : element;
++	const target = hitTarget && element.contains(hitTarget) ? hitTarget : element;
+ 	const pointerOpts = {
+ 		bubbles: true,
+ 		cancelable: true,
+@@ -149,7 +149,8 @@ async function clickElement(element) {
+ 	element.focus({ preventScroll: true });
+ 	target.dispatchEvent(new PointerEvent("pointerup", pointerOpts));
+ 	target.dispatchEvent(new MouseEvent("mouseup", mouseOpts));
+-	target.click();
++	if (typeof target.click === "function") target.click();
++	else target.dispatchEvent(new MouseEvent("click", mouseOpts));
+ 	await waitFor(.2);
+ }
+ /**

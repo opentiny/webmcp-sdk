@@ -29,6 +29,7 @@
 - iframe 内的敏感控件按与页面相同的规则脱敏，新出现的敏感控件同样触发 Diff 回退 `full`。
 - `fill`、`select`、编辑宿主识别、`label for` 的选中态、元素是否位于 shadow DOM 内，按 iframe 自身的 realm 与文档判断。
 - iframe 导航、移除或替换后，指向其旧文档元素的编号失效。
+- iframe 内的 `click` 与当前文档相同：事件派发给编号元素中心处命中的后代元素；命中元素没有 `click()` 方法（如 SVG 图标）时派发 `click` 事件。
 - 遮罩边框、`hover` 光标与高亮框加上 iframe 的偏移。
 
 ### Out of Scope
@@ -49,6 +50,9 @@
 4. iframe 内的密码框、`autocomplete="one-time-code"` 输入框，以及引用它们的名称，不出现原值。
 5. iframe 内的 `contenteditable` 编辑宿主识别为 `textbox` 并分配编号；`label for` 关联的复选框选中态输出在 label 行。
 6. iframe 导航后，旧文档中的元素仍 `isConnected`；对指向它们的编号执行动作时返回 `REF_NOT_PRESENTED`，不派发事件。
+7. 作为 Agent，我点击 iframe 内的卡片或图标按钮，希望触发页面挂在其内部元素上的点击处理器。
+   - 验收：卡片的点击处理器挂在内层文字元素上时，`click` 卡片会触发该处理器。
+   - 验收：命中位置是按钮里的 SVG 图标时，按钮的点击处理器触发，动作不报错。
 
 ## 非功能要求
 
