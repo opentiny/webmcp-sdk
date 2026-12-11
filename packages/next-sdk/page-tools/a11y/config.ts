@@ -342,8 +342,9 @@ export function defineA11yConfig(config: A11yConfig): A11yConfig {
  * `contenteditable="false"` / `inherit` 不算。
  */
 export function isEditingHost(el: Element): boolean {
-  if (!(el instanceof HTMLElement)) return false
-  const ce = el.contentEditable
+  // 按命名空间判断 HTML 元素，不用 instanceof HTMLElement：同源 iframe 内的元素属于另一个 realm
+  if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return false
+  const ce = (el as HTMLElement).contentEditable
   if (ce === 'true' || ce === 'plaintext-only') return true
   // jsdom 等环境对 IDL contentEditable 实现可能不完整，回退读属性
   const raw = el.getAttribute('contenteditable')
@@ -404,8 +405,9 @@ function computeStates(el: Element, resolved: ResolvedA11yConfig, resolvedRole?:
     if (elTag === 'input' && ((el as HTMLInputElement).type === 'checkbox' || (el as HTMLInputElement).type === 'radio')) {
       nativeChecked = (el as HTMLInputElement).checked
     } else if (elTag === 'label' && el.hasAttribute('for')) {
-      const target = document.getElementById(el.getAttribute('for')!)
-      if (target instanceof HTMLInputElement && (target.type === 'checkbox' || target.type === 'radio')) {
+      // 在 label 自身的文档里查找，按 tagName 判断：同源 iframe 内的元素属于另一个 realm
+      const target = el.ownerDocument.getElementById(el.getAttribute('for')!) as HTMLInputElement | null
+      if (target?.tagName === 'INPUT' && (target.type === 'checkbox' || target.type === 'radio')) {
         nativeChecked = target.checked
       }
     }

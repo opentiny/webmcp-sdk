@@ -4,6 +4,7 @@ import { resolvePageAgentToolDescription } from './tool-description'
 import { PageController } from '@page-agent/page-controller'
 import { buildA11yTree, ElementRefAllocator, type RefMap } from './a11y-tree'
 import { collectSensitiveFields } from './a11y/sensitive'
+import { frameOffset } from './a11y/frame'
 import { PageStateCache, type SnapshotKind } from './page-state-cache'
 import { SimulatorMask } from './page-agent-mask/SimulatorMask'
 import { highlight, unhighlight, globalRemoveListener } from './page-agent-highlight'
@@ -264,7 +265,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
       buildBrowserStateResponse,
       resolveRefOrError: async (action: RefActionName, index: number) => {
         const el = isStale() ? undefined : currentRefMap.get(index)
-        if (el && el.isConnected) {
+        if (el && el.isConnected && isActiveDocument(el.ownerDocument)) {
           return { ok: true, el }
         }
         return {
@@ -274,6 +275,18 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
       },
       errContent,
       actionError
+    }
+  }
+
+  /**
+   * 文档是否仍是其窗口的当前文档。iframe 导航、移除或替换后，旧文档的元素仍 isConnected，
+   * 但旧文档不再是当前文档（WebDriver 据此判定元素失效）；读取被销毁窗口的属性可能抛错
+   */
+  function isActiveDocument(doc: Document): boolean {
+    try {
+      return doc.defaultView?.document === doc
+    } catch {
+      return false
     }
   }
 
@@ -370,7 +383,8 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
           const el = args.index !== undefined ? currentRefMap.get(args.index) : undefined
           if (el) {
             const rect = el.getBoundingClientRect()
-            simulatorMask.setCursorPosition(rect.left + rect.width / 2, rect.top + rect.height / 2)
+            const frame = frameOffset(el)
+            simulatorMask.setCursorPosition(frame.x + rect.left + rect.width / 2, frame.y + rect.top + rect.height / 2)
           }
           ret = await handleHover(args, ctx)
           getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())

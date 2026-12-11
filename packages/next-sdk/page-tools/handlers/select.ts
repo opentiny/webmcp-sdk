@@ -13,8 +13,9 @@ export async function handleSelect(args: any, ctx: ActionContext) {
   const el = resolved.el as HTMLSelectElement | HTMLElement
   // 若 ref 指向 shadow host，解析其内部真正的 <select>（与 fill 一致）
   let targetSelect: HTMLSelectElement | null = null
-  if (el instanceof HTMLSelectElement) {
-    targetSelect = el
+  // 按 tagName 判断：同源 iframe 内的元素属于另一个 realm，instanceof HTMLSelectElement 为 false
+  if (el.tagName === 'SELECT') {
+    targetSelect = el as HTMLSelectElement
   } else {
     const innerSelect =
       el.querySelector('select') ?? (el.shadowRoot?.querySelector('select') as HTMLSelectElement | null)
