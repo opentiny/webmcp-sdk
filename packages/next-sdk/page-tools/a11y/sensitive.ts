@@ -9,11 +9,11 @@ import { isHidden } from './visibility'
 export const REDACTED_VALUE = '[已脱敏]'
 
 /**
- * 敏感下拉框选项文字的打码：含数字的词（以空白分隔）中，ASCII 字母和数字替换为 `#`，其他字符保留。
+ * 敏感下拉框选项文字的打码：含数字（任意 Unicode 十进制数字，含全角）的词（以空白分隔）中，ASCII 字母和数字替换为 `#`，其他字符保留。
  * 卡号尾号、有效期、验证码这类取值都含数字；打码后仍保留位数、分隔符和不含数字的说明文字。
  */
 export function maskSensitiveText(text: string): string {
-  return text.replace(/\S+/g, (word) => (/\d/.test(word) ? word.replace(/[0-9A-Za-z]/g, '#') : word))
+  return text.replace(/\S+/g, (word) => (/\p{Nd}/u.test(word) ? word.replace(/[A-Za-z\p{Nd}]/gu, '#') : word))
 }
 
 const ASCII_WHITESPACE_RE = /[\t\n\f\r ]+/

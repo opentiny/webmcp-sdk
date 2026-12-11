@@ -2,11 +2,11 @@
 
 ## 方案概述
 
-**原生选项**：`buildVNode` 遇到 `<select>` 不再递归 `<option>` / `<optgroup>` 子元素，改为用 `a11y/utils.ts` 的 `listSelectableOptions` 读取用户能看到的选项（从选项向上到 `<select>`，任一层被 `isHidden` 判为隐藏或命中黑名单就排除），把 `{ label, selected, disabled }` 写入 `VNode.selectOptions`。敏感下拉框的选项文字经 `a11y/sensitive.ts` 的 `maskSensitiveText` 打码，`selected` 一律为 `false`，因此既不输出 `[selected]`，也不会因选中而越过 30 个的上限被列出。`serializeVNode` 先按原规则输出下拉框行，再在下一级插入选项行。选项行不分配 ref，`select` 动作仍用下拉框的编号。
+**原生选项**：`buildVNode` 遇到 `<select>` 不再递归 `<option>` / `<optgroup>` 子元素，改为用 `a11y/utils.ts` 的 `listSelectableOptions` 读取用户能看到的选项（从选项向上到 `<select>`，任一层被 `isHidden` 判为隐藏或命中黑名单就排除），把 `{ label, selected, disabled }` 写入 `VNode.selectOptions`；`disabled` 用 `a11y/config.ts` 的 `isDisabledState` 判断（原生 `disabled`、`aria-disabled="true"`、`states.disabled` 规则，与其他元素的 `[disabled]` 相同），另加所在 `<optgroup>` 的原生 `disabled`。敏感下拉框的选项文字经 `a11y/sensitive.ts` 的 `maskSensitiveText` 打码，`selected` 一律为 `false`，因此既不输出 `[selected]`，也不会因选中而越过 30 个的上限被列出。`serializeVNode` 先按原规则输出下拉框行，再在下一级插入选项行。选项行不分配 ref，`select` 动作仍用下拉框的编号。
 
 **下拉框单独成行**：序列化里判断节点是否保留的地方（`hasValue`、`hasInteractiveDescendant`、`isStaticBranch`、`shouldPassThrough`、`isEmptyLandmarkShell`、单 ref 合并）统一用 `isKept`：有 ref，或 `selectOptions` 已定义（原生 `<select>`，含空列表）。禁用的下拉框没有 ref，也不会被当成空节点穿透、剪掉或并入父级。单 ref 合并不合并下拉框，否则合并后只剩一行，选项行丢失。选项行在「折叠为一行」和「保留结构」两个分支里紧接下拉框行输出。
 
-选项文字由 `a11y/utils.ts` 的 `optionLabel` 计算（`label` 属性优先，空白折叠），快照和 `select` 匹配共用，保证 Agent 照抄快照里的文字能匹配上。
+选项文字由 `a11y/utils.ts` 的 `optionLabel` 计算（`label` 属性优先，空白折叠），快照和 `select` 匹配共用，Agent 照抄快照里的选项文字能匹配上。敏感下拉框例外：快照里是打码后的文字，照抄不能匹配，`select` 要传用户提供的原值（工具说明同样这样要求）。
 
 **自定义选项**：`INTERACTIVE_ROLES` 加入 `option`。`listitem` 在未禁用、computed `cursor` 为 `pointer`（`isVisuallyClickable`，含继承）且有名称时分配 ref。`hasOwnPointerCursor` 排除了继承的手势，不能覆盖手势设在触发器上的下拉选项，所以单独为 `listitem` 放宽。
 
