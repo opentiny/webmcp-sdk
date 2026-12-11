@@ -40,6 +40,9 @@
       "rollup": "4.43.0",
       "@opentiny/vue": "^3.27.0",
       "@opentiny/vue-theme": "^3.27.0"
+    },
+    "patchedDependencies": {
+      "@page-agent/page-controller@1.12.4": "patches/@page-agent__page-controller@1.12.4.patch"
     }
   },
   "keywords": [],
