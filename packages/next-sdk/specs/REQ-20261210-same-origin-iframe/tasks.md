@@ -13,7 +13,8 @@
   - [x] 测试：`iframe.test.ts`（编辑宿主与 `label for`）、`test/page-tools/fill.test.ts`（`handleFill - 同源 iframe 内的输入框`）、`test/page-tools/select.test.ts`（`handleSelect - 同源 iframe 内的下拉框`，含 shadow DOM 中的下拉框）
 - [x] Task 4: 遮罩边框、光标与高亮的 iframe 偏移
   - 产物：`frame.ts` 的 `frameOffset`、`page-agent-mask/SimulatorMask.ts`、`page-agent-highlight/index.ts`、`page-agent-tool.ts`
-  - 验证：jsdom 没有布局，在真实浏览器中比较高亮框与元素位置
+  - [x] 测试：`packages/next-sdk/test/page-tools/a11y/frame-offset.test.ts`（`frameOffset`：嵌套两层 iframe 逐层累加位置、边框与内边距；当前文档元素偏移为 0）
+  - 验证：高亮框与元素的实际重合在真实浏览器中核对（jsdom 没有布局）
 - [x] Task 5: iframe 旧文档的编号失效
   - 产物：`packages/next-sdk/page-tools/page-agent-tool.ts`
   - [x] 测试：`test/page-tools/page-agent-tool-diff-session.test.ts`（`pageAgentTool - 同源 iframe 的旧编号`）
