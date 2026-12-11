@@ -87,7 +87,7 @@ registerPageAgentTool({
 | `searchTree`        | 按关键词搜索无障碍树        | `query`、`contextLines`、`maxMatches`    |
 | `click`             | 点击元素                    | `index`                                  |
 | `fill`              | 填写 input / textarea / contenteditable 编辑宿主 | `index`、`text`                          |
-| `select`            | 选择下拉选项                | `index`、`text`                          |
+| `select`            | 选择原生下拉框（`<select>`）的选项 | `index`、`text`（选项文字或 `value`） |
 | `scroll`            | 滚动页面或容器              | `down` / `right`、`numPages` / `pixels`、`percent`  |
 | `hover`             | 悬浮元素（触发 tooltip 等） | `index`                                  |
 | `executeJavascript` | 在页面执行 JS               | `script`                                 |
@@ -96,6 +96,8 @@ registerPageAgentTool({
 需要 `#N` 的动作（`click`、`fill`、`select`、`hover`）及按索引滚动须传入有效 `#N`：当前上下文还没有该页面的 `#N` 时先调用 `browserState` 或 `searchTree`；操作动作（`click`、`fill`、`select`、`hover`、`scroll`）成功后工具会返回最新页面状态。`clipboard` 不依赖 `index`，也不展示 SimulatorMask。
 
 `fill` / `select` 的编号指向容器时，写入容器内找到的第一个 `input` / `textarea` 或 `<select>`。写入目标是原生禁用（含 disabled `<fieldset>` 内的控件），或目标自身、祖先（含 shadow root 外的祖先）带 `aria-disabled="true"` 时，返回错误，不写入；第一个控件被禁用时不会改写容器内后面的控件。
+
+`select` 按以下顺序匹配 `<option>`，某一轮只有一个选项匹配时选中它：选项文字（连续空白折叠为一个空格）、`value`、不区分大小写的选项文字。选项文字取 `label` 属性，没有时取文本内容。某一轮匹配到多个选项时，文字与 `value` 都相同的选项视为同一个；仍有多个时，若其中恰好一个的 `value` 等于传入文本则选中它，否则返回错误，列出这些选项的文字与 `value`，提示改用 `value`；三轮都没有匹配时返回错误并列出可选项（最多 50 个）；敏感下拉框的这两种错误只列出打码后的选项文字，不列 `value`；匹配到的选项本身禁用或位于禁用的 `<optgroup>` 内时返回错误。出错时选中项不变。选中后派发冒泡的 `input` 与 `change` 事件，`input` 为 `composed`，`change` 只在下拉框位于 shadow DOM 内时为 `composed`。非原生的自定义下拉组件用 `click` 展开后再 `click` 选项。
 
 `scroll` 的滚动目标：带 `index` 时滚动该元素；元素本身在该轴上不可滚动（`overflow` 不是 `auto` / `scroll` / `overlay`，或内容没有超出可视区域）时，滚动其最近的可滚动祖先（穿过 shadow root 与 slot）；祖先也不能滚动、文档也不能沿该方向滚动时，元素自身是 `overflow: hidden` 且内容超出的，滚动该元素。不带 `index` 时滚动文档，文档本身不能沿该方向滚动时（如 `body` 设为 `overflow: hidden`、内容在内部面板里滚动的后台布局），改为滚动视口中央所在的可滚动容器，找不到时取视口内可见面积最大的可滚动容器（包括 shadow root 内的容器，跳过 `visibility: hidden` 的容器）。滚动的不是文档或 `index` 元素本身时，结果文案注明容器（标签名、`id`、`aria-label`）。`numPages` 按实际滚动目标的可视高度换算。
 
@@ -115,7 +117,13 @@ registerPageAgentTool({
 
 `browserState` 产出的无障碍树会把**编辑宿主**（元素自身声明 `contenteditable="true"` / `""` / `"plaintext-only"`，不含仅从祖先继承的子孙）识别为可填写控件：隐式角色 `textbox`（显式 `role` 与 `a11yConfig.roles` 优先），分配 `#N` ref，并带 `[contenteditable]` token（`plaintext-only` 时为 `[contenteditable=plaintext-only]`）。有可见文本时还会输出 `value="…"`，便于 `fill` 前后做 Diff。`contenteditable="false"` 与 `aria-disabled` 的编辑区不分配 ref。`fill` 使用该 `#N` 即可写入富文本框，无需再为每个站点单独配 whitelist。
 
-`input` / `textarea` / `select` 有值时输出 `value="…"`，供 `fill` 前后做 Diff。原生密码框（`type="password"`）以及 `autocomplete` 按 ASCII 空白分隔（不区分大小写）包含 `current-password`、`new-password`、`one-time-code`、`cc-number`、`cc-csc`、`cc-exp`、`cc-exp-month`、`cc-exp-year` 的 `input` / `textarea` / `select`，有值时输出 `value="[已脱敏]"`，并跳过其 `aria-valuenow` / `aria-valuetext`、`exposedAttributes` 暴露值属性、兜底/Static-Lift 文本、名称计算中嵌入或引用的敏感控件取值（含 `aria-labelledby` / `aria-owns` 引用链、关联 `<label>` 与 `<slot>`）、`select` 的 `<option>` 展开，以及 `dialogs` / `validationErrors` / `tooltips` 内嵌文本，避免把原值发给模型。页面上出现新的敏感控件（原有输入框转为敏感，或被框架替换为新的敏感输入框）且本次 Diff 含删除行时，返回 `full` 快照，避免删除行重复输出转敏感前的原值；转敏感前已经发出的原值无法撤回。注意：占位仅在**空 → 非空**时产生 Diff；若字段原本已有值（如浏览器自动填充或此前已填过），且其他可观察状态未变时，再次 `fill` 前后均为 `value="[已脱敏]"`，Diff 为 `# (no changes)`，不应据此误判为 `fill` 失败。普通静态文本、URL、标题、未声明敏感语义的普通文本框、`executeJavascript` 返回值及开发期 Inspect Assist 不在自动脱敏范围内。
+原生 `<select>` 总是单独输出一行（禁用的下拉框没有 `#N`，同样输出），选项逐行列在下拉框行的下一级，格式为 `- option "北京"`：选中项带 `[selected]`，选项本身禁用（`disabled` 属性、`aria-disabled="true"`，或命中 `a11yConfig.states.disabled` 规则）或位于禁用的 `<optgroup>` 内时带 `[disabled]`。选项本身或所在的 `<optgroup>` 隐藏（`hidden` 属性、`display: none`、`aria-hidden="true"` 等）时不列出，`select` 也不匹配这些选项。命中 `a11yConfig.blacklist` 的选项和 `<optgroup>` 只从快照中排除，`select` 仍会匹配它们，匹配失败时列出的可选项也包含它们。选项行不带 `#N`，选择时用下拉框的编号执行 `select`。选项超过 30 个时只列出前 30 个和选中项，并追加一行 `- text "共 N 个选项，未列出 M 个；select 可按选项文字或 value 选择"`。敏感 `<select>`（判定见下文）的选项同样逐行列出，但选项文字中含数字（包括全角数字等 Unicode 十进制数字）的词，ASCII 字母和数字替换为 `#`（如 `05 - 五月` 显示为 `## - 五月`），不带 `[selected]`，超过 30 个时也不额外列出选中项。
+
+自定义下拉和菜单展开后，`role="option"` 的元素，以及计算样式 `cursor` 为 `pointer`（含从祖先继承）且有名称的 `listitem`，分配 `#N`，可直接 `click`；禁用的不分配。普通正文列表的 `listitem` 不分配 `#N`。
+
+没有可交互后代的子树会折叠为一行。该行名称没有包含某个静态子节点的文字时（如可点击卡片内的禁用按钮），该子节点在下一级单独输出。
+
+`input` / `textarea` / `select` 有值时输出 `value="…"`，供 `fill` 前后做 Diff。原生密码框（`type="password"`）以及 `autocomplete` 按 ASCII 空白分隔（不区分大小写）包含 `current-password`、`new-password`、`one-time-code`、`cc-number`、`cc-csc`、`cc-exp`、`cc-exp-month`、`cc-exp-year` 的 `input` / `textarea` / `select`，有值时输出 `value="[已脱敏]"`，并跳过其 `aria-valuenow` / `aria-valuetext`、`exposedAttributes` 暴露值属性、兜底/Static-Lift 文本、名称计算中嵌入或引用的敏感控件取值（含 `aria-labelledby` / `aria-owns` 引用链、关联 `<label>` 与 `<slot>`）、`select` 的选项原文与选中态（选项打码后列出，见上文），以及 `dialogs` / `validationErrors` / `tooltips` 内嵌文本，避免把原值发给模型。页面上出现新的敏感控件（原有输入框转为敏感，或被框架替换为新的敏感输入框）且本次 Diff 含删除行时，返回 `full` 快照，避免删除行重复输出转敏感前的原值；转敏感前已经发出的原值无法撤回。注意：占位仅在**空 → 非空**时产生 Diff；若字段原本已有值（如浏览器自动填充或此前已填过），且其他可观察状态未变时，再次 `fill` 前后均为 `value="[已脱敏]"`，Diff 为 `# (no changes)`，不应据此误判为 `fill` 失败。普通静态文本、URL、标题、未声明敏感语义的普通文本框、`executeJavascript` 返回值及开发期 Inspect Assist 不在自动脱敏范围内。
 
 ### 稳定元素编号、结构化增量 Diff 与会话重置
 

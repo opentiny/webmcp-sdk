@@ -338,7 +338,7 @@ describe('browserState 快照不输出敏感输入框的值', () => {
     expect(yaml).toMatch(/textbox #\d+ \[value=\\"\[已脱敏\]\\"\]/)
   })
 
-  it('复现：以敏感 select 或其 option 作为 buildA11yTree / searchA11yTree 的根 —— 不输出选项文本', () => {
+  it('复现：以敏感 select 或其 option 作为 buildA11yTree / searchA11yTree 的根 —— 不输出选项原文', () => {
     const root = setupRoot(
       '<select id="s" autocomplete="cc-exp-month"><optgroup id="g" label="上半年"><option selected>05-secret</option><option>06</option></optgroup></select>'
     )

@@ -298,3 +298,18 @@ export function extractTooltipText(el: Element): string {
 
   return ''
 }
+
+/** 选项的显示文字：`label` 属性优先，其次文本内容，空白折叠 */
+export function optionLabel(option: HTMLOptionElement): string {
+  return (option.label || option.textContent || '').replace(/\s+/g, ' ').trim()
+}
+
+/** 下拉中用户能看到的选项：选项及其所在的 `<optgroup>` 都未隐藏，也不在 excluded（黑名单）中 */
+export function listSelectableOptions(select: HTMLSelectElement, excluded?: ReadonlySet<Element>): HTMLOptionElement[] {
+  return Array.from(select.options).filter((option) => {
+    for (let node: Element | null = option; node && node !== select; node = node.parentElement) {
+      if (isHidden(node) || excluded?.has(node)) return false
+    }
+    return true
+  })
+}
