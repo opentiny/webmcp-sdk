@@ -59,7 +59,7 @@ import {
 - **工具说明**：默认为 `PAGE_AGENT_TOOL_GUIDE`（工具契约，`page-agent-prompt.md`）+ `PAGE_AGENT_AGENT_RULES`（自主 Agent 规则，`page-agent-agent-rules.md`）。注册选项 `promptMode: 'toolOnly'` 只保留工具契约；`description` 为字符串时整段替换、为函数时基于 `{ defaultDescription, toolGuide, agentRules }` 改写；`enableExecuteJavascript: false` 时末尾始终追加禁用提示。两项只在注册时生效，运行期 `setPageAgentToolConfig` 类型未定义且运行时不读取它们；说明在注册第一步计算，仅 `description === undefined` 回退默认说明，若 `options` 为 `null`/非对象或非函数值、回调抛错或入参/返回值非字符串、纯空白时直接抛出（`TypeError` 或宿主原异常）、不注销已有工具或修改配置。计算逻辑在 `page-tools/tool-description.ts`。见 [`REQ-20261128-page-agent-tool-description`](../../specs/REQ-20261128-page-agent-tool-description/)。
 - 运行期唯一配置面：`getPageAgentToolConfig` / `setPageAgentToolConfig`（`a11yConfig` 数组合并；`enableHighlight` / `cursorMode` 覆盖；支持 `mode: 'replace'`）。
 - `cursorMode`：`'actionOnly'`（默认，仅操作类出光标） / `'always'` / `'never'`。无参 `showMask()` 默认不出光标；操作类结束后若遮罩仍开着且 `cursorMode !== 'always'` 则收光标。`always` 下显式 `{ showCursor: false }` 仍可临时隐藏；`never` 覆盖显式 `showCursor: true`。
-- `whitelist` / `blacklist` 中的选择器字符串在构建无障碍树时 **动态解析**。
+- `whitelist` / `blacklist` 中的选择器字符串在构建无障碍树时 **动态解析**。黑名单集合同时传给名称计算与文字收集（`computeAccessibleName` 经 `vnode.ts` 的 `computeName` 把黑名单元素视为 `display: none`；`collectDescendantText` / `collectTitleLabel` / `serializeVNode` 的 `excluded` 参数），黑名单元素的文字与 `title` 不进入其他节点的名称；`aria-labelledby` 直接引用的黑名单元素除外。见 [`REQ-20261210-blacklist-text-in-names`](../../specs/REQ-20261210-blacklist-text-in-names/)。
 - `A11yRoleRule.name`：可选声明可访问名（不改 DOM），用于 landmark / 布局容器在 YAML 中保留分区名。
 - 站点预设：云控制台用 `consoleCloudPageAgentToolOptions` + `isConsoleCloudHost()`（含 `ti-app-layout-*` landmark）。
 - **`clipboard` action**：`text` 有值写剪切板、无值读剪切板；不依赖 `index`、不展示 mask；handler 见 `page-tools/handlers/clipboard.ts`。
