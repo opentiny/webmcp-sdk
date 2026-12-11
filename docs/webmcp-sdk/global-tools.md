@@ -16,6 +16,8 @@ Chrome 146+ 在 `#enable-webmcp-testing` / Origin Trial 下会提供**不可配�
 
 JS polyfill 自身在 `window.originAgentCluster === false` 时也会把 `registerTool` 拒绝为无消息的 `SecurityError`。该检查面向原生跨文档隔离；页内 polyfill 注册表不需要它。SDK 在 polyfill 路径上会绕过该检查。
 
+WebMCP 规范把 `modelContext` 标为 `[SecureContext]`，上游 polyfill 在 `isSecureContext === false`（纯 HTTP、非 localhost）时入口直接跳过注入。SDK 面向内网 HTTP 等场景**默认允许非安全上下文注入**：仅在初始化调用窗口内临时影子化 `globalThis.isSecureContext`，结束后立即恢复原值，不改变页面真实安全语义；无需任何选项，`registerPageAgentTool()` 等内部调用自动生效。注入成功后会 `console.warn` 一次风险提醒。若影子化失败（如该属性被页面置为不可配置），初始化降级为不绕过检查：polyfill 自行跳过注入，页面无 `modelContext` 时工具注册被跳过，也不会发出风险提醒。**注意**：HTTP 下工具调用流量明文传输，可能被中间人窃听 / 篡改，请确认部署环境可信；能改造为 HTTPS 或受控终端可用浏览器策略将站点标为可信时，优先走那些方式。
+
 请在页面入口尽早调用（`registerPageAgentTool()` 内部会调用本函数）。不要在初始化前把 `document.modelContext` 存进闭包，否则可能仍持有 native 引用。
 
 `@mcp-b/webmcp-polyfill@5.1.0` 的 `document.modelContext.registerTool()` 返回 Promise。工具会在 Promise resolve 前写入 registry，但重复名、非法描述、已 abort 的 `signal` 会 reject；同步 `try/catch` 接不住。SDK 的 `registerPageAgentTool()` 已 `.catch`。业务自行注册时请 `await` 或 `.catch`：

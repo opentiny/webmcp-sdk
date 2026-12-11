@@ -161,6 +161,43 @@ function attachPolyfillOntoDocument(): void {
 }
 
 /**
+ * `@mcp-b/webmcp-polyfill@5.1.0` 在 `initializeWebMCPPolyfill()` 入口见
+ * `globalThis.isSecureContext === false` 直接 return（dist/index.js:971），纯 HTTP 站点无法注入。
+ * WebMCP 规范把 modelContext 标为 [SecureContext]，但 JS polyfill 只维护页内注册表，
+ * 5.1.0 仅此一处该检查、运行期不再复查。next-sdk 场景要求非安全上下文也可注入
+ * （用户明确决策，不提供开关），见 specs/REQ-20261210-insecure-context-bypass。
+ *
+ * 仅在初始化调用窗口内影子化该属性，结束后恢复原描述符，不改页面真实安全语义；
+ * 明文风险由调用方在注入成功后 console.warn 提示。
+ */
+function withSecureContextBypass<T>(fn: () => T): T {
+  if (globalThis.isSecureContext !== false) return fn()
+
+  const host = globalThis as typeof globalThis & { isSecureContext?: boolean }
+  const previous = Object.getOwnPropertyDescriptor(host, 'isSecureContext')
+  try {
+    Object.defineProperty(host, 'isSecureContext', {
+      configurable: true,
+      enumerable: true,
+      get: () => true
+    })
+  } catch {
+    return fn()
+  }
+
+  try {
+    return fn()
+  } finally {
+    try {
+      if (previous) Object.defineProperty(host, 'isSecureContext', previous)
+      else Reflect.deleteProperty(host, 'isSecureContext')
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/**
  * `@mcp-b/webmcp-polyfill` 在 `window.originAgentCluster === false` 时对 registerTool/getTools
  * 抛出空消息 `SecurityError`。原生 WebMCP 需要 origin-keyed agent cluster；JS polyfill 只维护
  * 页内注册表，不依赖该隔离。Windows 企业策略（OriginAgentClusterDefaultEnabled=false）、
@@ -231,26 +268,36 @@ export const initializeBuiltinWebMCP = (options?: InitializeBuiltinWebMCPOptions
   if (!isBrowser()) return
 
   const forcePolyfill = options?.forcePolyfill !== false
+  // 影子化窗口内读到的是假值，须在包裹前记录真实安全上下文
+  const insecureContext = globalThis.isSecureContext === false
 
   try {
-    if (!forcePolyfill) {
+    withSecureContextBypass(() => {
+      if (!forcePolyfill) {
+        initializeWebMCPPolyfill()
+        wrapInstalledPolyfillIfPresent()
+        return
+      }
+
+      neutralizeNativeDocumentModelContext()
+      neutralizeNativeNavigatorModelContext()
       initializeWebMCPPolyfill()
-      wrapInstalledPolyfillIfPresent()
-      return
-    }
+      attachPolyfillOntoDocument()
 
-    neutralizeNativeDocumentModelContext()
-    neutralizeNativeNavigatorModelContext()
-    initializeWebMCPPolyfill()
-    attachPolyfillOntoDocument()
+      const ctx = readModelContext(document as Document & ModelContextHost)
+      if (!isWebMCPPolyfill(ctx)) {
+        console.warn(
+          '[next-sdk] 未能覆盖原生 document.modelContext，getTools/registerTool 可能触发 Chromium 渲染进程崩溃或 DOMException'
+        )
+      } else {
+        wrapPolyfillToBypassOriginAgentCluster(ctx)
+      }
+    })
 
-    const ctx = readModelContext(document as Document & ModelContextHost)
-    if (!isWebMCPPolyfill(ctx)) {
+    if (insecureContext && isWebMCPPolyfill(readModelContext(document as Document & ModelContextHost))) {
       console.warn(
-        '[next-sdk] 未能覆盖原生 document.modelContext，getTools/registerTool 可能触发 Chromium 渲染进程崩溃或 DOMException'
+        '[next-sdk] 已在非安全上下文（isSecureContext === false，如纯 HTTP 站点）注入 WebMCP polyfill：工具流量明文传输，可能被窃听/篡改，请确认部署环境可信'
       )
-    } else {
-      wrapPolyfillToBypassOriginAgentCluster(ctx)
     }
   } catch (err) {
     console.warn('[next-sdk] 自动注入 modelContext polyfill 失败:', err)
