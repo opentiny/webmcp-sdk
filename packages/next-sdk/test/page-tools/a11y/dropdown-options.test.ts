@@ -69,6 +69,62 @@ describe('buildA11yTree - 原生 select 列出选项', () => {
   })
 })
 
+describe('buildA11yTree - 敏感 select 列出打码后的选项', () => {
+  it('复现：有效期下拉框不列选项，Agent 不知道选项格式 —— 期望选项逐行列出，含数字的词打码，不标选中项', () => {
+    const root = setupRoot(`
+      <select aria-label="有效期月" autocomplete="cc-exp-month">
+        <option value="">月份</option>
+        <option value="01">01 - 一月</option>
+        <option value="05" selected>05 - 五月</option>
+        <option value="13" disabled>13 - 无效</option>
+      </select>
+    `)
+    const { lines, yaml } = buildA11yTree(root)
+
+    expect(lines.filter((l) => l.includes('- option')).map((l) => l.trim())).toEqual([
+      '- option "月份"',
+      '- option "## - 一月"',
+      '- option "## - 五月"',
+      '- option [disabled] "## - 无效"'
+    ])
+    expect(yaml).not.toContain('05')
+    expect(yaml).not.toContain('[selected]')
+  })
+
+  it('打码只替换含数字的词中的 ASCII 字母与数字，其他字符保留', () => {
+    const root = setupRoot(`
+      <select aria-label="付款卡" autocomplete="cc-number">
+        <option>Visa •••• 1234</option>
+        <option>A7X9Q2</option>
+        <option>2027年</option>
+      </select>
+    `)
+    const { lines } = buildA11yTree(root)
+
+    expect(lines.filter((l) => l.includes('- option')).map((l) => l.trim())).toEqual([
+      '- option "Visa •••• ####"',
+      '- option "######"',
+      '- option "####年"'
+    ])
+  })
+
+  it('选项超过 30 个时只列出前 30 个，排在后面的选中项不额外列出', () => {
+    const options = Array.from(
+      { length: 40 },
+      (_, i) => `<option value="${2026 + i}"${i === 35 ? ' selected' : ''}>${2026 + i}</option>`
+    )
+    const root = setupRoot(`<select aria-label="有效期年" autocomplete="cc-exp-year">${options.join('')}</select>`)
+    const { lines } = buildA11yTree(root)
+
+    const optionLines = lines.filter((l) => l.includes('- option'))
+    expect(optionLines).toHaveLength(30)
+    expect(optionLines.every((l) => l.trim() === '- option "####"')).toBe(true)
+    expect(
+      lines.some((l) => l.trim() === '- text "共 40 个选项，未列出 10 个；select 可按选项文字或 value 选择"')
+    ).toBe(true)
+  })
+})
+
 describe('buildA11yTree - 自定义下拉展开后的选项', () => {
   it('复现：点击展开的自定义下拉，选项被折叠进触发器一行 —— 期望每个选项单独一行并带编号', () => {
     const root = setupRoot(`

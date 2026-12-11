@@ -1,5 +1,6 @@
 import { isDisabledControl, isInShadowDom } from '../utils/dom'
 import { optionLabel } from '../a11y/utils'
+import { isSensitiveField, maskSensitiveText } from '../a11y/sensitive'
 import { beginAction, withSettleNote } from '../utils/network'
 import { REF_ACTION_LABELS, type ActionContext } from '../context'
 
@@ -31,12 +32,14 @@ export async function handleSelect(args: any, ctx: ActionContext) {
     return ctx.actionError(`${REF_ACTION_LABELS.select}结果: ${subject} 已禁用，不能选择`)
   }
 
-  const match = matchOption(targetSelect, args.text)
+  const sensitive = isSensitiveField(targetSelect)
+  const match = matchOption(targetSelect, args.text, sensitive)
   if ('error' in match) {
     return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 元素 ${args.index} ${match.error}`)
   }
   if (match.option.disabled || match.option.parentElement?.matches('optgroup[disabled]')) {
-    return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 元素 ${args.index} 的选项「${optionLabel(match.option)}」已禁用，不能选择`)
+    const label = sensitive ? maskSensitiveText(optionLabel(match.option)) : optionLabel(match.option)
+    return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 元素 ${args.index} 的选项「${label}」已禁用，不能选择`)
   }
 
   const action = beginAction()
@@ -51,20 +54,38 @@ export async function handleSelect(args: any, ctx: ActionContext) {
 
 const MAX_LISTED_OPTIONS = 50
 
-function describeOptions(options: HTMLOptionElement[]): string {
+/** 敏感下拉框只列出打码后的选项文字，不列 value */
+function describeOptions(options: HTMLOptionElement[], sensitive: boolean): string {
   const shown = options.slice(0, MAX_LISTED_OPTIONS).map((o) => {
     const label = optionLabel(o)
+    if (sensitive) return maskSensitiveText(label)
     return o.value === label ? label : `${label}（value=${o.value}）`
   })
   const more = options.length > MAX_LISTED_OPTIONS ? `…共 ${options.length} 个` : ''
   return shown.join('、') + more
 }
 
+/** 文字与 value 都相同的选项只保留第一个 */
+function distinctOptions(options: HTMLOptionElement[]): HTMLOptionElement[] {
+  const seen = new Set<string>()
+  return options.filter((o) => {
+    const key = `${optionLabel(o)}\u0000${o.value}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 /**
  * 按选项文字（空白折叠）→ value → 不区分大小写的选项文字依次匹配。
  * 快照列出的是选项文字，所以文字优先；文字与另一个选项的 value 相同时不会误选。
+ * 某一轮命中多个选项时，若其中恰好一个的 value 等于输入，选中它。
  */
-function matchOption(select: HTMLSelectElement, text: string): { option: HTMLOptionElement } | { error: string } {
+function matchOption(
+  select: HTMLSelectElement,
+  text: string,
+  sensitive: boolean
+): { option: HTMLOptionElement } | { error: string } {
   const options = Array.from(select.options)
   const wanted = text.replace(/\s+/g, ' ').trim()
   const passes: Array<(o: HTMLOptionElement) => boolean> = [
@@ -72,12 +93,17 @@ function matchOption(select: HTMLSelectElement, text: string): { option: HTMLOpt
     (o) => o.value === text,
     (o) => optionLabel(o).toLowerCase() === wanted.toLowerCase(),
   ]
+  const masked = sensitive ? '（含数字的部分已打码）' : ''
   for (const pass of passes) {
-    const matched = options.filter(pass)
+    const matched = distinctOptions(options.filter(pass))
     if (matched.length === 1) return { option: matched[0] }
     if (matched.length > 1) {
-      return { error: `中有 ${matched.length} 个选项与「${text}」匹配，请改用 value 指定：${describeOptions(matched)}` }
+      const byValue = matched.filter((o) => o.value === text)
+      if (byValue.length === 1) return { option: byValue[0] }
+      return {
+        error: `中有 ${matched.length} 个选项与「${text}」匹配，请改用 value 指定${masked}：${describeOptions(matched, sensitive)}`
+      }
     }
   }
-  return { error: `中没有与「${text}」匹配的选项。可选项：${describeOptions(options)}` }
+  return { error: `中没有与「${text}」匹配的选项。可选项${masked}：${describeOptions(options, sensitive)}` }
 }
