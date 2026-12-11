@@ -93,6 +93,26 @@ describe('handleSelect - 选项匹配与失败提示', () => {
     expect(select.value).toBe('a')
   })
 
+  it('复现：两个选项文字都是 A，value 分别为 B 和 A；按提示改用 value 仍报歧义 —— 期望选中 value 为 A 的选项', async () => {
+    const select = setup('<option value="B">A</option><option value="A">A</option>')
+
+    const res = await handleSelect({ index: 0, text: 'A' }, contextFor(select))
+
+    expect(res).not.toHaveProperty('isError')
+    expect(select.selectedIndex).toBe(1)
+  })
+
+  it('文字与 value 都相同的多个选项视为同一个选项，选中第一个', async () => {
+    const select = setup(
+      '<option value="">请选择</option><option value="sh">上海</option><option value="sh">上海</option>'
+    )
+
+    const res = await handleSelect({ index: 0, text: '上海' }, contextFor(select))
+
+    expect(res).not.toHaveProperty('isError')
+    expect(select.selectedIndex).toBe(1)
+  })
+
   it('匹配到的选项被禁用时返回错误，选中项不变', async () => {
     const select = setup('<option>北京</option><option disabled>上海</option>')
 
@@ -100,6 +120,52 @@ describe('handleSelect - 选项匹配与失败提示', () => {
 
     expect(res).toMatchObject({ isError: true, content: [{ text: '选择结果: 元素 0 的选项「上海」已禁用，不能选择' }] })
     expect(select.value).toBe('北京')
+  })
+
+  it('复现：敏感下拉框匹配失败时错误信息列出选项文字和 value —— 期望只列出打码后的选项文字', async () => {
+    const select = setup(
+      '<option value="">月份</option><option value="01">01 - 一月</option><option value="02">02 - 二月</option>'
+    )
+    select.setAttribute('autocomplete', 'cc-exp-month')
+
+    const res = await handleSelect({ index: 0, text: '十三月' }, contextFor(select))
+
+    expect(res).toMatchObject({
+      isError: true,
+      content: [
+        {
+          text: '选择结果: 元素 0 中没有与「十三月」匹配的选项。可选项（含数字的部分已打码）：月份、## - 一月、## - 二月'
+        }
+      ]
+    })
+  })
+
+  it('敏感下拉框匹配到多个选项时只列出打码后的选项文字', async () => {
+    const select = setup('<option value="p1">Visa 1111</option><option value="p2">Visa 1111</option>')
+    select.setAttribute('autocomplete', 'cc-number')
+
+    const res = await handleSelect({ index: 1, text: 'Visa 1111' }, contextFor(select))
+
+    expect(res).toMatchObject({
+      isError: true,
+      content: [
+        {
+          text: '选择结果: 元素 1 中有 2 个选项与「Visa 1111」匹配，请改用 value 指定（含数字的部分已打码）：Visa ####、Visa ####'
+        }
+      ]
+    })
+  })
+
+  it('敏感下拉框按 value 命中禁用选项时，错误信息中的选项文字打码', async () => {
+    const select = setup('<option value="01">01 - 一月</option><option value="02" disabled>02 - 二月</option>')
+    select.setAttribute('autocomplete', 'cc-exp-month')
+
+    const res = await handleSelect({ index: 0, text: '02' }, contextFor(select))
+
+    expect(res).toMatchObject({
+      isError: true,
+      content: [{ text: '选择结果: 元素 0 的选项「## - 二月」已禁用，不能选择' }]
+    })
   })
 
   it('选中后依次派发一次 input 与一次 change，两者都冒泡', async () => {

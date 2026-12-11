@@ -25,6 +25,7 @@ import {
   buildSensitiveTreeContext,
   isNameSourceTainted,
   isSensitiveField,
+  maskSensitiveText,
   resolveIdRefs,
   type SensitiveTreeContext,
 } from './sensitive'
@@ -235,8 +236,7 @@ export function buildVNode(
 
   const children: VNode[] = []
   // 原生 <select> 不递归 <option> / <optgroup>：选项由 select.options 收集后在序列化时逐行列出，避免重复输出。
-  // 敏感 <select> 不收集选项，防止候选项/选中态泄密
-  const selectOptions = tagName === 'select' && !sensitive ? collectSelectOptions(el as HTMLSelectElement) : undefined
+  const selectOptions = tagName === 'select' ? collectSelectOptions(el as HTMLSelectElement, sensitive) : undefined
   if (tagName !== 'select') {
     for (const child of getComposedChildren(el)) {
       const childVNode = buildVNode(
@@ -273,12 +273,13 @@ export function buildVNode(
   return vnode
 }
 
-function collectSelectOptions(select: HTMLSelectElement): SelectOptionInfo[] {
+/** 敏感下拉框的选项文字打码，且不记录选中态：选中项不标出，也不因选中而越过数量上限被列出 */
+function collectSelectOptions(select: HTMLSelectElement, sensitive: boolean): SelectOptionInfo[] {
   return Array.from(select.options)
     .filter((o) => !o.hidden)
     .map((o) => ({
-      label: optionLabel(o),
-      selected: o.selected,
+      label: sensitive ? maskSensitiveText(optionLabel(o)) : optionLabel(o),
+      selected: !sensitive && o.selected,
       disabled: o.disabled || (o.parentElement?.tagName === 'OPTGROUP' && (o.parentElement as HTMLOptGroupElement).disabled),
     }))
 }
