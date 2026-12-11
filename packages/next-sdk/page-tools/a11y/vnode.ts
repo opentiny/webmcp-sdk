@@ -19,6 +19,7 @@ import {
   hasOwnPointerCursor,
   extractTooltipText,
   optionLabel,
+  listSelectableOptions,
 } from './utils'
 import { scrollContainerToken } from '../utils/scroll'
 import {
@@ -236,7 +237,7 @@ export function buildVNode(
 
   const children: VNode[] = []
   // 原生 <select> 不递归 <option> / <optgroup>：选项由 select.options 收集后在序列化时逐行列出，避免重复输出。
-  const selectOptions = tagName === 'select' ? collectSelectOptions(el as HTMLSelectElement, sensitive) : undefined
+  const selectOptions = tagName === 'select' ? collectSelectOptions(el as HTMLSelectElement, sensitive, blacklistSet) : undefined
   if (tagName !== 'select') {
     for (const child of getComposedChildren(el)) {
       const childVNode = buildVNode(
@@ -274,10 +275,12 @@ export function buildVNode(
 }
 
 /** 敏感下拉框的选项文字打码，且不记录选中态：选中项不标出，也不因选中而越过数量上限被列出 */
-function collectSelectOptions(select: HTMLSelectElement, sensitive: boolean): SelectOptionInfo[] {
-  return Array.from(select.options)
-    .filter((o) => !o.hidden)
-    .map((o) => ({
+function collectSelectOptions(
+  select: HTMLSelectElement,
+  sensitive: boolean,
+  blacklistSet: ReadonlySet<Element>,
+): SelectOptionInfo[] {
+  return listSelectableOptions(select, blacklistSet).map((o) => ({
       label: sensitive ? maskSensitiveText(optionLabel(o)) : optionLabel(o),
       selected: !sensitive && o.selected,
       disabled: o.disabled || (o.parentElement?.tagName === 'OPTGROUP' && (o.parentElement as HTMLOptGroupElement).disabled),
@@ -405,9 +408,17 @@ function computeSafeAccessibleName(
   return getTaintedDeclaredName(el, sensitiveCtx) || getSafeAssociatedLabelName(el, config, sensitiveCtx)
 }
 
-/** 子节点自身无 ref，且子树无可交互子孙 → 纯静态分支（可上提文案） */
+/**
+ * 必须单独成行、不能被父级吸收或穿透的节点：有 ref 的可交互节点，以及原生 `<select>`。
+ * 禁用的下拉框没有 ref，但它的当前值与选项不是文字，并入父级名称会丢失。
+ */
+function isKept(vnode: VNode): boolean {
+  return vnode.ref !== undefined || vnode.selectOptions !== undefined
+}
+
+/** 子节点自身不单独成行，且子树没有需要单独成行的子孙 → 纯静态分支（可上提文案） */
 function isStaticBranch(vnode: VNode): boolean {
-  return vnode.ref === undefined && !hasInteractiveDescendant(vnode)
+  return !isKept(vnode) && !hasInteractiveDescendant(vnode)
 }
 
 /**
@@ -438,7 +449,7 @@ function isEmptyLandmarkShell(
   hasInteractive: boolean,
   sensitiveCtx: SensitiveTreeContext,
 ): boolean {
-  if (!isStructuralNamedNode(vnode) || vnode.ref !== undefined || hasInteractive) return false
+  if (!isStructuralNamedNode(vnode) || isKept(vnode) || hasInteractive) return false
   if (vnode.children.some(hasValue)) return false
   if (collectDirectTextNodes(vnode.el).trim()) return false
   const declared = resolveDeclaredName(vnode, sensitiveCtx)
@@ -554,7 +565,7 @@ function canOmitStaticChild(
  * 用于过滤空容器子树，避免输出无内容的嵌套层级
  */
 export function hasValue(vnode: VNode): boolean {
-  if (vnode.ref !== undefined || vnode.name.trim() !== '') return true
+  if (isKept(vnode) || vnode.name.trim() !== '') return true
   return vnode.children.some(hasValue)
 }
 
@@ -563,19 +574,19 @@ export function hasValue(vnode: VNode): boolean {
  * 用于判断父节点是否可以安全省略其子节点输出。
  */
 function hasInteractiveDescendant(vnode: VNode): boolean {
-  return vnode.children.some(c => c.ref !== undefined || hasInteractiveDescendant(c))
+  return vnode.children.some(c => isKept(c) || hasInteractiveDescendant(c))
 }
 
 const isScrollContainerVNode = (v: VNode) => v.tokens.some((t) => t.startsWith('scrollable='))
 
 /**
- * 找到子树中恰好唯一一个有 ref 的节点，若有多个则返回 null。
+ * 找到子树中恰好唯一一个需要单独成行的节点（见 isKept），若有多个则返回 null。
  * 用于判断是否可将该子节点与父节点合并输出。
  */
-function findSingleRefDescendant(vnode: VNode): VNode | null {
+function findSingleKeptDescendant(vnode: VNode): VNode | null {
   const refs: VNode[] = []
   const collect = (v: VNode) => {
-    if (v.ref !== undefined) refs.push(v)
+    if (isKept(v)) refs.push(v)
     if (refs.length > 1) return  // 超过一个就提前退出
     v.children.forEach(collect)
   }
@@ -595,8 +606,8 @@ export function shouldPassThrough(vnode: VNode, opts: A11yTreeShapeOptions): boo
   if (!opts.pruneUnnamed) return false
   // preserveRoles 中的角色强制保留
   if (opts.preserveRoles.includes(vnode.role)) return false
-  // 有 ref（交互节点）→ 永远保留
-  if (vnode.ref !== undefined) return false
+  // 有 ref（交互节点）或列出选项的下拉框 → 永远保留
+  if (isKept(vnode)) return false
   // 有 accessible name → 保留（兼顾内容理解场景）
   if (vnode.name.trim() !== '') return false
   // 无 ref 且无 name → 透明穿透
@@ -628,10 +639,6 @@ export function serializeVNode(
   sensitiveCtx?: SensitiveTreeContext,
 ): string[] {
   sensitiveCtx ??= buildSensitiveTreeContext(vnode.el)
-  if (vnode.selectOptions) {
-    const [head, ...rest] = serializeVNode({ ...vnode, selectOptions: undefined }, depth, opts, emittedRefs, sensitiveCtx)
-    return head === undefined ? rest : [head, ...serializeSelectOptions(vnode.selectOptions, depth + 1), ...rest]
-  }
   const hasInteractive = hasInteractiveDescendant(vnode)
   const forceKeepStructure =
     opts.preserveRoles.includes(vnode.role) || isStructuralNamedNode(vnode)
@@ -670,7 +677,11 @@ export function serializeVNode(
     const uncovered = vnode.children.filter(
       (c) => getStaticDisplayText(c) !== '' && !canOmitStaticChild(c, displayName, false),
     )
-    return [line, ...uncovered.flatMap((c) => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx))]
+    return [
+      line,
+      ...serializeSelectOptions(vnode.selectOptions ?? [], depth + 1),
+      ...uncovered.flatMap((c) => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx)),
+    ]
   }
 
   // preserveRoles / 声明名 landmark 且无交互：保留结构，父级只用声明名，子节点照常输出
@@ -678,7 +689,7 @@ export function serializeVNode(
     const outputName = resolveDeclaredName(vnode, sensitiveCtx)
     const line = `${indent}- ${vnode.role}${formatEmittedRef(vnode.ref)}${tokenStr}${formatNameAttr(outputName)}`
     const childLines = vnode.children.flatMap(c => serializeVNode(c, depth + 1, opts, emittedRefs, sensitiveCtx))
-    return [line, ...childLines]
+    return [line, ...serializeSelectOptions(vnode.selectOptions ?? [], depth + 1), ...childLines]
   }
 
   // ── 混合子树：Static-Lift + Interactive-Keep ──
@@ -728,10 +739,12 @@ export function serializeVNode(
   if (vnode.ref !== undefined && !isEditingHost(vnode.el)) {
     // 子树中唯一一个 ref 节点且是无子 ref 的 generic 时，将其 name 提升到父节点，省略子节点输出。
     // 注意：编辑宿主（contenteditable）必须保留自身 textbox ref，避免被内部白名单非可编辑子节点替换目标。
-    const singleChild = findSingleRefDescendant(vnode)
+    const singleChild = findSingleKeptDescendant(vnode)
     if (
       singleChild &&
       singleChild.role === 'generic' &&
+      // 合并只输出一行，下拉框的选项行会丢失
+      singleChild.selectOptions === undefined &&
       !hasInteractiveDescendant(singleChild) &&
       staticChildren.length === 0 &&
       // 合并行用子节点 ref、父节点 tokens：任一方是滚动容器时 scrollable 与编号会对应到不同元素

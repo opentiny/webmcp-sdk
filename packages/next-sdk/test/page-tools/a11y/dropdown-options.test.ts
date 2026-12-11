@@ -69,6 +69,101 @@ describe('buildA11yTree - 原生 select 列出选项', () => {
   })
 })
 
+describe('buildA11yTree - 禁用的原生 select', () => {
+  it('复现：有名称的禁用下拉框整段消失 —— 前置：下拉框 disabled 且有 aria-label；步骤：生成快照；期望：输出下拉框行（含当前值）和选项', () => {
+    const root = setupRoot(`
+      <p>说明</p>
+      <select disabled aria-label="套餐"><option selected>基础版</option><option>专业版</option></select>
+    `)
+    const { lines } = buildA11yTree(root)
+
+    expect(lines).toEqual([
+      '- paragraph "说明"',
+      String.raw`- listbox [disabled value=\"基础版\"] "套餐"`,
+      '  - option [selected] "基础版"',
+      '  - option "专业版"'
+    ])
+  })
+
+  it('没有名称的禁用下拉框输出下拉框行和选项', () => {
+    const root = setupRoot(
+      `<p>说明</p><select disabled><option selected>基础版</option><option>专业版</option></select>`
+    )
+    const { lines } = buildA11yTree(root)
+
+    expect(lines.slice(1)).toEqual([
+      String.raw`- listbox [disabled value=\"基础版\"]`,
+      '  - option [selected] "基础版"',
+      '  - option "专业版"'
+    ])
+  })
+
+  it('label 包裹的禁用下拉框在 label 文字的下一级输出，不被并入 label 文字', () => {
+    const root = setupRoot(
+      `<p>说明</p><label>套餐 <select disabled><option selected>基础版</option><option>专业版</option></select></label>`
+    )
+    const { lines } = buildA11yTree(root)
+
+    expect(lines.slice(1)).toEqual([
+      '- generic "套餐"',
+      String.raw`  - listbox [disabled value=\"基础版\"] "套餐"`,
+      '    - option [selected] "基础版"',
+      '    - option "专业版"'
+    ])
+  })
+
+  it('没有可列出选项的禁用下拉框仍输出下拉框行', () => {
+    const root = setupRoot(`<p>说明</p><select disabled aria-label="套餐"></select>`)
+    const { lines } = buildA11yTree(root)
+
+    expect(lines.slice(1)).toEqual(['- listbox [disabled] "套餐"'])
+  })
+
+  it('编号元素内唯一的子节点是 role="generic" 的禁用下拉框时，不与编号元素合并为一行', () => {
+    const root = setupRoot(`
+      <div role="button" tabindex="0">付款方式 <select disabled role="generic"><option>银行卡</option><option>余额</option></select></div>
+    `)
+    const { lines } = buildA11yTree(root)
+
+    expect(lines).toEqual([
+      '- button #0 "付款方式"',
+      String.raw`  - generic [disabled value=\"银行卡\"]`,
+      '    - option [selected] "银行卡"',
+      '    - option "余额"'
+    ])
+  })
+})
+
+describe('buildA11yTree - 隐藏与黑名单中的选项', () => {
+  it('复现：用户在下拉里看不到的选项被列出 —— 前置：选项所在 optgroup 带 hidden，或选项 display:none、aria-hidden、hidden；步骤：生成快照；期望：这些选项不列出', () => {
+    const root = setupRoot(`
+      <select aria-label="城市">
+        <option>北京</option>
+        <optgroup label="停用" hidden><option>天津</option></optgroup>
+        <option style="display: none">重庆</option>
+        <option aria-hidden="true">成都</option>
+        <option hidden>西安</option>
+      </select>
+    `)
+    const { lines } = buildA11yTree(root)
+
+    expect(lines.filter((l) => l.includes('- option')).map((l) => l.trim())).toEqual(['- option [selected] "北京"'])
+  })
+
+  it('命中黑名单的选项与黑名单 optgroup 内的选项不列出', () => {
+    const root = setupRoot(`
+      <select aria-label="城市">
+        <option>北京</option>
+        <option class="internal">测试城市</option>
+        <optgroup label="内部" class="internal"><option>灰度城市</option></optgroup>
+      </select>
+    `)
+    const { lines } = buildA11yTree(root, { blacklist: ['.internal'] })
+
+    expect(lines.filter((l) => l.includes('- option')).map((l) => l.trim())).toEqual(['- option [selected] "北京"'])
+  })
+})
+
 describe('buildA11yTree - 敏感 select 列出打码后的选项', () => {
   it('复现：有效期下拉框不列选项，Agent 不知道选项格式 —— 期望选项逐行列出，含数字的词打码，不标选中项', () => {
     const root = setupRoot(`

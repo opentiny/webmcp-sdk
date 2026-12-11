@@ -1,5 +1,5 @@
 import { isDisabledControl, isInShadowDom } from '../utils/dom'
-import { optionLabel } from '../a11y/utils'
+import { listSelectableOptions, optionLabel } from '../a11y/utils'
 import { isSensitiveField, maskSensitiveText } from '../a11y/sensitive'
 import { beginAction, withSettleNote } from '../utils/network'
 import { REF_ACTION_LABELS, type ActionContext } from '../context'
@@ -86,7 +86,7 @@ function matchOption(
   text: string,
   sensitive: boolean
 ): { option: HTMLOptionElement } | { error: string } {
-  const options = Array.from(select.options)
+  const options = listSelectableOptions(select)
   const wanted = text.replace(/\s+/g, ' ').trim()
   const passes: Array<(o: HTMLOptionElement) => boolean> = [
     (o) => optionLabel(o) === wanted,

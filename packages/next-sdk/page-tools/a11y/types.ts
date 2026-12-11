@@ -29,7 +29,7 @@ export interface VNode {
   el: HTMLElement
   /** 包含的子节点列表 */
   children: VNode[]
-  /** 原生 `<select>` 的选项（敏感下拉框不收集）；序列化时逐行列在下拉框行下 */
+  /** 原生 `<select>` 中用户能看到的选项（敏感下拉框的选项文字打码、不记录选中态）；序列化时逐行列在下拉框行下 */
   selectOptions?: SelectOptionInfo[]
 }
 
