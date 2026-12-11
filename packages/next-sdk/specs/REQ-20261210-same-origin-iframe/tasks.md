@@ -20,10 +20,13 @@
   - [x] 测试：`test/page-tools/page-agent-tool-diff-session.test.ts`（`pageAgentTool - 同源 iframe 的旧编号`）
 - [x] Task 6: 文档、Skill 与 Spec 索引
   - 产物：`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/page-tools/page-agent-prompt.md`、`skills/page-agent/SKILL.md`、`specs/README.md`
+- [x] Task 7: iframe 内 `click` 派发给命中的后代元素
+  - 产物：`patches/@page-agent__page-controller@1.12.4.patch`、根 `package.json`、`pnpm-workspace.yaml`
+  - [x] 测试：`packages/next-sdk/test/page-tools/click-iframe.test.ts`（`handleClick - 同源 iframe 内的元素`）
 
 ## 依赖顺序
 
-1 → 2 → 3 → 4 → 5 → 6
+1 → 2 → 3 → 4 → 5 → 6 → 7
 
 ## 验收命令
 
