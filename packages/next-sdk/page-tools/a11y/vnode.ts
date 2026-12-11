@@ -167,7 +167,7 @@ export function buildVNode(
   if (!name.trim() && !sensitive) {
     const hasElementChildren = getComposedChildren(el).some((c) => !isHidden(c) && !blacklistSet.has(c))
     if (!hasElementChildren) {
-      const text = collectDescendantText(el, config, blacklistSet)
+      const text = collectDescendantText(el, config, { excluded: blacklistSet, composed: true })
       if (text) {
         name = text
       }

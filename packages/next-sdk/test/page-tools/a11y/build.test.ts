@@ -939,4 +939,35 @@ describe('buildA11yTree - 行内子元素全部隐藏时保留行文字', () => 
 
     expect(lines).toEqual(['- generic "季度报告.pdf"'])
   })
+
+  /** 行元素带 open shadow root：light 为宿主的子内容，shadow 为 shadow root 的内容 */
+  function setupShadowRow(light: string, shadow: string): HTMLElement {
+    const root = setupRoot(`<div class="row">${light}</div>`)
+    root.querySelector('.row')!.attachShadow({ mode: 'open' }).innerHTML = shadow
+    return root
+  }
+
+  it('复现：shadow root 里只有隐藏元素、没有 slot —— 前置：宿主的 light DOM 有文字但未分配到 slot，页面不显示；步骤：生成快照；期望：这段文字不进入快照', () => {
+    const { lines } = buildA11yTree(setupShadowRow('未分配的文字', '<span hidden>操作</span>'))
+
+    expect(lines).toEqual([])
+  })
+
+  it('shadow root 里有隐藏元素和 slot 时，输出分配到 slot 的文字', () => {
+    const { lines } = buildA11yTree(setupShadowRow('季度报告.pdf', '<slot></slot><span hidden>操作</span>'))
+
+    expect(lines).toEqual(['- generic "季度报告.pdf"'])
+  })
+
+  it('shadow root 里只有文本时，输出 shadow root 中显示的文字，不输出未分配的 light DOM 文字', () => {
+    const { lines } = buildA11yTree(setupShadowRow('未分配的文字', '组件内文字'))
+
+    expect(lines).toEqual(['- generic "组件内文字"'])
+  })
+
+  it('嵌套 slot 的内层被隐藏时，内层的默认内容不进入快照', () => {
+    const { lines } = buildA11yTree(setupShadowRow('', '<slot><slot hidden>隐藏的默认内容</slot></slot>'))
+
+    expect(lines).toEqual([])
+  })
 })

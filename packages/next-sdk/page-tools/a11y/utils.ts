@@ -137,9 +137,15 @@ export function collectTitleLabel(el: Element): string {
  * 收集子孙节点的文本内容，用作无障碍名字的兜底。
  * 当普通计算无法提取文本时，遍历后代并拼接可见文本。
  * @param config 已规整的无障碍配置；传入后角色判断会尊重页面自定义 roles 规则
- * @param excluded 不收集文字的元素（如黑名单），跳过其整棵子树
+ * @param options.excluded 不收集文字的元素（如黑名单），跳过其整棵子树
+ * @param options.composed 按 composed tree 遍历：进入 shadow root、展开 `<slot>`，不读未分配到 slot 的 light DOM 文字
  */
-export function collectDescendantText(el: Element, config?: ResolvedA11yConfig, excluded?: ReadonlySet<Element>): string {
+export function collectDescendantText(
+  el: Element,
+  config?: ResolvedA11yConfig,
+  options: { excluded?: ReadonlySet<Element>; composed?: boolean } = {},
+): string {
+  const { excluded, composed = false } = options
   if (isSensitiveField(el)) return ''
   let text = ''
   const walk = (node: Node) => {
@@ -170,7 +176,7 @@ export function collectDescendantText(el: Element, config?: ResolvedA11yConfig, 
         }
       }
 
-      for (const child of Array.from(element.childNodes)) {
+      for (const child of composed ? composedChildNodes(element) : Array.from(element.childNodes)) {
         walk(child)
       }
     }
@@ -182,6 +188,20 @@ export function collectDescendantText(el: Element, config?: ResolvedA11yConfig, 
 // 按 assignedElements 方法识别 <slot>，不用 instanceof：同源 iframe 内的节点属于另一个 realm
 function isSlotElement(node: Element): node is HTMLSlotElement {
   return typeof (node as Partial<HTMLSlotElement>).assignedElements === 'function'
+}
+
+/**
+ * 元素在 composed tree 中的子节点（含文本节点）：有 shadowRoot 时遍历 shadow tree，
+ * `<slot>` 换成分配给它的节点（没有分配时用 slot 自身的内容），未分配到 slot 的 light DOM 节点不渲染、不返回。
+ */
+function composedChildNodes(el: Element): Node[] {
+  if (el.shadowRoot) return Array.from(el.shadowRoot.childNodes)
+  if (isSlotElement(el)) {
+    // 不用 flatten：嵌套 slot 逐层展开，每层都要经过隐藏判断
+    const assigned = el.assignedNodes()
+    if (assigned.length > 0) return assigned
+  }
+  return Array.from(el.childNodes)
 }
 
 /**

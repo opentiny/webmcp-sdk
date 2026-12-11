@@ -30,6 +30,7 @@
 
 - 末级文本兜底判断「是否有元素子节点」时，只计入会生成 VNode 的子元素：`isHidden` 为真（含 `display: none`、`visibility: hidden`、`hidden` 属性、`aria-hidden="true"`、`opacity: 0`、宽或高为 0 且裁剪、非内容元素）或命中黑名单的子元素不计入。
 - 兜底收集文本时沿用 `collectDescendantText`，隐藏子元素与命中黑名单的子元素内的文字不进入名称。
+- 兜底按页面实际渲染的 composed tree 收集文本：元素有 shadow root 时读 shadow root 的内容，`<slot>` 换成分配给它的节点（没有分配时用 slot 自身的内容），嵌套 slot 逐层展开并逐层判断隐藏；没有分配到 slot 的 light DOM 文字不收集。
 
 ### Out of Scope
 
@@ -44,6 +45,8 @@
 2. 子元素以 `hidden` 属性、`aria-hidden="true"`、`visibility: hidden` 隐藏时，行文字同样保留。
 3. 元素还有可见子元素时，仍由子元素各自输出文字，隐藏子元素的文字不进入快照，文字不重复。
 4. 行内唯一的子元素命中黑名单时，行保留自身文字，黑名单元素的文字不进入名称。
+5. 元素带 shadow root 时，快照只输出页面上显示的文字。
+   - 验收：shadow root 里只有隐藏元素、没有 slot 时，宿主 light DOM 中的文字不输出；有 slot 时输出分配到 slot 的文字；shadow root 里只有文本时输出该文本；嵌套 slot 的内层隐藏时，内层的默认内容不输出。
 
 ## 非功能要求
 
