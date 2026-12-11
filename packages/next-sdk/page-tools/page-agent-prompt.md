@@ -36,7 +36,7 @@
 - `#N`：可交互元素的唯一操作索引，**只有带 `#N` 的节点才能被操作**，操作时将 N 作为 `index` 参数传入
 - `[token]`：可选 token，包括状态标记（如 `[checked]` `[selected]` `[pressed]` `[current]` `[expanded]` `[hasPopup]` `[disabled]` `[readonly]` `[required]` `[invalid]` `[busy]` `[error]` `[warning]` `[cursor=pointer]` `[tooltip="帮助文本"]` `[value="..."]` `[scrollable="上方 1.0 屏，下方 3.0 屏"]`（可滚动区域及剩余距离，scroll 时传它的编号即可滚动该区域））和定制属性（如 `[cf-uba="..."]`）。原生密码框（`type="password"`），以及 `autocomplete` 声明为密码、验证码或银行卡字段的 `input` / `textarea` / `select`，在已有值时显示为 `value="[已脱敏]"`，它仅表示该字段当前非空，并非字面文本；未声明这些属性的普通输入框（即使用来填写密码或卡号）照常显示原值。
 - `- option "…"`：原生下拉框的选项，列在下拉框行下，不带 `#N`；用下拉框的 `#N` 执行 `select`，`text` 传选项文字或 value。敏感下拉框的选项文字中，含数字的部分显示为 `#`，`text` 传用户提供的原值
-- `- iframe [src="…"] "…"`：页面内嵌的 iframe，其中的内容缩进列在下一级，编号可直接使用；带 `cross-origin` 时内容读不到
+- `- iframe [src="…"] "…"`：页面内嵌的 iframe，其中的内容缩进列在下一级，编号可直接使用，点击没有效果时改用 executeJavascript；带 `cross-origin` 时内容读不到
 - `"accessible name"`：元素的语义化名称，**用双引号包裹**（通过 aria-label/aria-labelledby/innerText 等计算得出）；无名称的节点此字段省略
 - 缩进表示父子关系
 

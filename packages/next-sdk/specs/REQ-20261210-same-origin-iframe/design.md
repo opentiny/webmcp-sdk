@@ -8,7 +8,7 @@
 - `sensitive.ts` 的 `walkDeep`：扫描敏感控件和 `aria-labelledby` / `aria-owns` 引用时进入 iframe 文档。构树时的敏感上下文和 `page-agent-tool.ts` 的新敏感控件检测都基于它，iframe 内的控件按相同规则脱敏。
 - `buildVNode`：iframe 的角色为 `iframe`（显式 role 与 `a11yConfig.roles` 优先），`title` 作为声明名，不再当作 tooltip；`frameSourceToken` 输出 `src`，读不到文档时追加 `cross-origin`。iframe 不分配编号。
 
-序列化时 iframe 是文档边界：祖先的内容汇总（`innerText`）读不到其中文字，所以 `hasInteractiveDescendant` 把 iframe 计为交互分支，`isStaticBranch` 排除 iframe，`findSingleRefDescendant` 计入 iframe，祖先不会折叠、上提或合并掉它。`serializeVNode` 对 iframe 输出一行，再在下一级输出子文档内容。
+序列化时 iframe 是文档边界：祖先的内容汇总（`innerText`）读不到其中文字，所以 `hasInteractiveDescendant` 把 iframe 计为交互分支，`isStaticBranch` 排除 iframe，`findSingleKeptDescendant` 计入 iframe，祖先不会折叠、上提或合并掉它。`serializeVNode` 对 iframe 输出一行，再在下一级输出子文档内容。
 
 `src` 经 `utils/url.ts` 的 `displayUrl` 处理：同源只留路径，跨域留 origin + 路径，去掉查询串、hash 与用户信息。`displayUrl` 从 `utils/network.ts` 移出，`frame.ts` 若导入 `network.ts` 会形成 `sensitive → frame → network → dom → sensitive` 的循环。
 
