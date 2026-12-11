@@ -4,7 +4,7 @@
 
 `a11y/frame.ts` 的 `getFrameDocument(el)` 返回同源 iframe 的 `contentDocument`，跨源时返回 null。下面三处经由它进入 iframe：
 
-- `getComposedChildren`：iframe 的子节点是其文档 `body` 的子元素。`buildVNode` 递归时沿用同一个 `ElementRefAllocator`，编号与页面其他元素连续；`WeakMap` 可以持有同一 JS 上下文中其他同源文档的节点，iframe 重新加载后旧元素断开连接，按现有「元素移除」处理。
+- `getComposedChildren`：iframe 的子节点是其文档 `body` 的子元素；`body` 没有子元素时返回 `body` 本身，由末级文本兜底输出 `body` 的文字（`body` 带 `cursor: pointer` 时按常规规则分配编号）。`buildVNode` 递归时沿用同一个 `ElementRefAllocator`，编号与页面其他元素连续；`WeakMap` 可以持有同一 JS 上下文中其他同源文档的节点。
 - `sensitive.ts` 的 `walkDeep`：扫描敏感控件和 `aria-labelledby` / `aria-owns` 引用时进入 iframe 文档。构树时的敏感上下文和 `page-agent-tool.ts` 的新敏感控件检测都基于它，iframe 内的控件按相同规则脱敏。
 - `buildVNode`：iframe 的角色为 `iframe`（显式 role 与 `a11yConfig.roles` 优先），`title` 作为声明名，不再当作 tooltip；`frameSourceToken` 输出 `src`，读不到文档时追加 `cross-origin`。iframe 不分配编号。
 
@@ -12,22 +12,25 @@
 
 `src` 经 `utils/url.ts` 的 `displayUrl` 处理：同源只留路径，跨域留 origin + 路径，去掉查询串、hash 与用户信息。`displayUrl` 从 `utils/network.ts` 移出，`frame.ts` 若导入 `network.ts` 会形成 `sensitive → frame → network → dom → sensitive` 的循环。
 
-iframe 内元素属于另一个 realm，`instanceof` 判断改为按 `tagName` 或命名空间：`fill`（`INPUT` / `TEXTAREA`，降级写值用元素自身原型上的 setter）、`select`（`SELECT`）、`isEditingHost`（HTML 命名空间）、`label for` 的目标（在 label 的 `ownerDocument` 中查找）、`aria-describedby` 的 tooltip（在元素的 `ownerDocument` 中查找）。`click` 使用的 `clickElement` 已按 `ownerDocument` 处理，不需要改。
+iframe 内元素属于另一个 realm，`instanceof` 判断改为按 `tagName` 或命名空间：`fill`（`INPUT` / `TEXTAREA`，降级写值用元素自身原型上的 setter）、`select`（`SELECT`）、`isEditingHost`（HTML 命名空间）、`label for` 的目标（在 label 的 `ownerDocument` 中查找）、`aria-describedby` 的 tooltip（在元素的 `ownerDocument` 中查找）、`utils/dom.ts` 的 `isInShadowDom`（改用 `sensitive.ts` 的 `getShadowHostParent` 按节点特征判断，`select`、`fill` 据此决定是否补发 `composed` 事件）。`click` 使用的 `clickElement` 按 `ownerDocument` 定位元素，命中元素的判断仍依赖 realm（见 `requirements.md` Out of Scope）。
+
+iframe 导航、移除或替换后，旧文档的元素在浏览器中仍 `isConnected`，点击不报错但事件不会到达当前页面。`resolveRefOrError` 除 `isConnected` 外还检查元素的 `ownerDocument` 是否仍是其窗口的当前文档（`defaultView.document === ownerDocument`，读取异常视为否），对应 WebDriver 对失效元素的定义，不满足时按元素已移除处理。
 
 `frameOffset(el)` 逐层累加 iframe 内容区的位置，遮罩边框、`hover` 光标与高亮框加上该偏移。
 
 ## 涉及模块 / 文件
 
-| 路径                                                                                                                   | 职责                                                              |
-| ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `packages/next-sdk/page-tools/a11y/frame.ts`                                                                           | `getFrameDocument`、`frameSourceToken`、`frameOffset`             |
-| `packages/next-sdk/page-tools/a11y/utils.ts`                                                                           | `getComposedChildren` 进入 iframe；tooltip 引用在元素自身文档查找 |
-| `packages/next-sdk/page-tools/a11y/sensitive.ts`                                                                       | `walkDeep` 进入 iframe                                            |
-| `packages/next-sdk/page-tools/a11y/vnode.ts`                                                                           | iframe 角色、名称、token、不编号；序列化按文档边界处理            |
-| `packages/next-sdk/page-tools/a11y/config.ts`                                                                          | `isEditingHost`、`label for` 选中态不依赖 realm                   |
-| `packages/next-sdk/page-tools/handlers/fill.ts`、`select.ts`                                                           | 目标类型按 `tagName` 判断                                         |
-| `packages/next-sdk/page-tools/utils/url.ts`、`utils/network.ts`                                                        | `displayUrl` 移到独立模块                                         |
-| `packages/next-sdk/page-tools/page-agent-mask/SimulatorMask.ts`、`page-agent-highlight/index.ts`、`page-agent-tool.ts` | 边框、高亮、光标加 iframe 偏移                                    |
+| 路径                                                                                                                   | 职责                                                                      |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `packages/next-sdk/page-tools/a11y/frame.ts`                                                                           | `getFrameDocument`、`frameSourceToken`、`frameOffset`                     |
+| `packages/next-sdk/page-tools/a11y/utils.ts`                                                                           | `getComposedChildren` 进入 iframe；tooltip 引用在元素自身文档查找         |
+| `packages/next-sdk/page-tools/a11y/sensitive.ts`                                                                       | `walkDeep` 进入 iframe                                                    |
+| `packages/next-sdk/page-tools/a11y/vnode.ts`                                                                           | iframe 角色、名称、token、不编号；序列化按文档边界处理                    |
+| `packages/next-sdk/page-tools/a11y/config.ts`                                                                          | `isEditingHost`、`label for` 选中态不依赖 realm                           |
+| `packages/next-sdk/page-tools/handlers/fill.ts`、`select.ts`                                                           | 目标类型按 `tagName` 判断                                                 |
+| `packages/next-sdk/page-tools/utils/dom.ts`                                                                            | `isInShadowDom` 不依赖 realm                                              |
+| `packages/next-sdk/page-tools/utils/url.ts`、`utils/network.ts`                                                        | `displayUrl` 移到独立模块                                                 |
+| `packages/next-sdk/page-tools/page-agent-mask/SimulatorMask.ts`、`page-agent-highlight/index.ts`、`page-agent-tool.ts` | 边框、高亮、光标加 iframe 偏移；`page-agent-tool.ts` 判定旧文档的编号失效 |
 
 ## 依赖变更
 

@@ -97,7 +97,7 @@ function walkDeep(root: Element | ShadowRoot, selector: string, out: Element[]):
 }
 
 // 按节点特征识别 ShadowRoot，不用 instanceof：同源 iframe 内的节点属于另一个 realm
-function getShadowHostParent(node: Node): Element | null {
+export function getShadowHostParent(node: Node): Element | null {
   const rootNode = node.getRootNode?.() as (Node & { host?: Element }) | undefined
   return rootNode && rootNode.nodeType === Node.DOCUMENT_FRAGMENT_NODE && rootNode.host ? rootNode.host : null
 }

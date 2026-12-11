@@ -52,6 +52,16 @@ describe('buildA11yTree - 同源 iframe', () => {
     expect(lines[frameLine + 1].indexOf('-')).toBeGreaterThan(lines[frameLine].indexOf('-'))
   })
 
+  it('复现：iframe 的 body 只有文字、没有子元素时文字丢失 —— 期望文字在 iframe 行下输出', () => {
+    const root = setupRoot(`<ul><li>附件预览<iframe></iframe></li></ul>`)
+    root.querySelector('iframe')!.contentDocument!.body.textContent = '发票金额 ¥399'
+    const { lines } = buildA11yTree(root)
+
+    const frameLine = lines.findIndex((l) => l.includes('- iframe'))
+    expect(lines[frameLine].trim()).toBe('- iframe')
+    expect(lines[frameLine + 1]).toMatch(/^\s+- .*"发票金额 ¥399"$/)
+  })
+
   it('跨源 iframe 读不到文档时，输出带来源与 cross-origin 的 iframe 行，来源不含查询串与 hash，不分配编号', () => {
     const root = setupRoot(`<iframe title="支付" src="https://pay.example.com/checkout?token=abc123#step2"></iframe>`)
     Object.defineProperty(root.querySelector('iframe')!, 'contentDocument', { get: () => null })
