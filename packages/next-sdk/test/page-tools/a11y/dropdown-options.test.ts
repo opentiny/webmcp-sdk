@@ -134,6 +134,25 @@ describe('buildA11yTree - 禁用的原生 select', () => {
   })
 })
 
+describe('buildA11yTree - 选项的禁用标记', () => {
+  it('复现：aria-disabled 与 a11yConfig.states.disabled 标记的选项不带 [disabled] —— 前置：选项带 aria-disabled="true"，或命中 states.disabled 规则；步骤：生成快照；期望：这些选项带 [disabled]，其他选项不带', () => {
+    const root = setupRoot(`
+      <select aria-label="套餐">
+        <option>基础版</option>
+        <option aria-disabled="true">专业版</option>
+        <option class="sold-out">旗舰版</option>
+      </select>
+    `)
+    const { lines } = buildA11yTree(root, { states: { disabled: { selector: '.sold-out' } } })
+
+    expect(lines.filter((l) => l.includes('- option')).map((l) => l.trim())).toEqual([
+      '- option [selected] "基础版"',
+      '- option [disabled] "专业版"',
+      '- option [disabled] "旗舰版"'
+    ])
+  })
+})
+
 describe('buildA11yTree - 隐藏与黑名单中的选项', () => {
   it('复现：用户在下拉里看不到的选项被列出 —— 前置：选项所在 optgroup 带 hidden，或选项 display:none、aria-hidden、hidden；步骤：生成快照；期望：这些选项不列出', () => {
     const root = setupRoot(`
@@ -201,6 +220,22 @@ describe('buildA11yTree - 敏感 select 列出打码后的选项', () => {
       '- option "######"',
       '- option "####年"'
     ])
+  })
+
+  it('复现：全角数字不打码 —— 前置：敏感下拉框的选项文字为全角数字；步骤：生成快照；期望：全角数字与 ASCII 数字一样替换为 #', () => {
+    const root = setupRoot(`
+      <select aria-label="有效期" autocomplete="cc-exp">
+        <option>１２/２８</option>
+        <option>０５ - 五月</option>
+      </select>
+    `)
+    const { lines, yaml } = buildA11yTree(root)
+
+    expect(lines.filter((l) => l.includes('- option')).map((l) => l.trim())).toEqual([
+      '- option "##/##"',
+      '- option "## - 五月"'
+    ])
+    expect(yaml).not.toMatch(/[０-９]/)
   })
 
   it('选项超过 30 个时只列出前 30 个，排在后面的选中项不额外列出', () => {

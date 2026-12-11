@@ -9,7 +9,7 @@ import { isTabbable } from 'tabbable'
 import type { VNode, RefMap, A11yTreeShapeOptions, SelectOptionInfo } from './types'
 import type { RefAllocator } from './ref-allocator'
 import type { ResolvedA11yConfig } from './config'
-import { isEditingHost, resolveA11yInfo } from './config'
+import { isDisabledState, isEditingHost, resolveA11yInfo } from './config'
 import {
   isHidden,
   isNonContentElement,
@@ -237,7 +237,7 @@ export function buildVNode(
 
   const children: VNode[] = []
   // 原生 <select> 不递归 <option> / <optgroup>：选项由 select.options 收集后在序列化时逐行列出，避免重复输出。
-  const selectOptions = tagName === 'select' ? collectSelectOptions(el as HTMLSelectElement, sensitive, blacklistSet) : undefined
+  const selectOptions = tagName === 'select' ? collectSelectOptions(el as HTMLSelectElement, sensitive, blacklistSet, config) : undefined
   if (tagName !== 'select') {
     for (const child of getComposedChildren(el)) {
       const childVNode = buildVNode(
@@ -279,11 +279,14 @@ function collectSelectOptions(
   select: HTMLSelectElement,
   sensitive: boolean,
   blacklistSet: ReadonlySet<Element>,
+  config: ResolvedA11yConfig,
 ): SelectOptionInfo[] {
   return listSelectableOptions(select, blacklistSet).map((o) => ({
       label: sensitive ? maskSensitiveText(optionLabel(o)) : optionLabel(o),
       selected: !sensitive && o.selected,
-      disabled: o.disabled || (o.parentElement?.tagName === 'OPTGROUP' && (o.parentElement as HTMLOptGroupElement).disabled),
+      disabled:
+        isDisabledState(o, config) ||
+        (o.parentElement?.tagName === 'OPTGROUP' && (o.parentElement as HTMLOptGroupElement).disabled),
     }))
 }
 

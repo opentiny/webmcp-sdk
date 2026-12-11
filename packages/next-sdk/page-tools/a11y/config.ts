@@ -439,8 +439,7 @@ function computeStates(el: Element, resolved: ResolvedA11yConfig, resolvedRole?:
     tokens.push('current')
   }
 
-  // disabled
-  if (aria('aria-disabled') === 'true' || (el as HTMLInputElement).disabled || has('disabled')) {
+  if (isDisabledState(el, resolved)) {
     tokens.push('disabled')
   }
 
@@ -581,6 +580,11 @@ export function resolveA11yStates(el: Element, config?: A11yConfig | ResolvedA11
  * 若传入已是 {@link ResolvedA11yConfig}（如 getPageAgentToolConfig().a11yConfig），则跳过合并，
  * 避免在整树遍历时对每个节点重复 array spread / 默认规则翻倍。
  */
+/** 元素自身是否禁用：`aria-disabled="true"`、原生 `disabled`，或命中 `states.disabled` 规则 */
+export function isDisabledState(el: Element, resolved: ResolvedA11yConfig): boolean {
+  return el.getAttribute('aria-disabled') === 'true' || (el as HTMLInputElement).disabled === true || matchesAnyRule(el, resolved.states.disabled)
+}
+
 export function resolveA11yInfo(el: Element, config?: A11yConfig | ResolvedA11yConfig): A11yInfo {
   const resolved = ensureResolvedA11yConfig(config)
   const matched = findMatchedRoleRule(el, resolved)

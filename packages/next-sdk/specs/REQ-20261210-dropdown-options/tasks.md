@@ -4,7 +4,7 @@
 
 - [x] Task 1: 原生 `<select>` 选项收集与序列化
   - 产物：`packages/next-sdk/page-tools/a11y/types.ts`、`a11y/utils.ts`、`a11y/sensitive.ts`、`a11y/vnode.ts`
-  - [x] 测试：`packages/next-sdk/test/page-tools/a11y/dropdown-options.test.ts`（`buildA11yTree - 原生 select 列出选项`、`buildA11yTree - 敏感 select 列出打码后的选项`、`buildA11yTree - 禁用的原生 select`、`buildA11yTree - 隐藏与黑名单中的选项`）
+  - [x] 测试：`packages/next-sdk/test/page-tools/a11y/dropdown-options.test.ts`（`buildA11yTree - 原生 select 列出选项`、`buildA11yTree - 敏感 select 列出打码后的选项`、`buildA11yTree - 禁用的原生 select`、`buildA11yTree - 选项的禁用标记`、`buildA11yTree - 隐藏与黑名单中的选项`）
 - [x] Task 2: `option` 与带手势的 `listitem` 分配编号
   - 产物：`packages/next-sdk/page-tools/a11y/vnode.ts`
   - [x] 测试：`dropdown-options.test.ts`（`buildA11yTree - 自定义下拉展开后的选项`）

@@ -30,7 +30,7 @@
 - 封堵其他无障碍树与页面状态返回旁路：
   - 敏感字段不输出 `aria-valuenow` / `aria-valuetext`，且 `exposedAttributes`（不区分属性名大小写，如 `value` / `VALUE`）跳过敏感控件的 `value`、`aria-valuenow`、`aria-valuetext`；
   - 敏感控件不通过兜底文本收集、`Static-Lift`、外层普通 `contenteditable` 编辑宿主、或 `aria-describedby` / 框架 tooltip 暴露文本；`aria-describedby` 引用目标位于敏感控件内部（如敏感 `<select>` 的 `<option>`）时不输出其文本；
-  - 敏感 `<select>` 不展开 `<option>` 子节点；选项按 `REQ-20261210-dropdown-options` 逐行列出，但选项文字中含数字的词，ASCII 字母和数字替换为 `#`，不输出 `[selected]`，选项超过上限时也不额外列出选中项；`select` 动作的错误信息只列出打码后的选项文字，不列 `value`；
+  - 敏感 `<select>` 不展开 `<option>` 子节点；选项按 `REQ-20261210-dropdown-options` 逐行列出，但选项文字中含数字（包括全角数字等 Unicode 十进制数字）的词，ASCII 字母和数字替换为 `#`，不输出 `[selected]`，选项超过上限时也不额外列出选中项；`select` 动作的错误信息只列出打码后的选项文字，不列 `value`；
   - 计算 accessible name 时，不把敏感控件的值、选中项或内部节点文本算入名称。覆盖的名称来源：`aria-labelledby` / `aria-owns` 引用（含自身引用、多跳引用、引用局部构树根之外的元素、引用敏感控件内部节点）、关联 `<label>`（含多个 `<label>` 与包裹目标控件的 `<label>`）、Shadow DOM `<slot>` 的分配内容、空 `aria-label` 或无效 `aria-labelledby` 之后的内容汇总、表格单元格与按钮等容器，以及敏感 `input[type=button|submit|reset]` 自身的 `value`。名称来源可能触及敏感控件时只保留可确定安全的来源（`aria-label`、不触及敏感控件的引用目标与 `<label>`、自身非敏感文本），其余来源省略，仍保留可操作 `#N`；
   - 以敏感控件或其内部节点作为 `buildA11yTree` / `searchA11yTree` 的根时，不输出其内部选项；无名称节点的 `title` 兜底不读取敏感控件内部节点的 `title`；
   - `dialogs` / `validationErrors` / `tooltips` 文本采集跳过内部敏感表单控件子树；
