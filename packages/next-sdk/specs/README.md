@@ -20,6 +20,7 @@
 
 | Spec                                                                                      | 说明                                                                                                        |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [`REQ-20261210-blacklist-text-in-names`](./REQ-20261210-blacklist-text-in-names/) | 配置 `blacklist` 时，黑名单元素的文字与 `title` 不进入祖先、关联控件的名称及序列化时上提的文字 |
 | [`REQ-20261210-insecure-context-bypass`](./REQ-20261210-insecure-context-bypass/) | 非安全上下文（纯 HTTP）无条件注入 JS polyfill：初始化窗口内影子化 `isSecureContext`，结束后恢复；成功后 warn 明文风险 |
 | [`REQ-20261126-action-request-settle`](./REQ-20261126-action-request-settle/) | `click` / `fill` / `select` / `scroll` 后等待动作期间发起的 `fetch` / XHR 完成（最多 2 秒）再返回状态；超时时在结果中列出未完成的请求 |
 | [`REQ-20261201-mask-lazy-mount`](./REQ-20261201-mask-lazy-mount/)                         | SimulatorMask 首次 `show()` 才注入样式 / 插入 wrapper / 创建 Motion；注册不改动页面 DOM                       |

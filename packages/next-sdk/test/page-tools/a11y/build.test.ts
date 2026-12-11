@@ -101,6 +101,72 @@ describe('buildA11yTree - 白名单/黑名单', () => {
   })
 })
 
+describe('buildA11yTree - 黑名单元素的文字不进入其他节点的名称', () => {
+  const blacklist = ['.track']
+
+  it('复现：按钮内的埋点编号命中黑名单仍出现在按钮名称里 —— 前置：button 内含 .track 子元素；步骤：blacklist 传 .track 生成快照；期望：按钮名称只有「保存」', () => {
+    const root = setupRoot(`<button>保存<span class="track">埋点编号 X9</span></button>`)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- button #\d+ "保存"$/m)
+    expect(yaml).not.toContain('X9')
+  })
+
+  it('复现：关联 label 与 aria-labelledby 引用的元素内含黑名单子元素 —— 期望：输入框与按钮的名称不含黑名单文字', () => {
+    const root = setupRoot(`
+      <label for="user">用户名<span class="track">X9</span></label><input id="user">
+      <div id="lbl">提交订单<span class="track">X9</span></div><button aria-labelledby="lbl">提交</button>
+    `)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- generic #\d+ "用户名"$/m)
+    expect(yaml).toMatch(/- textbox #\d+ \[id=\\"user\\"\] "用户名"$/m)
+    expect(yaml).toMatch(/- button #\d+ "提交订单"$/m)
+    expect(yaml).not.toContain('X9')
+  })
+
+  it('复现：关联 label 内含密码框时改用文字收集取名，黑名单文字进入输入框名称 —— 期望：名称只有「用户名」', () => {
+    const root = setupRoot(`<label for="u">用户名<span class="track">X9</span><input type="password"></label><input id="u">`)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- textbox #\d+ \[id=\\"u\\"\] "用户名"$/m)
+    expect(yaml).not.toContain('X9')
+  })
+
+  it('复现：可点击容器按文字兜底取名时收入黑名单文字 —— 前置：tabindex + cursor:pointer 的 div；期望：名称只有「打开」', () => {
+    const root = setupRoot(`<div tabindex="0" style="cursor: pointer">打开<span class="track">X9</span></div>`)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/#\d+.*"打开"$/m)
+    expect(yaml).not.toContain('X9')
+  })
+
+  it('复现：按钮与 tab 的内容全部命中黑名单时，兜底把黑名单文字和 title 当作名称 —— 期望：名称为空', () => {
+    const root = setupRoot(`
+      <button id="text-only"><span class="track">X9</span></button>
+      <button id="title-only"><span class="track" title="埋点 X9"></span></button>
+      <div role="tab"><span class="track">X9</span></div>
+    `)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- button #\d+ \[id=\\"text-only\\"\]$/m)
+    expect(yaml).toMatch(/- button #\d+ \[id=\\"title-only\\"\]$/m)
+    expect(yaml).not.toContain('X9')
+  })
+
+  it('复现：序列化时静态文字上提与整段折叠收入黑名单文字 —— 期望：父节点与段落名称不含黑名单文字', () => {
+    const root = setupRoot(`
+      <div><button>确定</button><p>说明<span class="track">X9</span></p></div>
+      <p id="note">备注<span class="track">X9</span><em>补充</em></p>
+    `)
+    const { yaml } = buildA11yTree(root, { blacklist, pruneUnnamed: false })
+    expect(yaml).toMatch(/- generic "说明"$/m)
+    expect(yaml).toMatch(/- paragraph "备注 补充"$/m)
+    expect(yaml).not.toContain('X9')
+  })
+
+  it('不配置黑名单时名称照常包含全部子元素文字', () => {
+    const root = setupRoot(`<button>保存<span class="track">埋点编号 X9</span></button>`)
+    const { yaml } = buildA11yTree(root)
+    expect(yaml).toMatch(/- button #\d+ "保存埋点编号 X9"/)
+  })
+})
+
 describe('buildA11yTree - roles 自定义角色规则', () => {
   it('无 role 属性的 .tab-item 被识别为 tab 并出现在 YAML 输出中', () => {
     const root = setupRoot(`<div class="my-tabs"><div class="tab-item">概览</div></div>`)
