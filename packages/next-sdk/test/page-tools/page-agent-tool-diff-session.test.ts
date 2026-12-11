@@ -383,3 +383,32 @@ describe('page-agent-tool 稳定编号、结构化版本字段、REF_NOT_PRESENT
     expect(s2.content).toMatch(/\+   - button #1 .* "按钮1-已更新"/)
   })
 })
+
+describe('pageAgentTool - 同源 iframe 的旧编号', () => {
+  afterEach(() => {
+    window.__nextSdkPageAgentToolEventCleanup?.()
+    document.body.innerHTML = ''
+  })
+
+  it('复现：iframe 导航后旧文档的元素仍 isConnected，旧编号照常解析 —— 期望返回 REF_NOT_PRESENTED，不在旧文档里点击', async () => {
+    document.body.innerHTML = '<iframe></iframe>'
+    const frame = document.querySelector('iframe')!
+    const oldDoc = frame.contentDocument!
+    oldDoc.body.innerHTML = '<button>提交</button>'
+    const clicks: string[] = []
+    oldDoc.querySelector('button')!.addEventListener('click', () => clicks.push('click'))
+    const { execute } = captureTool()
+    const state = JSON.parse((await execute({ action: 'browserState' })).content[0].text)
+    const index = Number(/button #(\d+) "提交"/.exec(state.content)![1])
+    // 浏览器中 iframe 导航、移除或替换后，旧文档的元素仍 isConnected，旧文档不再是其窗口的当前文档。
+    // jsdom 移除 iframe 会让元素 isConnected 为 false，这里只改写旧文档的 defaultView 模拟导航
+    const navigated = document.implementation.createHTMLDocument()
+    Object.defineProperty(oldDoc, 'defaultView', { get: () => ({ document: navigated }) })
+
+    const res = await execute({ action: 'click', index })
+
+    expect(res.isError).toBe(true)
+    expect(res.errorCode).toBe(REF_NOT_PRESENTED_ERROR_CODE)
+    expect(clicks).toEqual([])
+  })
+})

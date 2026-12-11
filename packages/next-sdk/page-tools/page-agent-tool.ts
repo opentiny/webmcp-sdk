@@ -265,7 +265,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
       buildBrowserStateResponse,
       resolveRefOrError: async (action: RefActionName, index: number) => {
         const el = isStale() ? undefined : currentRefMap.get(index)
-        if (el && el.isConnected) {
+        if (el && el.isConnected && isActiveDocument(el.ownerDocument)) {
           return { ok: true, el }
         }
         return {
@@ -275,6 +275,18 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
       },
       errContent,
       actionError
+    }
+  }
+
+  /**
+   * 文档是否仍是其窗口的当前文档。iframe 导航、移除或替换后，旧文档的元素仍 isConnected，
+   * 但旧文档不再是当前文档（WebDriver 据此判定元素失效）；读取被销毁窗口的属性可能抛错
+   */
+  function isActiveDocument(doc: Document): boolean {
+    try {
+      return doc.defaultView?.document === doc
+    } catch {
+      return false
     }
   }
 
