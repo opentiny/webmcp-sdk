@@ -124,10 +124,10 @@ export function isInExcludedSubtree(node: Element, excluded?: ReadonlySet<Elemen
   return false
 }
 
-/** node 或它到 root（不含）之间的某个祖先是否在 excluded 中 */
+/** node 或它到 root（不含）之间的某个组合树祖先（含分配到的 `<slot>`）是否在 excluded 中 */
 function isWithinExcluded(node: Element, root: Element, excluded?: ReadonlySet<Element>): boolean {
   if (!excluded?.size) return false
-  for (let cur: Element | null = node; cur && cur !== root; cur = cur.parentElement) {
+  for (let cur: Element | null = node; cur && cur !== root; cur = getComposedParent(cur)) {
     if (excluded.has(cur)) return true
   }
   return false
@@ -178,6 +178,16 @@ export function collectDescendantText(
       if (element !== el && isNonContentElement(element)) return
       if (isHidden(element) && element !== el) return
       if (element !== el && excluded?.has(element)) return
+      // 沿 light DOM 遍历会跳过 shadow 内部：已分配元素经过的 slot 与 wrapper 在 excluded 中时也跳过
+      if (
+        !composed &&
+        element !== el &&
+        element.assignedSlot &&
+        element.parentElement &&
+        isWithinExcluded(element.assignedSlot, element.parentElement, excluded)
+      ) {
+        return
+      }
       // 根为非内容元素时不收集（防御）
       if (element === el && isNonContentElement(element)) return
 

@@ -26,6 +26,7 @@ import { scrollContainerToken } from '../utils/scroll'
 import { getFrameDocument, frameSourceToken } from './frame'
 import {
   buildSensitiveTreeContext,
+  getComposedParent,
   isNameSourceTainted,
   isSensitiveField,
   maskSensitiveText,
@@ -448,25 +449,72 @@ const EXCLUDED_NAME_STYLE = {
   getPropertyValue: (property: string) => (property === 'display' ? 'none' : ''),
 } as CSSStyleDeclaration
 
-/** 是否有元素经 `aria-owns` 引用 node：依赖库会把被引用的元素当作引用方的子节点遍历 */
-function isAriaOwnsTarget(node: Element): boolean {
-  const scope = node.getRootNode() as Partial<ParentNode>
-  if (!scope.querySelectorAll) return false
-  return Array.from(scope.querySelectorAll('[aria-owns]')).some((owner) => resolveIdRefs(owner, 'aria-owns').includes(node))
+/** 同一 Document / ShadowRoot 内被 `aria-labelledby`、`aria-owns` 引用的元素 */
+interface IdRefTargets {
+  labelledBy: Set<Element>
+  owned: Set<Element>
 }
 
 /**
- * 以 el 为根计算名称时，node 是否按排除处理。
- * 依赖库自上而下遍历，排除元素的子孙不会经父子关系被访问，所以一般节点只看自身。
- * 关联 `<label>` 与 `aria-owns` 目标由依赖库跳转进入，自身或组合树祖先在 excluded 中即排除。
- * el 自身不检查，由调用方决定是否以它为名称来源。
+ * 按依赖库的方式解析 IDREF：只按单个空格拆分、不去掉首尾空白。
+ * 用 resolveIdRefs 会漏掉 id 含 U+00A0 等字符、但依赖库能解析到的目标。
  */
-function isExcludedFromName(node: Element, el: Element, excluded: ReadonlySet<Element>): boolean {
+function queryIdRefsAsDependency(el: Element, attr: string): Element[] {
+  const value = el.getAttribute(attr)
+  const scope = el.getRootNode() as Partial<Document>
+  if (!value || typeof scope.getElementById !== 'function') return []
+  return value
+    .split(' ')
+    .map((id) => scope.getElementById!(id))
+    .filter((ref): ref is HTMLElement => ref !== null)
+}
+
+/** 按作用域懒构建引用目标，只在一次名称计算内复用：两次构树之间引用关系可能变化 */
+function createIdRefTargetsLookup(): (node: Element) => IdRefTargets {
+  const byScope = new WeakMap<Node, IdRefTargets>()
+  return (node) => {
+    const scope = node.getRootNode()
+    let targets = byScope.get(scope)
+    if (!targets) {
+      targets = { labelledBy: new Set(), owned: new Set() }
+      const sources = (scope as Partial<ParentNode>).querySelectorAll?.('[aria-labelledby], [aria-owns]') ?? []
+      for (const source of Array.from(sources)) {
+        for (const ref of queryIdRefsAsDependency(source, 'aria-labelledby')) targets.labelledBy.add(ref)
+        for (const ref of queryIdRefsAsDependency(source, 'aria-owns')) targets.owned.add(ref)
+      }
+      byScope.set(scope, targets)
+    }
+    return targets
+  }
+}
+
+/**
+ * 以 el 为根计算名称时，node 是否按排除处理。回调拿不到依赖库到达 node 的路径，只按 node 在组合树中的位置判断：
+ * - el 自身不排除，由调用方决定是否以它为名称来源；node 在 excluded 中即排除。
+ * - 关联 `<label>`、`aria-owns` 目标：自身或任一组合树祖先在 excluded 中即排除。
+ * - 其他节点：从组合树父节点向上到 el 为止，遇到 excluded 中的祖先即排除；途中（含该祖先）有
+ *   `aria-labelledby` 目标时不排除，依赖库可能经引用进入该目标，引用目标的子孙照常计入。
+ * 依赖库沿父子关系遍历时不会进入排除元素，第三条只对跳过中间祖先访问到的节点起作用：
+ * shadow 宿主的已分配子元素（依赖库不进入 shadow root），以及步骤 2E 的选中项。
+ */
+function isExcludedFromName(
+  node: Element,
+  el: Element,
+  excluded: ReadonlySet<Element>,
+  getTargets: (node: Element) => IdRefTargets,
+): boolean {
   if (node === el) return false
   if (excluded.has(node)) return true
   const isLabel = node.localName === 'label'
-  if (!isLabel && !node.id) return false
-  return isInExcludedSubtree(node, excluded) && (isLabel || isAriaOwnsTarget(node))
+  if ((isLabel || node.id) && isInExcludedSubtree(node, excluded) && (isLabel || getTargets(node).owned.has(node))) {
+    return true
+  }
+  const idAncestors: Element[] = []
+  for (let cur = getComposedParent(node); cur && cur !== el; cur = getComposedParent(cur)) {
+    if (cur.id) idAncestors.push(cur)
+    if (excluded.has(cur)) return !idAncestors.some((ancestor) => getTargets(ancestor).labelledBy.has(ancestor))
+  }
+  return false
 }
 
 /**
@@ -476,10 +524,11 @@ function isExcludedFromName(node: Element, el: Element, excluded: ReadonlySet<El
  */
 function computeName(el: Element, excluded?: ReadonlySet<Element>): string {
   if (!excluded?.size) return computeAccessibleName(el)
+  const getTargets = createIdRefTargetsLookup()
   return computeAccessibleName(el, {
     computedStyleSupportsPseudoElements: false,
     getComputedStyle: (node, pseudoElement) =>
-      isExcludedFromName(node, el, excluded)
+      isExcludedFromName(node, el, excluded, getTargets)
         ? EXCLUDED_NAME_STYLE
         : (node.ownerDocument.defaultView ?? window).getComputedStyle(node, pseudoElement),
   })

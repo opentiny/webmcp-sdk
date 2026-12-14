@@ -204,6 +204,93 @@ describe('buildA11yTree - 黑名单元素的文字不进入其他节点的名称
     expect(yaml).not.toContain('X9')
   })
 
+  it('复现：子元素分配到 shadow root 中黑名单元素内的 slot，其 title 仍作为按钮名称 —— 期望：按钮没有名称', () => {
+    const root = setupRoot(`<x-host role="button" tabindex="0"><span title="埋点 X9"></span></x-host>`)
+    root.querySelector('x-host')!.attachShadow({ mode: 'open' }).innerHTML = '<div class="track"><slot></slot></div>'
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- button #\d+$/m)
+    expect(yaml).not.toContain('X9')
+  })
+
+  it('复现：子元素分配到 shadow root 中黑名单元素内的 slot，其文字仍作为按钮名称 —— 期望：按钮没有名称', () => {
+    const root = setupRoot(`<x-host role="button" tabindex="0"><span>埋点 X9</span></x-host>`)
+    root.querySelector('x-host')!.attachShadow({ mode: 'open' }).innerHTML = '<div class="track"><slot></slot></div>'
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- button #\d+$/m)
+    expect(yaml).not.toContain('X9')
+  })
+
+  it('aria-labelledby 直接引用分配到黑名单元素内 slot 的元素时，其文字照常计入', () => {
+    const root = setupRoot(`<x-host><span id="ref"><i>草稿</i></span></x-host><button aria-labelledby="ref"></button>`)
+    root.querySelector('x-host')!.attachShadow({ mode: 'open' }).innerHTML = '<div class="track"><slot></slot></div>'
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- button #\d+ "草稿"$/m)
+  })
+
+  it('复现：名称取下拉框的选中项时，选中项位于黑名单元素内仍计入名称 —— 前置：选中项在黑名单 optgroup、listbox 内的黑名单容器、aria-owns 引用的黑名单弹层内；期望：名称不含选中项文字', () => {
+    const root = setupRoot(`
+      <select id="native"><optgroup class="track" label="g"><option selected>埋点 X9</option></optgroup><option>其他</option></select>
+      <button id="by-native" aria-labelledby="native">确定</button>
+      <label for="embedded">城市 <select><optgroup class="track" label="g"><option selected>埋点 X9</option></optgroup></select></label>
+      <input id="embedded">
+      <div role="listbox" id="aria"><div class="track"><div role="option" aria-selected="true">埋点 X9</div></div></div>
+      <button id="by-aria" aria-labelledby="aria">确定</button>
+      <div role="combobox" id="combo" aria-owns="popup"></div>
+      <div class="track"><div id="popup"><div aria-selected="true">埋点 X9</div></div></div>
+      <button id="by-combo" aria-labelledby="combo">确定</button>
+    `)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- button #\d+ \[id=\\"by-native\\"\] "确定"$/m)
+    expect(yaml).toMatch(/- textbox #\d+ \[id=\\"embedded\\"\] "城市"$/m)
+    expect(yaml).toMatch(/- button #\d+ \[id=\\"by-aria\\"\] "确定"$/m)
+    expect(yaml).toMatch(/- button #\d+ \[id=\\"by-combo\\"\] "确定"$/m)
+    expect(yaml.split('\n').filter((line) => / "[^"]*X9[^"]*"$/.test(line))).toEqual([])
+  })
+
+  it('aria-labelledby 直接引用位于黑名单元素内的下拉框或选项分组时，其中的选中项照常计入', () => {
+    const root = setupRoot(`
+      <div role="listbox"><div class="track"><div id="group"><span role="option" aria-selected="true">草稿</span></div></div></div>
+      <button id="by-group" aria-labelledby="group"></button>
+      <div class="track"><select id="sel"><option selected>草稿</option></select></div>
+      <button id="by-select" aria-labelledby="sel"></button>
+    `)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- button #\d+ \[id=\\"by-group\\"\] "草稿"$/m)
+    expect(yaml).toMatch(/- button #\d+ \[id=\\"by-select\\"\] "草稿"$/m)
+  })
+
+  it('aria-labelledby 直接引用黑名单元素时，其中带 id 的子元素文字照常计入，页面上无关的 aria-owns 不影响结果', () => {
+    const root = setupRoot(`
+      <div class="track" id="ref">草稿<b id="b1">副本</b><b id="b2">二</b></div>
+      <i aria-owns="other"></i><i id="other"></i>
+      <button aria-labelledby="ref"></button>
+    `)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- button #\d+ "草稿副本二"$/m)
+  })
+
+  it('id 以不换行空格开头的黑名单元素被 aria-labelledby 直接引用时，其子元素文字照常计入', () => {
+    const root = setupRoot(`
+      <div class="track" id="&nbsp;r">草稿<b>副本</b></div>
+      <button aria-labelledby="&nbsp;r"></button>
+    `)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- button #\d+ "草稿副本"$/m)
+  })
+
+  it('黑名单元素内的 label 与 aria-owns 目标被页面上其他元素的 aria-labelledby 引用时，仍不计入名称', () => {
+    const root = setupRoot(`
+      <div class="track"><div id="r1"><label for="x">埋点 X9</label></div></div>
+      <input id="x" title="用户名">
+      <div class="track"><div id="r2"><span id="p">埋点 X9</span></div></div>
+      <button id="owner" title="打开" aria-owns="p"></button>
+      <i aria-labelledby="r1"></i><i aria-labelledby="r2"></i>
+    `)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- textbox #\d+ \[tooltip=\\"用户名\\" id=\\"x\\"\] "用户名"$/m)
+    expect(yaml).toMatch(/- button #\d+ \[tooltip=\\"打开\\" id=\\"owner\\"\] "打开"$/m)
+  })
+
   it('子元素的 aria-labelledby 引用黑名单元素内的元素时，被引用元素的子元素文字照常计入', () => {
     const root = setupRoot(`
       <button>保存 <span aria-labelledby="ref"></span></button>
