@@ -103,7 +103,7 @@ export function getShadowHostParent(node: Node): Element | null {
 }
 
 /** 组合树父节点：已分配节点的父节点是 `<slot>` 本身（依赖库按 slot 的分配内容计算名称） */
-function getComposedParent(el: Element): Element | null {
+export function getComposedParent(el: Element): Element | null {
   if (el.assignedSlot) return el.assignedSlot
   if (el.parentElement) return el.parentElement
   return getShadowHostParent(el)

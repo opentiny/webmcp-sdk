@@ -14,9 +14,13 @@
 - [x] Task 4: 文档、Skill 与 Spec 索引
   - 产物：`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`、`packages/next-sdk/specs/README.md`
 
+- [x] Task 5: 跳转进入的名称来源与敏感引用分支的直接引用例外
+  - 产物：`packages/next-sdk/page-tools/a11y/vnode.ts`（`isExcludedFromName`、`getSafeAssociatedLabelName` 过滤 label）、`packages/next-sdk/page-tools/a11y/utils.ts`（`isInExcludedSubtree`；`collectDescendantText` 根节点不按 `excluded` 检查）、`packages/next-sdk/page-tools/a11y/sensitive.ts`（导出 `getComposedParent`），以及 Task 4 的文档
+  - [x] 测试：同上文件（`aria-labelledby` 同时引用黑名单元素与密码框；关联 label 位于黑名单元素内，含或不含密码框；label 分配到 shadow root 中黑名单元素内的 slot；`aria-owns` 引用黑名单元素内的元素；子元素的 `aria-labelledby` 引用黑名单元素内的元素时，被引用元素的子元素文字照常计入）
+
 ## 依赖顺序
 
-1 → 2 → 3 → 4
+1 → 2 → 3 → 4 → 5
 
 ## 验收命令
 

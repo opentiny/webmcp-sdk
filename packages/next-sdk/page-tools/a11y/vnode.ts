@@ -16,6 +16,7 @@ import {
   collectDescendantText,
   collectTitleLabel,
   getComposedChildren,
+  isInExcludedSubtree,
   hasOwnPointerCursor,
   extractTooltipText,
   optionLabel,
@@ -402,7 +403,10 @@ function getOwnDeclaredName(
   return getTaintedDeclaredName(el, sensitiveCtx, excluded)
 }
 
-/** 关联 `<label>` 的名称：含敏感内容的 label 不以其为根调用依赖库，改用跳过敏感控件的文本收集 */
+/**
+ * 关联 `<label>` 的名称：含敏感内容的 label 不以其为根调用依赖库，改用跳过敏感控件的文本收集。
+ * 位于 excluded 子树内的 label 在这里跳过：computeName 与 collectDescendantText 都不检查根节点自身。
+ */
 function getSafeAssociatedLabelName(
   el: HTMLElement,
   config: ResolvedA11yConfig,
@@ -410,6 +414,7 @@ function getSafeAssociatedLabelName(
   excluded?: ReadonlySet<Element>,
 ): string {
   return getAssociatedLabels(el)
+    .filter((label) => !isInExcludedSubtree(label, excluded))
     .map((label) =>
       isNameSourceTainted(label, sensitiveCtx)
         ? collectDescendantText(label, config, { excluded })
@@ -443,9 +448,30 @@ const EXCLUDED_NAME_STYLE = {
   getPropertyValue: (property: string) => (property === 'display' ? 'none' : ''),
 } as CSSStyleDeclaration
 
+/** 是否有元素经 `aria-owns` 引用 node：依赖库会把被引用的元素当作引用方的子节点遍历 */
+function isAriaOwnsTarget(node: Element): boolean {
+  const scope = node.getRootNode() as Partial<ParentNode>
+  if (!scope.querySelectorAll) return false
+  return Array.from(scope.querySelectorAll('[aria-owns]')).some((owner) => resolveIdRefs(owner, 'aria-owns').includes(node))
+}
+
 /**
- * 调用 computeAccessibleName，excluded（如黑名单）中的元素按 display: none 处理，不计入名称；
- * 其余元素读取真实计算样式。aria-labelledby 直接引用的元素即使隐藏也计入名称（accname 规范），不受影响。
+ * 以 el 为根计算名称时，node 是否按排除处理。
+ * 依赖库自上而下遍历，排除元素的子孙不会经父子关系被访问，所以一般节点只看自身。
+ * 关联 `<label>` 与 `aria-owns` 目标由依赖库跳转进入，自身或组合树祖先在 excluded 中即排除。
+ * el 自身不检查，由调用方决定是否以它为名称来源。
+ */
+function isExcludedFromName(node: Element, el: Element, excluded: ReadonlySet<Element>): boolean {
+  if (node === el) return false
+  if (excluded.has(node)) return true
+  const isLabel = node.localName === 'label'
+  if (!isLabel && !node.id) return false
+  return isInExcludedSubtree(node, excluded) && (isLabel || isAriaOwnsTarget(node))
+}
+
+/**
+ * 调用 computeAccessibleName，排除的节点（见 isExcludedFromName）按 display: none 处理，不计入名称；
+ * 其余元素读取真实计算样式。aria-labelledby 引用的节点，依赖库忽略其隐藏判断，照常计入。
  * 依赖库在传入 getComputedStyle 时默认改为读取 ::before / ::after 的 content，这里显式关闭以保持原有结果。
  */
 function computeName(el: Element, excluded?: ReadonlySet<Element>): string {
@@ -453,7 +479,7 @@ function computeName(el: Element, excluded?: ReadonlySet<Element>): string {
   return computeAccessibleName(el, {
     computedStyleSupportsPseudoElements: false,
     getComputedStyle: (node, pseudoElement) =>
-      excluded.has(node)
+      isExcludedFromName(node, el, excluded)
         ? EXCLUDED_NAME_STYLE
         : (node.ownerDocument.defaultView ?? window).getComputedStyle(node, pseudoElement),
   })

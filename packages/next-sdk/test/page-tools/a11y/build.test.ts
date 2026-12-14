@@ -160,6 +160,59 @@ describe('buildA11yTree - 黑名单元素的文字不进入其他节点的名称
     expect(yaml).not.toContain('X9')
   })
 
+  it('复现：aria-labelledby 同时引用黑名单元素与密码框时，黑名单元素的文字没有计入 —— 期望：与不引用密码框时一样，计入被引用元素的文字，跳过其中的黑名单子元素', () => {
+    const root = setupRoot(`
+      <div id="ref" class="track">提交 <b>订单</b><i class="track">X9</i></div>
+      <input id="secret" type="password">
+      <button id="with-secret" aria-labelledby="ref secret">确定</button>
+      <button id="without-secret" aria-labelledby="ref">确定</button>
+    `)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- button #\d+ \[id=\\"with-secret\\"\] "提交 订单"$/m)
+    expect(yaml).toMatch(/- button #\d+ \[id=\\"without-secret\\"\] "提交 订单"$/m)
+    expect(yaml).not.toContain('X9')
+  })
+
+  it('复现：关联 label 位于黑名单元素内仍作为输入框名称 —— 前置：label 的祖先命中黑名单，含或不含密码框；期望：输入框没有名称', () => {
+    const root = setupRoot(`
+      <div class="track"><label for="plain">埋点 X9</label></div><input id="plain">
+      <div class="track"><label for="tainted">埋点 X9<input type="password"></label></div><input id="tainted">
+    `)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- textbox #\d+ \[id=\\"plain\\"\]$/m)
+    expect(yaml).toMatch(/- textbox #\d+ \[id=\\"tainted\\"\]$/m)
+    expect(yaml).not.toContain('X9')
+  })
+
+  it('复现：label 分配到 shadow root 中黑名单元素内的 slot，仍作为输入框名称 —— 期望：输入框没有名称', () => {
+    const root = setupRoot(`<x-host><label for="u">埋点 X9</label></x-host><input id="u">`)
+    root.querySelector('x-host')!.attachShadow({ mode: 'open' }).innerHTML = '<div class="track"><slot></slot></div>'
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- textbox #\d+ \[id=\\"u\\"\]$/m)
+    expect(yaml).not.toContain('X9')
+  })
+
+  it('复现：aria-owns 引用黑名单元素内的元素，其文字进入名称 —— 前置：被引用元素在按钮外或按钮内；期望：名称只有按钮自身文字', () => {
+    const root = setupRoot(`
+      <div class="track"><span id="outside">埋点 X9</span></div>
+      <div role="button" tabindex="0" id="owns-outside" aria-owns="outside">打开</div>
+      <button id="owns-inside" aria-owns="inside">保存 <span class="track"><span id="inside">埋点 X9</span></span></button>
+    `)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/#\d+ \[id=\\"owns-outside\\"\] "打开"$/m)
+    expect(yaml).toMatch(/- button #\d+ \[id=\\"owns-inside\\"\] "保存"$/m)
+    expect(yaml).not.toContain('X9')
+  })
+
+  it('子元素的 aria-labelledby 引用黑名单元素内的元素时，被引用元素的子元素文字照常计入', () => {
+    const root = setupRoot(`
+      <button>保存 <span aria-labelledby="ref"></span></button>
+      <div class="track" id="ref">草稿 <b>副本</b></div>
+    `)
+    const { yaml } = buildA11yTree(root, { blacklist })
+    expect(yaml).toMatch(/- button #\d+ "保存 草稿 副本"$/m)
+  })
+
   it('不配置黑名单时名称照常包含全部子元素文字', () => {
     const root = setupRoot(`<button>保存<span class="track">埋点编号 X9</span></button>`)
     const { yaml } = buildA11yTree(root)
