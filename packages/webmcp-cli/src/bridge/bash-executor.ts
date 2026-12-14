@@ -20,6 +20,8 @@ export interface ExecBashParams {
   tty?: boolean
   /** 进程仍在运行时，每收到一段新输出调用一次。text 是这段新文本，不是累计文本 */
   onOutput?: (chunk: BashOutputChunk) => void
+  /** 中止时杀掉整个进程树。命令以独立进程组运行，调用方退出时不会随之结束 */
+  signal?: AbortSignal
 }
 
 export interface BashOutputChunk {
@@ -399,6 +401,9 @@ export async function executeBash(params: ExecBashParams): Promise<ExecBashResul
       })
   ignoreStreamError(subprocess.stdout)
   ignoreStreamError(subprocess.stderr)
+  const onAbort = () => signalProcessTree(subprocess.pid, 'SIGKILL')
+  if (params.signal?.aborted) onAbort()
+  else params.signal?.addEventListener('abort', onAbort, { once: true })
   let timedOut = false
   let forceTimer: ReturnType<typeof setTimeout> | undefined
   const timer = setTimeout(() => {
@@ -425,6 +430,7 @@ export async function executeBash(params: ExecBashParams): Promise<ExecBashResul
   } finally {
     clearTimeout(timer)
     if (forceTimer) clearTimeout(forceTimer)
+    params.signal?.removeEventListener('abort', onAbort)
   }
 
   if (timedOut) {

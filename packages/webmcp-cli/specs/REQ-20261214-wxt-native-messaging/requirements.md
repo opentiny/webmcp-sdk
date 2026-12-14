@@ -1,0 +1,184 @@
+# Spec：WXT 桥接改用 Native Messaging
+
+## 元信息
+
+- 状态：已实现（Windows 待实现，见 `tasks.md`）
+- 主责包：`packages/webmcp-cli`
+- 取代：`REQ-20260921-wxt-bridge-merge` 中的 WebSocket 传输、Token 鉴权、守护进程与 `token` / `stop` 命令；该 Spec 的 JSON-RPC 方法与参数继续有效。`REQ-20261110-host-terminal`、`REQ-20261204-multi-session-terminal` 的终端语义不变，只是承载通道从 WebSocket 换成 stdio。
+
+## 背景
+
+WXT 模式原先由 CLI 在 `127.0.0.1:18999` 拉起守护进程，扩展与 CLI 客户端都以 WebSocket 连入，并用同一个预共享 Token 做 HMAC 握手：
+
+- 扩展不验证端口上的进程，本机任意进程先占端口即可冒充守护进程。
+- 连接角色（扩展或客户端）由对方自报，持 Token 的客户端可以声明自己是扩展，接收页面请求并让守护进程执行本机命令。
+- Token 以明文出现在命令输出、命令行参数与守护进程派生的终端环境变量里。
+
+改为浏览器的 Native Messaging 后，本机进程（下称 host）由浏览器按清单启动，只与清单 `allowed_origins` 中的扩展通信；CLI 与 MCP server（下称客户端）经 host 开放的本机 socket 连入。扩展一侧与客户端一侧是两条不同的通道，角色由通道决定，不再需要 Token。
+
+## 范围
+
+### In Scope
+
+- `native-host`：浏览器启动的 host 进程。stdio 一侧对扩展，本机 socket 一侧对客户端；转发页面请求、执行扩展的反向调用、检查发往扩展的帧大小。
+- 客户端：发现、校验与选择 host，断线即报错；CLI 命令与 MCP server 改用它。
+- `install`：安装 host、写包装脚本与清单、保存终端环境。`doctor`：输出安装与运行状态。
+- 删除守护进程、Token、18999 端口与 `token`、`stop`、`daemon` 命令。
+
+### Out of Scope
+
+- `fs/*` 反向调用：CLI 从未实现，host 声明 `capabilities.fs: false`，收到时回 `-32601`。
+- 分片传输：host → 扩展只做大小检查（§5），不切分大消息。
+- 对每个新客户端弹确认：信任边界与原 Token 文件相同，都是同一操作系统用户。
+- WebSocket 回退。
+- Windows 的注册表清单、`.bat` 包装脚本与命名管道访问控制（host 与客户端已按命名管道路径实现，未验证；`install` 在 Windows 上报不支持）。
+
+## 契约
+
+### 1. 组件与连接
+
+| 组件                                                  | 启动方                                                          | 连接                                 |
+| ----------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------ |
+| host（`webmcp-cli --mode wxt native-host`，隐藏命令） | 浏览器，在扩展调用 `connectNative('com.opentiny.robot_wxt')` 时 | 对扩展：stdio；对客户端：本机 socket |
+| 客户端（`--mode wxt` 的 CLI 命令、`--mode wxt mcp`）  | 外部 Agent                                                      | 连 host 的 socket                    |
+
+每个浏览器 profile 中启用了桥接的扩展对应一个 host 进程。
+
+### 2. 帧
+
+扩展 ⇄ host 与客户端 ⇄ host 使用同一种帧：4 字节小端无符号长度，后接 UTF-8 编码的 JSON。
+
+| 方向          | 单帧上限       | 超限处理          |
+| ------------- | -------------- | ----------------- |
+| host → 扩展   | 1,000,000 字节 | 见 §5             |
+| 扩展 → host   | 64 MiB         | host 退出         |
+| 客户端 → host | 64 MiB         | host 断开该客户端 |
+
+### 3. 消息
+
+载荷分两类：带 `type` 字段的控制消息，和 JSON-RPC 2.0 消息。
+
+**扩展 ⇄ host**
+
+| 方向        | 消息                                                                                                    | 字段与处理                                                                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 扩展 → host | `{ type: 'hello' }`                                                                                     | `protocolVersion`、`extensionVersion`、`instanceId`、`browser.brands`。必须是第一条消息，否则 host 退出                                       |
+| host → 扩展 | `{ type: 'hello_ok' }`                                                                                  | `protocolVersion`、`hostVersion`、`capabilities`                                                                                              |
+| host → 扩展 | `{ type: 'hello_error' }`                                                                               | `reason: 'protocol_mismatch'`、`protocolVersion`、`hostVersion`。发出后 host 退出                                                             |
+| host → 扩展 | `{ type: 'clients' }`                                                                                   | `clients: { clientId, name, pid?, connectedAt }[]`。`hello_ok` 后发一次，之后每次客户端完成 `hello` 或断开时发                                |
+| 扩展 → host | `{ type: 'client/disconnect' }`                                                                         | `clientId`。host 断开该客户端                                                                                                                 |
+| host → 扩展 | JSON-RPC 请求                                                                                           | 客户端的页面请求，`id` 改写为路由 `id`（§6）                                                                                                  |
+| 扩展 → host | JSON-RPC 响应、`notification/sub_agent_progress`                                                        | 按路由 `id`（进度用 `params.requestId`）送回发起的客户端                                                                                      |
+| 扩展 → host | JSON-RPC 请求                                                                                           | 反向调用：`system/bash`、`system/pick_directory`、`terminal/open`、`terminal/input`、`terminal/resize`、`terminal/close`。其他方法回 `-32601` |
+| host → 扩展 | JSON-RPC 响应、`notification/bash_output`、`notification/terminal_output`、`notification/terminal_exit` | 反向调用的结果与流式输出                                                                                                                      |
+
+**客户端 ⇄ host**
+
+| 方向          | 消息                                             | 处理                                                                                                                                                                                                                                                                               |
+| ------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 客户端 → host | `{ type: 'hello' }`                              | `protocolVersion`、`name`、`pid`。host 回 `{ type: 'hello_ok', protocolVersion, hostVersion, capabilities, extension }`，`extension` 是扩展 `hello` 中的 `extensionVersion`、`instanceId`、`browser`。主版本不同时回 `{ type: 'hello_error', reason: 'protocol_mismatch' }` 并断开 |
+| 客户端 → host | JSON-RPC 请求                                    | `hello` 之前，或方法以 `system/`、`terminal/`、`fs/` 开头时回 `-32600`，不执行、不转发；否则改写 `id` 后转给扩展                                                                                                                                                                   |
+| 客户端 → host | `{ type: 'host/restart', id }`                   | 有活跃终端会话或运行中的 `system/bash` 时回 `-32062` 并继续运行；否则回 `{ ok: true }` 后退出                                                                                                                                                                                      |
+| 客户端 → host | 其他带 `id` 的消息                               | 回 `-32600`                                                                                                                                                                                                                                                                        |
+| host → 客户端 | JSON-RPC 响应、`notification/sub_agent_progress` | 只发给发起请求的客户端，`id` 与 `requestId` 还原为客户端的原值                                                                                                                                                                                                                     |
+
+host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', id, result | error }`）。
+
+### 4. 协议版本与能力
+
+- 协议版本 `2.0.0`。扩展或客户端的主版本不同时 host 回 `hello_error`。
+- `capabilities`：`{ fs: false, terminal: { maxSessions: 12 }, clientList: true }`。
+
+### 5. host → 扩展的大小检查
+
+每条发往扩展的帧都按序列化后的 UTF-8 字节数检查 1,000,000 字节上限：
+
+| 来源                                                       | 处理                                                              |
+| ---------------------------------------------------------- | ----------------------------------------------------------------- |
+| 客户端的页面请求                                           | 回该客户端 `-32060`，不转发                                       |
+| `system/bash` 的结果                                       | 截断 `stdout` / `stderr` 尾部直到不超限，结果带 `truncated: true` |
+| `notification/bash_output`、`notification/terminal_output` | 拆成多条通知，每条都是完整 JSON                                   |
+| 其他反向调用结果                                           | 回扩展 `-32060` 错误响应                                          |
+
+### 6. 路由
+
+- host 启动时生成随机前缀，为每个客户端分配编号，把客户端请求的 `id` 改写为 `<前缀>:<客户端编号>:<原 id>`。
+- 响应与进度按路由 `id` 找回客户端；路由 `id` 不在本 host 的待回表中（例如 host 重启前发出的请求）或客户端已断开时丢弃。
+- 只有 stdio 上收到的 JSON-RPC 请求会被当作反向调用执行。
+
+### 7. 错误码
+
+| 码       | 名称                    | 产生方     | 含义                                             |
+| -------- | ----------------------- | ---------- | ------------------------------------------------ |
+| `-32060` | `REQUEST_TOO_LARGE`     | host、扩展 | 单帧超过 §2 的上限                               |
+| `-32061` | `CONNECTION_LOST`       | 客户端     | 等待响应时与 host 的连接断开，操作是否已执行未知 |
+| `-32062` | `HOST_BUSY`             | host       | 有活跃终端或运行中的 bash，拒绝 `host/restart`   |
+| `-32063` | `BROWSER_NOT_CONNECTED` | 客户端     | 没有可用的 host                                  |
+| `-32064` | `BROWSER_AMBIGUOUS`     | 客户端     | 有多个 host 且未指定目标                         |
+| `-32065` | `BROWSER_NOT_FOUND`     | 客户端     | 指定的目标或会话已固定的实例不存在               |
+
+`-32050`～`-32053` 由扩展产生，含义不变。原 `-32051 EXTENSION_NOT_CONNECTED`（守护进程产生）随守护进程删除。
+
+### 8. host 生命周期
+
+- 收到扩展 `hello` 后才在运行目录写 `<pid>.sock` 与 `<pid>.json`，然后回 `hello_ok`。运行目录为 `~/.robot-wxt/run/`（0700），socket 为 0600；Windows 为随机名命名管道，元数据写在 `%LOCALAPPDATA%\robot-wxt\run\`。写入前删除 PID 已不存在的元数据与 socket。
+- stdin EOF、`SIGTERM`、`SIGINT`、`SIGHUP` 时结束全部终端会话与运行中的 bash 进程树，删除自己的 socket 与元数据后退出。
+- 来自扩展的畸形帧使 host 退出；来自客户端的只断开该客户端。
+- 启动时把 `~/.robot-wxt/host/env.json` 中的变量写入自身环境，`system/bash` 与宿主终端以此为基础。宿主终端在 macOS、Linux 上以登录式交互 shell（`-il`）启动。
+- 日志只写 stderr；stdout 只承载帧。
+
+### 9. 客户端
+
+- **连接前校验**（macOS、Linux）：运行目录属主是当前用户、是目录、权限不宽于 0700；socket 在运行目录内、属主是当前用户、是 socket、权限不宽于 0600。否则拒绝连接。
+- **发现与选择**：只认 PID 存活、socket 可连通且已写元数据的 host，按 `instanceId` 去重（保留最新启动的）。目标来自 `--browser <值>` 或环境变量 `WEBMCP_BROWSER`，按 `instanceId`（完整或前缀）或浏览器品牌名（不区分大小写的子串，忽略 `Chromium` 与 GREASE 品牌）匹配：
+  - 没有任何 host：`-32063`。
+  - 指定了目标：唯一匹配则使用；没有匹配报 `-32065`，多个匹配报 `-32064`，不改选。
+  - 未指定、只有一个 host：使用它；有多个：报 `-32064`，错误信息列出各候选的品牌与 `instanceId`。
+- **断线**：连接断开时所有等待中的请求以 `-32061` 结束，客户端不自动重试。
+- **MCP server**：启动时不连接 host，直接完成初始化与工具注册。第一次工具调用时发现并固定实例（按 `instanceId`），之后实例消失报 `-32065`，不改选；固定之前找不到 host 报 `-32063`，下次调用重新发现。客户端名称取 MCP 客户端在 `initialize` 中声明的名称。
+
+### 10. 安装
+
+```
+webmcp-cli --mode wxt install --extension-id <ID> [--extension-id <ID> ...] [--user-data-dir <目录>] [--force] [--package <npm 包规格>]
+webmcp-cli --mode wxt install --refresh-env
+```
+
+- 把当前版本装到 `~/.robot-wxt/host/<版本>/`（`npm install --prefix`，默认包规格为 `@opentiny/webmcp-cli@<当前版本>`；`--package` 供本地验证指定 tarball）。不指向 npx 缓存。
+- 写包装脚本 `~/.robot-wxt/host/native-host`：以安装时的 node 绝对路径执行该版本的 `dist/bin.js --mode wxt native-host`。
+- 把清单 `com.opentiny.robot_wxt.json` 写入 Chrome、Chromium、Edge 的用户级 `NativeMessagingHosts` 目录（只写浏览器数据目录已存在的；都不存在时写 Chrome 的）。`--user-data-dir` 时只写 `<目录>/NativeMessagingHosts/`。`allowed_origins` 与已有清单合并。
+- 已安装版本高于当前版本时不改包装脚本，只合并清单；`--force` 才降级。
+- 包装脚本内容变化后，向运行中的每个 host 发 `host/restart`；返回 `-32062` 的 host 在下次重连时使用新版本。
+- 保存当前终端的 `PATH`、`LANG`、`LC_*` 到 `~/.robot-wxt/host/env.json`，`PATH` 去掉含 `/_npx/` 或 `node_modules/.bin` 的项。`--refresh-env` 只做这一步。
+- 环境变量 `ROBOT_WXT_HOME` 可替换 `~/.robot-wxt`，`install` 把它写进包装脚本，供隔离验证。
+
+### 11. `doctor`
+
+输出：安装的版本与包装脚本指向的 node、入口是否存在；各清单的位置、`path` 与 `allowed_origins`；环境快照的保存时间；运行中的 host 及扩展信息；旧守护进程（`~/.robot-wxt/daemon.pid`）是否仍在运行。不结束旧守护进程。
+
+### 12. 删除
+
+`daemon`、`server`、`stop`、`token` 子命令与 `--token`、`--ws-port` 选项、18999 端口、Token 文件、PID 文件。执行已删除的命令时提示改用 `install`。
+
+## 验收标准（AC）
+
+1. 当客户端发送 `system/`、`terminal/`、`fs/` 开头的方法，或 `type` 不被允许的带 `id` 消息时，host 应该回 `-32600`，不执行、不转发给扩展。
+2. 当客户端请求改写后的帧超过 1,000,000 字节时，host 应该只回该客户端 `-32060`，扩展与其他客户端不受影响。
+3. 当 `system/bash` 结果超限时，host 应该截断输出并置 `truncated: true`，发出的帧不超限；超限的 `bash_output` 拆成多条。
+4. 当扩展回复的路由 `id` 不在待回表中（旧前缀或客户端已断开）时，host 应该丢弃；进度只发给发起请求的客户端，`id` 与 `requestId` 还原为原值。
+5. 当扩展 `hello` 的主版本不同时，host 应该回 `hello_error` 并退出，不写 socket 与元数据。
+6. 当客户端完成 `hello` 或断开时，host 应该向扩展发送更新后的 `clients`；收到 `client/disconnect` 时断开对应客户端。
+7. 当 host 有活跃终端会话时，`host/restart` 应该得到 `-32062` 且 host 继续运行；空闲时得到成功并退出。
+8. 当 host 的 stdin 关闭时，host 应该删除 socket 与元数据并退出。
+9. 当运行目录权限宽于 0700 时，客户端应该拒绝连接。
+10. 当有多个 host 且未指定目标时，客户端应该报 `-32064` 并列出候选；指定的目标不存在时报 `-32065`，不改选。
+11. 当客户端等待响应期间 host 退出时，请求应该以 `-32061` 结束且不自动重试。
+12. 当浏览器在 MCP server 之后启动时，MCP 初始化应该成功，首次工具调用报 `-32063`，host 出现后的调用成功；固定实例消失后报 `-32065`。
+13. `install` 应该合并已有清单的 `allowed_origins`、不隐式降级，保存的 `PATH` 不含 `/_npx/` 与 `node_modules/.bin` 项。
+
+## 完成定义
+
+- [x] `design.md`、`tasks.md` 已齐
+- [x] AC1–AC13 有对应单元测试（见 `tasks.md`）并通过
+- [x] 旧 Spec 与 `README.md`、`docs/` 中的 Token、端口、守护进程描述已更新
+- [x] macOS 端到端验证通过（见 `tasks.md` T8）

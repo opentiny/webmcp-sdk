@@ -1,6 +1,6 @@
 ---
 name: webmcp-cli-wxt
-description: 面向第三方 AI Agent 的 WXT 扩展桥接模式执行指南：通过 Tiny Robot 扩展 WebSocket 桥接操控用户真实浏览器，复用登录态/Cookie，支持双向本地 Bash 协同与高层自主 Agent 委托。
+description: 面向第三方 AI Agent 的 WXT 扩展桥接模式执行指南：通过 Tiny Robot 扩展与本机组件操控用户真实浏览器，复用登录态/Cookie，支持双向本地 Bash 协同与高层自主 Agent 委托。
 license: MIT
 metadata:
   author: opentiny
@@ -16,7 +16,7 @@ metadata:
 - **复用真实用户数据**：直接在用户正在使用的浏览器窗口中工作，**完美继承用户的登录态、Cookie、企业内网 SSO 会话、已有标签页**，告别验证码和重新登录。
 - **扩展与本地双向协同**：
   - 本地 Agent 可直接操控浏览器中的网页；
-  - 浏览器扩展在遇到需本地环境的任务时，可通过 WebSocket 桥接安全请求本地执行 bash 指令或选择目录。
+  - 浏览器扩展在遇到需本地环境的任务时，可经本机组件请求本地执行 bash 指令或选择目录（只有扩展能发起，CLI 不能）。
 - **高层子代理委托 (`agent run`)**：除了单步交互，可直接将高层任务整包委托给扩展内的 Tiny Robot 自主多轮执行。
 - **标识特征**：
   - 必须携带模式参数：`webmcp-cli --mode wxt <command>`（或在终端设置环境变量 `export WEBMCP_MODE=wxt`）；
@@ -35,32 +35,21 @@ npm install -g @opentiny/webmcp-cli
 
 ## 快速准备与前置排查
 
-### 1. 认证 Token 与配对
+### 1. 本机组件
 
-CLI 与扩展之间通过 Token 进行安全鉴权，默认保存在 `~/.robot-wxt/bridge-token`。
+CLI 不直接连接扩展，而是经浏览器启动的本机组件通信，不使用端口和凭据。用户需要先在扩展的 CLI 桥接面板点击「复制安装命令」，在终端执行一次（形如 `npx -y @opentiny/webmcp-cli@<版本> --mode wxt install --extension-id <扩展 ID>`）。之后每次打开浏览器，本机组件会自动启动。
 
-```bash
-# 查看当前本地 Token（若扩展未连接，可将输出的 Token 配置到扩展设置中）
-webmcp-cli --mode wxt token
+### 2. 连接异常排查
 
-# 将已有的扩展 Token 同步到本地
-webmcp-cli --mode wxt token set <你的Token>
-```
+按命令返回的错误码处理，不要自动重试会改动页面的操作：
 
-### 2. 后台守护进程（Daemon）
-
-无需手动启动服务，执行任何 WXT 命令时 CLI 会**自动拉起**后台 WebSocket 桥接进程（监听 `127.0.0.1:18999`）。
-如需手动释放端口或停止后台服务：
-
-```bash
-webmcp-cli --mode wxt stop
-```
-
-### 3. 连接异常排查
-
-若执行命令报连接超时或等待扩展连接，请指导用户：
-1. 检查 Chrome 右上角是否已安装并启用 Tiny Robot 扩展；
-2. 确认扩展弹窗中的 Bridge Token 是否与 `webmcp-cli --mode wxt token` 一致。
+| 错误码 | 含义 | 处理 |
+| --- | --- | --- |
+| `-32063` | 浏览器未连接 | 请用户确认浏览器已打开、扩展的 CLI 桥接已开启；仍失败时执行 `webmcp-cli --mode wxt doctor` 并把输出交给用户，或请用户重新执行安装命令 |
+| `-32064` | 多个浏览器同时连接 | 错误信息会列出各浏览器的品牌与 instanceId，询问用户要用哪个，再加 `--browser <品牌或 instanceId>` 重试 |
+| `-32065` | 指定的浏览器不存在 | 请用户打开该浏览器，或改用错误信息里列出的其他浏览器 |
+| `-32061` | 等待结果时连接中断 | 操作可能已经执行。先用 `state` 查看页面，再决定是否重试 |
+| `-32050` | 侧边栏未打开 | 请用户打开扩展侧边栏 |
 
 ---
 

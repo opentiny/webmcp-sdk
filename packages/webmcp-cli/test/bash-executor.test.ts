@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { executeBash, resolveShell, BashTimeoutError, BashInvalidParamsError } from '../src/bridge/bash-executor.js'
-import { isProcessAlive } from '../src/bridge/daemon.js'
+import { isProcessAlive } from '../src/bridge/process-util.js'
 
 describe('BashExecutor', () => {
   it('应成功执行简单命令并捕获 stdout', async () => {
