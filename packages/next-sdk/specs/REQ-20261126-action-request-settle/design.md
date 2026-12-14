@@ -2,7 +2,7 @@
 
 ## 方案概述
 
-`utils/network.ts` 负责请求登记与动作后等待。首次执行动作时，模块包装页面的 `window.fetch` 与 `XMLHttpRequest.prototype.open` / `send`。动作执行前调用 `beginAction()`：记下下一个请求编号 `firstId`，并将进行中的动作数 `activeActions` 加 1。在动作期间开始的请求会分配单调递增编号，连同方法、URL 与开始时间记录到进行中集合 `inflight`，并在结束时移除；没有进行中的动作时，请求不登记，`fetch` 直接返回原函数的结果。动作执行后调用 `settle()`，只等待编号大于等于 `firstId` 的请求。等待结束时如果仍有这类请求未完成，`settle()` 返回说明文字，handler 通过 `withSettleNote` 将其写入结果的 `waitResult` 字段。`settle()` 结束时将 `activeActions` 减 1；减到 0 时清空所有登记。
+`utils/network.ts` 负责请求登记与动作后等待。首次执行动作时，模块包装页面的 `window.fetch` 与 `XMLHttpRequest.prototype.open` / `send`。动作执行前调用 `beginAction()`：记下下一个请求编号 `firstId`，并将进行中的动作数 `activeActions` 加 1。在动作期间开始的请求会分配单调递增编号，连同方法、URL 与开始时间记录到进行中集合 `inflight`，并在结束时移除；没有进行中的动作时，请求不登记，`fetch` 直接返回原函数的结果。动作执行后调用 `settle()`，只等待编号大于等于 `firstId` 的请求。等待结束时如果仍有这类请求未完成，`settle()` 返回的结果带说明文字，handler 通过 `withSettleNote` 将其写入结果的 `waitResult` 字段（`settle()` 结果中的其他字段见 `REQ-20261214-action-feedback`）。`settle()` 结束时将 `activeActions` 减 1；减到 0 时清空所有登记。
 
 ```mermaid
 sequenceDiagram
@@ -21,7 +21,7 @@ sequenceDiagram
   end
   N->>N: 生成仍未完成的请求说明
   N->>N: 动作数 -1，为 0 时清空登记
-  N->>H: 说明（或 undefined）
+  N->>H: 结果（waitResult 为说明或 undefined）
   H->>H: buildBrowserStateResponse + waitResult
 ```
 
@@ -43,8 +43,8 @@ sequenceDiagram
 无新公开类型。模块内状态包括：`inflight: Map<number, { method, url, startedAt }>`、`seq: number`、`installed: boolean`、`activeActions: number`、`resourceTimingSupported: boolean`、`awaitingTiming: Map<number, { urls, startTime }>`、`timingEntries: PerformanceEntry[]`、`xhrPending: WeakMap<XMLHttpRequest, () => void>`。
 
 ```typescript
-export function beginAction(maxWaitMs = 2000): { settle(): Promise<string | undefined> }
-export function withSettleNote<T>(res: T, note: string | undefined): T
+export function beginAction(maxWaitMs = 2000): { settle(): Promise<ActionSettleResult> }
+export function withSettleNote<T>(res: T, settled: ActionSettleResult): T
 // utils/scroll.ts
 export function dispatchWheel(target, delta, wait = waitForDomSettled): Promise<{ prevented; mutated }>
 ```

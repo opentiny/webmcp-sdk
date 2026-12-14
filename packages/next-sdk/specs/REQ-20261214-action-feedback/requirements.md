@@ -1,0 +1,73 @@
+# Spec：动作结果报告提示文案与无变化时的写请求
+
+## 元信息
+
+- 状态：已实现，待评审
+- 主责包：`packages/next-sdk`
+- 关联 Issue：无
+
+## 背景
+
+有副作用的动作（提交、领取、删除）执行后，工具返回的 Diff 为 `# (no changes)` 时，Agent 常判断动作没有生效并再次执行，造成重复提交。以下两种页面在动作已经生效时仍会得到 `# (no changes)`：
+
+1. **反馈文案与上一次相同**：每次领取后插入「领取成功」提示，1.5 秒后移除。连续领取第二张时，上一条提示已移除、新提示插入，前后两份快照都只有一行「领取成功」，Diff 没有变化。不带 `#N` 的行只按文本比较。
+2. **页面延迟更新**：点击发出 `POST` 请求，请求很快完成，页面在数秒后才显示结果（异步审批、后台任务）。动作返回时页面确实没有变化。`REQ-20261126-action-request-settle` 只等待请求完成，由定时器延迟渲染的内容不在其范围内。
+
+## 参考资料 / 上下文
+
+- `packages/next-sdk/page-tools/utils/network.ts`：`beginAction()` / `settle()` / `withSettleNote()`
+- `packages/next-sdk/specs/REQ-20261126-action-request-settle/`
+- WAI-ARIA live region：屏幕阅读器在 `role="status"`、`role="alert"`、`aria-live` 区域的内容变化时播报，与页面树是否变化无关
+- TinyVue `Modal.message`（`@opentiny/vue-modal` 3.32.0）渲染为 `div.tiny-modal__box[role="dialog"][aria-modal="true"]`，不带 live region 属性；`detectPageDialog()` 要求文本长度大于 5 且弹窗位于屏幕中部，「保存成功」这类提示不会出现在 `dialogs` 字段中
+
+## 范围
+
+### In Scope
+
+- `click`、`fill`、`select`、`scroll` 的动作窗口（`beginAction()` 到 `settle()` 结束）内：
+  - 采集新插入或文本发生变化的 `role="status"`、`role="alert"`、`aria-live="polite"`、`aria-live="assertive"` 节点，以及新插入的 `role="dialog"`、`role="alertdialog"` 节点的文本，写入结果的 `announcements` 字段。节点在动作窗口内被移除时，仍按插入时的文本报告。
+  - 记录动作窗口内开始的非 `GET` / `HEAD` 的 `fetch` / XHR 请求。`responseMode` 为 `diff` 且 Diff 为 `# (no changes)` 时，如果有这类请求，结果增加 `actionNote` 字段，说明观察到的请求、页面快照没有变化、无法确认业务结果，提示先等待再检查页面、不要重复执行。
+- 工具说明列出 `announcements` 字段。
+
+### Out of Scope
+
+- 动作窗口结束后才出现的提示，以及已挂载的弹窗只切换显示状态（`v-show`、`class`）的情况。
+- Shadow DOM 与同源 iframe 内的提示节点。
+- `role="log"` 区域（实时日志、聊天记录常带此角色，容易带入与动作无关的内容）。
+- 判断请求是否成功、业务是否完成；`actionNote` 只陈述观察到的请求。
+- 用 `GET` 执行写操作的页面：不产生 `actionNote`。
+- 延长默认等待时间、改变 Diff 算法、拦截重复动作。
+
+## 用户故事与验收标准
+
+1. 作为 Agent，连续领取时，我希望知道本次动作出现了提示，即使提示文字与上一次相同。
+   - 验收：每次点击后移除旧的 `role="status"`「领取成功」并插入新的同文字提示；第二次 `click` 返回的 `content` 为 `# (no changes)`，`announcements` 为 `["领取成功"]`。
+2. 作为 Agent，我希望提示在返回前已消失、或在已有提示区域内更新文字时也能看到。
+   - 验收：点击后插入 `role="alert"`「已删除」并在 50ms 后移除，`announcements` 为 `["已删除"]`。
+   - 验收：已有 `aria-live="polite"` 区域的文字从「待提交」改为「提交中」，`announcements` 为 `["提交中"]`。
+3. 作为 Agent，我希望看到以 `role="dialog"` 渲染的成功提示。
+   - 验收：点击后插入外层容器，其后代 `[role="dialog"]` 的文字为「保存成功」，`announcements` 为 `["保存成功"]`；`role="alertdialog"` 同样报告。
+4. 作为 Agent，我不希望看到与提示无关的内容。
+   - 验收：点击后插入不带上述角色的普通节点，结果不含 `announcements`。
+   - 验收：点击后插入带 `hidden` 属性或 `display: none` 的 `[role="dialog"]`，结果不含 `announcements`。
+   - 验收：提示内含密码输入框时，`announcements` 不含输入框的值。
+5. 作为 Agent，动作发出写请求而页面暂未变化时，我希望知道结果无法确认，而不是判断动作没有生效。
+   - 验收：点击发出 `POST /api/submit?token=abc` 且请求立即完成、页面不变，结果的 `actionNote` 包含 `POST /api/submit`，不含 `token`，不含「成功」。
+   - 验收：同时出现提示时，`announcements` 与 `actionNote` 都返回。
+6. 作为 Agent，我不希望在无关情况下看到 `actionNote`。
+   - 验收：点击只发出 `GET` 请求、页面不变时，结果不含 `actionNote`。
+   - 验收：点击发出 `POST` 请求且页面有变化时，结果不含 `actionNote`。
+   - 验收：前一次点击发出 `POST` 并出现提示，下一次点击不发请求、不出现提示时，下一次结果不含 `announcements` 与 `actionNote`。
+
+## 非功能要求
+
+- 不新增公开 API、配置项或导出类型；`announcements` 与 `actionNote` 与 `waitResult` 一样，是结果 JSON 的可选字段。
+- `announcements` 最多 3 条，每条合并空白后最多 80 个字符；`actionNote` 最多列出 3 个请求，地址经 `displayUrl` 去掉查询串、hash 与用户信息。
+- 不改变动作的等待时长。
+
+## 完成定义
+
+- [x] `design.md` / `tasks.md` 已齐
+- [x] 对应自动化测试已在 `tasks.md` 列出并实现
+- [x] `docs/webmcp-sdk/page-agent-tool.md` 与 `skills/page-agent/SKILL.md` 已更新
+- [x] `pnpm -F @opentiny/next-sdk test` 通过

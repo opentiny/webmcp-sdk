@@ -22,7 +22,7 @@ export async function handleClick(args: any, ctx: ActionContext) {
   const action = beginAction()
   await clickElement(targetEl)
   // 等待动作期间发起的请求完成、框架异步插入的内容稳定后再采集状态
-  const settleNote = await action.settle()
+  const settled = await action.settle()
   // 操作成功后自动返回 diff/both/full
-  return withSettleNote(await ctx.buildBrowserStateResponse(mode), settleNote)
+  return withSettleNote(await ctx.buildBrowserStateResponse(mode), settled)
 }

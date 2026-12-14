@@ -9,7 +9,7 @@ import {
   pageElementFromPoint,
   waitForScrollEnd
 } from '../utils/scroll'
-import { beginAction } from '../utils/network'
+import { beginAction, withSettleNote, type ActionSettleResult } from '../utils/network'
 import { REF_ACTION_LABELS, withStateFields, type ActionContext } from '../context'
 
 /** 纵向位置百分比：已滚过的距离占可滚动范围的比例 */
@@ -93,7 +93,7 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   // 位移按滚动结束时的位置计算：之后等待请求期间，页面重渲染可能再次改变滚动位置
   const moved = getScrollInfo(scrollTarget)
   // 滚动或滚轮常触发「加载更多」请求；派发滚轮时在 dispatchWheel 观察期内等待，否则在下方等待，整个流程只执行一次
-  let settling: Promise<string | undefined> | undefined
+  let settling: Promise<ActionSettleResult> | undefined
   const settle = () => (settling ??= action.settle())
 
   // 文档和容器都不能原生滚动：在目标元素（或视口中央的元素）上派发合成滚轮事件，供自行处理滚轮的区域使用。
@@ -120,7 +120,7 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   }
 
   // 等请求返回、新内容渲染后再采集位置和状态；边界与当前位置按等待后的快照判断，加载出新内容后不会误报已到达底部
-  const settleNote = await settle()
+  const settled = await settle()
   const after = getScrollInfo(scrollTarget)
 
   const deltaY = Math.round(moved.scrollY - before.scrollY)
@@ -165,6 +165,6 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   const scrollResult = wheelMsg ? `[滚动结果] ${wheelMsg}${driftNote}` : `[滚动结果] ${scrollMsg}${wheelNote}${driftNote}\n${posInfo}`
 
   const stateResult = await ctx.buildBrowserStateResponse(mode)
-  stateResult.content[0].text = withStateFields(stateResult.content[0].text, { scrollResult, ...(settleNote ? { waitResult: settleNote } : {}) })
-  return stateResult
+  stateResult.content[0].text = withStateFields(stateResult.content[0].text, { scrollResult })
+  return withSettleNote(stateResult, settled)
 }

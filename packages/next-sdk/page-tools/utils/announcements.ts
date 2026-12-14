@@ -1,0 +1,86 @@
+import { collectTextExcludingSensitive } from '../a11y/sensitive'
+
+// 屏幕阅读器在这些区域的内容变化时播报：新插入或文本变化都计入
+const LIVE_REGION_SELECTOR = '[role="status"], [role="alert"], [aria-live="polite"], [aria-live="assertive"]'
+// 以弹窗角色渲染的提示（如 TinyVue Modal.message）：只计新插入的节点，已有弹窗的内容变化由 dialogs 字段反映
+const DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]'
+const INSERTED_SELECTOR = `${LIVE_REGION_SELECTOR}, ${DIALOG_SELECTOR}`
+const MAX_ANNOUNCEMENTS = 3
+const MAX_TEXT_LENGTH = 80
+
+interface Observed {
+  text: string
+  visible: boolean
+}
+
+function isHidden(el: Element): boolean {
+  if (el.closest('[hidden], [aria-hidden="true"]')) return true
+  if (window.getComputedStyle(el).visibility === 'hidden') return true
+  for (let node: Element | null = el; node; node = node.parentElement)
+    if (window.getComputedStyle(node).display === 'none') return true
+  return false
+}
+
+function textOf(el: Element): string {
+  const text = collectTextExcludingSensitive(el).replace(/\s+/g, ' ').trim()
+  return text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH - 1)}…` : text
+}
+
+function observe(el: Element): Observed {
+  return { text: textOf(el), visible: !isHidden(el) }
+}
+
+/**
+ * 在动作窗口内观察提示节点，collect() 停止观察并返回提示文本。
+ * 节点在观察期间被移除时使用当时记下的文本；仍在文档中的节点重新读取，覆盖插入后才填充文本或才显示的组件
+ */
+export function observeAnnouncements(): { collect(): string[] } {
+  // Map 保持候选的发现顺序
+  const candidates = new Map<Element, Observed>()
+  const note = (el: Element) => candidates.set(el, observe(el))
+  const noteLiveRegionOf = (node: Node) => {
+    const parent = node instanceof Element ? node : node.parentElement
+    const region = parent?.closest(LIVE_REGION_SELECTOR)
+    if (region) note(region)
+  }
+
+  const handle = (records: MutationRecord[]) => {
+    for (const record of records) {
+      if (record.type === 'characterData') {
+        noteLiveRegionOf(record.target)
+        continue
+      }
+      // 新子节点所在的 live region 文本有变化
+      if (record.addedNodes.length > 0) noteLiveRegionOf(record.target)
+      for (const node of Array.from(record.addedNodes)) {
+        if (!(node instanceof Element)) continue
+        if (node.matches(INSERTED_SELECTOR)) note(node)
+        node.querySelectorAll(INSERTED_SELECTOR).forEach(note)
+      }
+    }
+  }
+  const observer = new MutationObserver(handle)
+  observer.observe(document, { childList: true, subtree: true, characterData: true })
+
+  return {
+    collect() {
+      // 尚未交给回调的记录
+      handle(observer.takeRecords())
+      observer.disconnect()
+      const visible: Array<[Element, string]> = []
+      for (const [el, seen] of candidates) {
+        const now = el.isConnected ? observe(el) : undefined
+        const text = now?.text || seen.text
+        if (text && (seen.visible || now?.visible)) visible.push([el, text])
+      }
+      const texts: string[] = []
+      for (const [el, text] of visible) {
+        // 外层提示已包含内层提示的文本
+        if (visible.some(([other]) => other !== el && other.contains(el))) continue
+        if (!texts.includes(text)) texts.push(text)
+        if (texts.length === MAX_ANNOUNCEMENTS) break
+      }
+      return texts
+    }
+  }
+}

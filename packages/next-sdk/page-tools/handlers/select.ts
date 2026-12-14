@@ -49,8 +49,8 @@ export async function handleSelect(args: any, ctx: ActionContext) {
   targetSelect.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
   targetSelect.dispatchEvent(new Event('change', { bubbles: true, composed: isInShadowDom(targetSelect) }))
   // 等待动作期间发起的请求完成、框架异步插入的内容稳定后再采集状态
-  const settleNote = await action.settle()
-  return withSettleNote(await ctx.buildBrowserStateResponse(mode), settleNote)
+  const settled = await action.settle()
+  return withSettleNote(await ctx.buildBrowserStateResponse(mode), settled)
 }
 
 const MAX_LISTED_OPTIONS = 50

@@ -1,0 +1,88 @@
+# Design：动作结果报告提示文案与无变化时的写请求
+
+## 方案概述
+
+两项信息都在已有的动作窗口内采集：`beginAction()` 开始，`settle()` 结束。
+
+- **提示文案**：新模块 `utils/announcements.ts`。`beginAction()` 调用 `observeAnnouncements()`，在 `document` 上启动 `MutationObserver`（`childList`、`subtree`、`characterData`）。回调中把以下节点记为候选，并立即记下当时的文本与是否隐藏：新插入且匹配提示选择器的节点及其匹配的后代；新增子节点或文本变化所在的 live region 祖先。`settle()` 结束前调用 `collect()` 停止观察并生成结果：仍在文档中的候选重新读取文本与可见性（插入后才填充文本、才显示的组件），已移除的候选使用插入时的记录；插入时或结束时可见即视为可见；去掉被其他候选包含的节点、空文本与重复文本，最多 3 条。
+- **写请求**：`utils/network.ts` 的 `track()` 在登记请求时，把非 `GET` / `HEAD` 的请求另记入 `writeRequests`。`settle()` 返回编号不小于 `firstId` 的写请求，地址经 `displayUrl` 脱敏。`writeRequests` 与 `inflight` 一样在进行中的动作数降到 0 时清空。
+- **写入结果**：`settle()` 改为返回 `ActionSettleResult`。`withSettleNote()` 写入 `waitResult`、`announcements`，并在结果 `kind` 为 `diff`、`content` 为 `# (no changes)` 且有写请求时写入 `actionNote`。`scroll` 自行拼装结果，改为同样调用 `withSettleNote()`。
+
+```mermaid
+sequenceDiagram
+  participant H as handler
+  participant N as network.ts
+  participant A as announcements.ts
+  participant P as 页面
+  H->>N: beginAction()
+  N->>A: observeAnnouncements()
+  H->>P: click / fill / select / scroll
+  P->>N: POST /api/claim（登记为写请求）
+  P->>A: 插入 role=status「领取成功」（记下文本与可见性）
+  H->>N: settle()
+  N->>N: 等待请求与 DOM 稳定（不变）
+  N->>A: collect()（停止观察，生成 announcements）
+  N->>H: { waitResult, announcements, writeRequests }
+  H->>H: buildBrowserStateResponse → withSettleNote
+```
+
+## 涉及模块 / 文件
+
+| 路径 | 职责 |
+| --- | --- |
+| `packages/next-sdk/page-tools/utils/announcements.ts` | 新增：动作窗口内采集提示节点文本 |
+| `packages/next-sdk/page-tools/utils/network.ts` | 记录写请求；`settle()` 返回 `ActionSettleResult`；`withSettleNote()` 写入三个字段 |
+| `packages/next-sdk/page-tools/handlers/scroll.ts` | 结果改由 `withSettleNote()` 附加等待相关字段 |
+| `packages/next-sdk/page-tools/page-agent-prompt.md` | 工具说明列出 `announcements` |
+| `docs/webmcp-sdk/page-agent-tool.md` | 用户文档 |
+| `packages/next-sdk/skills/page-agent/SKILL.md` | 编码 Agent Skill |
+
+## 核心数据结构 / 类型定义
+
+无新公开类型。模块内类型：
+
+```typescript
+// utils/network.ts
+interface ActionSettleResult {
+  waitResult?: string
+  announcements: string[]
+  writeRequests: string[] // 如 'POST /api/submit'
+}
+export function beginAction(maxWaitMs = 2000): { settle(): Promise<ActionSettleResult> }
+export function withSettleNote<T>(res: T, settled: ActionSettleResult): T
+
+// utils/announcements.ts
+export function observeAnnouncements(): { collect(): string[] }
+```
+
+选择器：
+
+- live region（新插入或文本变化）：`[role="status"]`、`[role="alert"]`、`[aria-live="polite"]`、`[aria-live="assertive"]`
+- 弹窗（仅新插入）：`[role="dialog"]`、`[role="alertdialog"]`
+
+隐藏判定：自身或祖先带 `hidden` 属性或 `aria-hidden="true"`，或自身、祖先的计算样式 `display: none`，或自身 `visibility: hidden`。文本用 `collectTextExcludingSensitive()` 提取，跳过敏感表单控件。
+
+## API / 行为变更
+
+| 符号或行为 | 变更类型 | 说明 |
+| --- | --- | --- |
+| 工具结果 `announcements` 字段 | 新增 | 动作窗口内出现的提示文案，与 Diff 是否变化无关 |
+| 工具结果 `actionNote` 字段 | 新增 | `diff` 模式下快照无变化、动作窗口内有非 `GET` / `HEAD` 请求时出现 |
+| `beginAction().settle()` 返回值 | 修改（模块内） | 由说明文字改为 `ActionSettleResult` |
+| `withSettleNote()` 参数 | 修改（模块内） | 由说明文字改为 `ActionSettleResult` |
+| `waitResult` 字段 | 不变 | 生成条件与内容不变 |
+
+## 风险与兼容
+
+- **无关提示**：动作期间页面自身出现的提示（自动保存、全局通知）也会列出。`announcements` 只陈述出现的文案，`actionNote` 不以 `announcements` 为空为条件，避免无关提示掩盖写请求。
+- **POST 查询与埋点**：会触发 `actionNote`。代价是 Agent 多做一次只读检查；漏报的代价是重复提交，因此采用宽条件，措辞不宣称业务已完成。
+- **弹窗重复出现**：真正的确认弹窗新插入时同时出现在 `announcements` 与 `dialogs`，信息重复。
+- **观察开销**：观察只在动作窗口内进行，回调对每个新增元素执行一次 `matches` 与 `querySelectorAll`，对新增节点执行一次 `closest`。
+- **漏报**：提示组件不带上述角色、已挂载弹窗只切换显示状态、提示在 Shadow DOM 或 iframe 内、提示在 `settle()` 之后才出现。
+
+## 备选方案（未采用）
+
+- **延长默认等待时间**：所有动作都会变慢，数秒级的延迟仍然覆盖不了。
+- **为不带 `#N` 的节点按 DOM 身份做 Diff**：同文字节点被替换时可以输出增删行，但要改 `structured-yaml-diff` 的匹配键；框架重建列表时会产生大量无意义的增删行，回归面大。
+- **拦截重复动作**（同一元素在无变化且有写请求之后再次动作时要求确认）：会拦截计数器、连续添加等合法的重复操作；Agent 也可能改用 `executeJavascript` 重复执行，拦截不到。
+- **复用 `detectPageDialog()`**：它要求弹窗位于屏幕中部、文本长度大于 5，短提示与顶部提示检测不到；放宽条件会改变 `dialogs` 字段的现有语义。
