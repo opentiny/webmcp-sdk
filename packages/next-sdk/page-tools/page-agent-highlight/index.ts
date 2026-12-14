@@ -1,4 +1,5 @@
 import { type RefMap } from '../a11y-tree'
+import { frameOffset } from '../a11y/frame'
 
 export const HIGHLIGHT_CONTAINER_ID = 'webmcpcli-highlight-container'
 export const HIGHLIGHT_CONTAINER_STYLE_ID = 'webmcpcli-highlight-container-style'
@@ -141,8 +142,10 @@ const doHighlight = (refMap: RefMap, parentIframe: HTMLIFrameElement | null = nu
     const rect = resolveHighlightRect(el)
     if (!rect) continue
 
-    const top = rect.top + iframeOffset.y
-    const left = rect.left + iframeOffset.x
+    // 快照进入同源 iframe 后，refMap 中可能有 iframe 内的元素
+    const frame = frameOffset(el)
+    const top = rect.top + iframeOffset.y + frame.y
+    const left = rect.left + iframeOffset.x + frame.x
     const viewportRect = { top, left, width: rect.width, height: rect.height }
     if (!isRectInViewport(viewportRect)) continue
 

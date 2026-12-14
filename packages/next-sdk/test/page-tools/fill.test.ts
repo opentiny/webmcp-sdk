@@ -87,6 +87,38 @@ describe('handleFill - 依赖 change / blur 的表单', () => {
   })
 })
 
+describe('handleFill - 降级写值', () => {
+  beforeEach(() => {
+    // 去掉 scrollIntoView 桩，让 inputTextElement 抛错，handleFill 改用原生 value setter 写值
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+  })
+
+  it('复现：继承 HTMLInputElement 的自定义元素在降级分支写不进值 —— 前置：customized built-in 输入框，inputTextElement 失败；步骤：fill；期望：写入新值并返回成功', async () => {
+    class PlainInput extends HTMLInputElement {}
+    customElements.define('fill-plain-input', PlainInput, { extends: 'input' })
+    const input = document.createElement('input', { is: 'fill-plain-input' })
+    document.body.append(input)
+
+    const res = await handleFill({ index: 0, text: '杭州' }, contextFor(input))
+
+    expect(input).toBeInstanceOf(PlainInput)
+    expect(res.isError).toBeFalsy()
+    expect(input.value).toBe('杭州')
+  })
+
+  it('iframe 内的输入框在降级分支同样写入新值', async () => {
+    const frame = document.createElement('iframe')
+    document.body.append(frame)
+    const input = frame.contentDocument!.createElement('textarea')
+    frame.contentDocument!.body.append(input)
+
+    const res = await handleFill({ index: 0, text: '杭州' }, contextFor(input as unknown as HTMLElement))
+
+    expect(res.isError).toBeFalsy()
+    expect(input.value).toBe('杭州')
+  })
+})
+
 describe('handleFill - 禁用的输入框', () => {
   it('复现：编号指向滚动面板，面板里只有一个 disabled 输入框；步骤 fill(面板)；期望返回错误，输入框的值不变', async () => {
     const panel = document.createElement('div')
@@ -155,5 +187,24 @@ describe('handleFill - 禁用的输入框', () => {
 
     expect(res).toMatchObject({ isError: true, content: [{ text: '填写结果: 元素 0 已禁用，不能填写' }] })
     expect(el.value).toBe('已锁定')
+  })
+})
+
+describe('handleFill - 同源 iframe 内的输入框', () => {
+  it('复现：iframe 内的 input 属于另一个 realm，instanceof 判断失败，不补发 change；步骤 fill；期望只在 change 时写回的表单拿到新值', async () => {
+    const frame = document.createElement('iframe')
+    document.body.append(frame)
+    const frameDoc = frame.contentDocument!
+    // iframe 是另一个 realm，beforeEach 补的 scrollIntoView 不在它的原型链上
+    ;(frame.contentWindow as unknown as typeof window).Element.prototype.scrollIntoView = () => {}
+    frameDoc.elementFromPoint = () => null
+    const input = frameDoc.createElement('input')
+    frameDoc.body.append(input)
+    let committed = ''
+    input.addEventListener('change', () => (committed = input.value))
+
+    await handleFill({ index: 0, text: '杭州某某科技有限公司' }, contextFor(input))
+
+    expect(committed).toBe('杭州某某科技有限公司')
   })
 })

@@ -10,6 +10,7 @@ import { isEditingHost, resolveA11yRole, type ResolvedA11yConfig } from './confi
 import { deepQuerySelectorAll } from '../utils/dom'
 import { isHidden, isNonContentElement } from './visibility'
 import { collectTextExcludingSensitive, isInsideSensitiveControl, isSensitiveField } from './sensitive'
+import { getFrameDocument } from './frame'
 
 export { isHidden, isNonContentElement }
 
@@ -216,6 +217,13 @@ function composedChildNodes(el: Element): Node[] {
  * 无 shadowRoot 时直接遍历 light DOM children。
  */
 export function getComposedChildren(el: Element): Element[] {
+  // 同源 iframe：子节点是其文档 body 的子元素；body 只有文字时返回 body 本身，由文本兜底输出这些文字。
+  // 跨源时 getFrameDocument 返回 null，没有子节点。body 不经过 buildVNode，隐藏判断在这里做
+  if (el.tagName === 'IFRAME') {
+    const body = getFrameDocument(el)?.body
+    if (!body || isHidden(body)) return []
+    return body.children.length > 0 ? Array.from(body.children) : [body]
+  }
   // <slot> 可嵌套在 shadow tree 的任意层级（如 <div><slot/></div>），递归时
   // wrapper 节点无 shadowRoot 走 light 分支，因此两个分支都需解析 <slot>。
   // light DOM 中不会出现 <slot>，检查无副作用。
@@ -257,7 +265,7 @@ export function extractTooltipText(el: Element): string {
   const describedby = el.getAttribute('aria-describedby')
   if (describedby) {
     for (const id of describedby.split(/\s+/)) {
-      const ref = document.getElementById(id)
+      const ref = el.ownerDocument.getElementById(id)
       if (ref) {
         const text = collectTextExcludingSensitive(ref).trim().replace(/\s+/g, ' ')
         if (text) {

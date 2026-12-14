@@ -5,6 +5,7 @@
  */
 
 import { isHidden } from './visibility'
+import { getFrameDocument } from './frame'
 
 export const REDACTED_VALUE = '[已脱敏]'
 
@@ -88,12 +89,15 @@ function walkDeep(root: Element | ShadowRoot, selector: string, out: Element[]):
   while (cur) {
     const sr = (cur as Element).shadowRoot
     if (sr) walkDeep(sr, selector, out)
+    // 同源 iframe 的内容也进入快照，其中的敏感控件同样要扫描
+    const frameRoot = getFrameDocument(cur as Element)?.documentElement
+    if (frameRoot) walkDeep(frameRoot, selector, out)
     cur = walker.nextNode()
   }
 }
 
 // 按节点特征识别 ShadowRoot，不用 instanceof：同源 iframe 内的节点属于另一个 realm
-function getShadowHostParent(node: Node): Element | null {
+export function getShadowHostParent(node: Node): Element | null {
   const rootNode = node.getRootNode?.() as (Node & { host?: Element }) | undefined
   return rootNode && rootNode.nodeType === Node.DOCUMENT_FRAGMENT_NODE && rootNode.host ? rootNode.host : null
 }
