@@ -9,7 +9,7 @@ import { isTabbable } from 'tabbable'
 import { isEditingHost, resolveA11yRole, type ResolvedA11yConfig } from './config'
 import { deepQuerySelectorAll } from '../utils/dom'
 import { isHidden, isNonContentElement } from './visibility'
-import { collectTextExcludingSensitive, isInsideSensitiveControl, isSensitiveField } from './sensitive'
+import { collectTextExcludingSensitive, getComposedParent, isInsideSensitiveControl, isSensitiveField } from './sensitive'
 import { getFrameDocument } from './frame'
 
 export { isHidden, isNonContentElement }
@@ -115,18 +115,38 @@ export function collectHoverPointerElements(root: Element): Set<Element> {
 }
 
 
+/** 节点自身或组合树祖先（含分配到的 `<slot>`）是否在 excluded 中 */
+export function isInExcludedSubtree(node: Element, excluded?: ReadonlySet<Element>): boolean {
+  if (!excluded?.size) return false
+  for (let cur: Element | null = node; cur; cur = getComposedParent(cur)) {
+    if (excluded.has(cur)) return true
+  }
+  return false
+}
+
+/** node 或它到 root（不含）之间的某个组合树祖先（含分配到的 `<slot>`）是否在 excluded 中 */
+function isWithinExcluded(node: Element, root: Element, excluded?: ReadonlySet<Element>): boolean {
+  if (!excluded?.size) return false
+  for (let cur: Element | null = node; cur && cur !== root; cur = getComposedParent(cur)) {
+    if (excluded.has(cur)) return true
+  }
+  return false
+}
+
 /**
  * 收集元素自身或子孙节点的 title，用作图标按钮等无文本节点的名字兜底。
  * 云控制台常见模式：可点击容器无 aria-label，title 挂在内部 span 上。
+ * @param excluded 不读取 title 的元素（如黑名单），跳过其整棵子树
  */
-export function collectTitleLabel(el: Element): string {
+export function collectTitleLabel(el: Element, excluded?: ReadonlySet<Element>): string {
   const selfTitle = el.getAttribute('title')?.trim()
   if (selfTitle) return selfTitle
 
-  // 跳过敏感控件内部节点（如敏感 <select> 的 <option title>），避免以 title 暴露选项
+  // 跳过敏感控件内部节点（如敏感 <select> 的 <option title>），避免以 title 暴露选项；跳过 excluded 子树
+  const usable = (node: Element) => !isInsideSensitiveControl(node) && !isWithinExcluded(node, el, excluded)
   let titled = el.querySelector('[title]')
-  if (titled && isInsideSensitiveControl(titled)) {
-    titled = Array.from(el.querySelectorAll('[title]')).find((node) => !isInsideSensitiveControl(node)) ?? null
+  if (titled && !usable(titled)) {
+    titled = Array.from(el.querySelectorAll('[title]')).find(usable) ?? null
   }
   const childTitle = titled?.getAttribute('title')?.trim()
   if (childTitle) return childTitle
@@ -138,7 +158,7 @@ export function collectTitleLabel(el: Element): string {
  * 收集子孙节点的文本内容，用作无障碍名字的兜底。
  * 当普通计算无法提取文本时，遍历后代并拼接可见文本。
  * @param config 已规整的无障碍配置；传入后角色判断会尊重页面自定义 roles 规则
- * @param options.excluded 不收集文字的元素（如黑名单），跳过其整棵子树
+ * @param options.excluded 不收集文字的元素（如黑名单），跳过其整棵子树；el 自身不检查，由调用方决定是否收集
  * @param options.composed 按 composed tree 遍历：进入 shadow root、展开 `<slot>`，不读未分配到 slot 的 light DOM 文字
  */
 export function collectDescendantText(
@@ -157,7 +177,17 @@ export function collectDescendantText(
       // 根节点若是 style/script 则整段丢弃；子孙遇到非内容标签则跳过子树
       if (element !== el && isNonContentElement(element)) return
       if (isHidden(element) && element !== el) return
-      if (excluded?.has(element)) return
+      if (element !== el && excluded?.has(element)) return
+      // 沿 light DOM 遍历会跳过 shadow 内部：已分配元素经过的 slot 与 wrapper 在 excluded 中时也跳过
+      if (
+        !composed &&
+        element !== el &&
+        element.assignedSlot &&
+        element.parentElement &&
+        isWithinExcluded(element.assignedSlot, element.parentElement, excluded)
+      ) {
+        return
+      }
       // 根为非内容元素时不收集（防御）
       if (element === el && isNonContentElement(element)) return
 

@@ -67,7 +67,7 @@ export function buildA11yTree(root: Element = document.body, config?: A11yConfig
   for (const child of rootChildren) {
     const vnode = buildVNode(child, allocator, refMap, blacklistSet, whitelistSet, resolved, hoverPointerSet, sensitiveCtx)
     if (vnode) {
-      lines.push(...serializeVNode(vnode, 0, shapeOpts, emittedRefs, sensitiveCtx))
+      lines.push(...serializeVNode(vnode, 0, shapeOpts, emittedRefs, sensitiveCtx, blacklistSet))
     }
   }
 
