@@ -18,6 +18,8 @@ iframe 导航、移除或替换后，旧文档的元素在浏览器中仍 `isCon
 
 `frameOffset(el)` 逐层累加 iframe 内容区的位置，遮罩边框、`hover` 光标与高亮框加上该偏移。
 
+`click` 由 `@page-agent/page-controller` 的 `clickElement` 执行，它在元素所在文档上用 `elementFromPoint` 取命中元素，命中元素位于编号元素内时把事件派发给命中元素。原判断要求命中元素 `instanceof HTMLElement`，iframe 内的元素不满足，事件只能派发给编号元素本身。`patches/@page-agent__page-controller@1.12.4.patch` 去掉这一类型判断，并在命中元素没有 `click()` 方法时改为派发 `click` 事件；顶层文档中命中 SVG 时，事件目标也随之变为 SVG 元素，`click` 事件冒泡到外层按钮。
+
 ## 涉及模块 / 文件
 
 | 路径                                                                                                                   | 职责                                                                      |
@@ -34,7 +36,7 @@ iframe 导航、移除或替换后，旧文档的元素在浏览器中仍 `isCon
 
 ## 依赖变更
 
-无。
+`@page-agent/page-controller` 在 catalog 中固定为 `1.12.4`，根 `package.json` 的 `pnpm.patchedDependencies` 对该版本应用 `patches/@page-agent__page-controller@1.12.4.patch`。patch 按精确版本声明，安装解析到其他版本时 patch 不会被应用，所以版本一并固定；升级该依赖时需要同时更新或移除 patch。
 
 ## API / 行为变更
 
@@ -42,6 +44,7 @@ iframe 导航、移除或替换后，旧文档的元素在浏览器中仍 `isCon
 | ---------------------------------- | -------- | ---------------------------------------------------------------------------------- |
 | `browserState` / `searchTree` 快照 | 修改     | 同源 iframe 的内容进入快照；iframe 行改为 `- iframe`，不再带编号与 `tooltip` token |
 | `fill` / `select`                  | 修改     | 支持 iframe 内的控件                                                               |
+| `click`                            | 修改     | iframe 内事件派发给命中的后代元素；命中元素没有 `click()` 方法时派发 `click` 事件  |
 
 ## 风险与兼容
 
