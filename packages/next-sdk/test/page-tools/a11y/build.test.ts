@@ -898,3 +898,76 @@ describe('buildA11yTree - Shadow DOM slot 分配内容', () => {
     expect(yaml).toMatch(/textbox #\d+ \[value=\\"iframe-user\\"\] "用户名"/)
   })
 })
+
+describe('buildA11yTree - 行内子元素全部隐藏时保留行文字', () => {
+  it('复现：文件行的操作按钮只在 :hover 时显示 —— 前置：行内只有文件名文本和 display:none 的按钮组；步骤：生成快照；期望：每行文件名都在快照里，隐藏按钮不出现', () => {
+    const root = setupRoot(`
+      <style>.row .actions { display: none } .row:hover .actions { display: inline }</style>
+      <div class="row">季度报告.pdf<span class="actions"><button>下载</button><button>删除</button></span></div>
+      <div class="row">合同扫描件.pdf<span class="actions"><button>下载</button><button>删除</button></span></div>
+    `)
+    const { yaml, refMap } = buildA11yTree(root)
+
+    expect(yaml).toMatch(/- generic "季度报告\.pdf"/)
+    expect(yaml).toMatch(/- generic "合同扫描件\.pdf"/)
+    expect(yaml).not.toContain('下载')
+    expect(refMap.size).toBe(0)
+  })
+
+  it('子元素以 hidden 属性、aria-hidden、visibility:hidden 隐藏时，行文字同样保留', () => {
+    const root = setupRoot(`
+      <div>甲.txt<span hidden><button>删除</button></span></div>
+      <div>乙.txt<span aria-hidden="true">图标</span></div>
+      <div>丙.txt<button style="visibility: hidden">删除</button></div>
+    `)
+    const { lines } = buildA11yTree(root)
+
+    expect(lines).toEqual(['- generic "甲.txt"', '- generic "乙.txt"', '- generic "丙.txt"'])
+  })
+
+  it('还有可见子元素时由子元素输出文字，隐藏子元素的文字不进入快照', () => {
+    const root = setupRoot(`<div><span>可见说明</span><span style="display: none">隐藏说明</span></div>`)
+    const { yaml } = buildA11yTree(root)
+
+    expect(yaml.split('可见说明').length - 1).toBe(1)
+    expect(yaml).not.toContain('隐藏说明')
+  })
+
+  it('复现：行内唯一的子元素命中黑名单 —— 前置：行内只有文件名文本和黑名单中的埋点元素；步骤：生成快照；期望：行保留文件名，黑名单元素的文字不进入名称', () => {
+    const root = setupRoot(`<div class="row">季度报告.pdf<span class="track">埋点编号 X9</span></div>`)
+    const { lines } = buildA11yTree(root, { blacklist: ['.track'] })
+
+    expect(lines).toEqual(['- generic "季度报告.pdf"'])
+  })
+
+  /** 行元素带 open shadow root：light 为宿主的子内容，shadow 为 shadow root 的内容 */
+  function setupShadowRow(light: string, shadow: string): HTMLElement {
+    const root = setupRoot(`<div class="row">${light}</div>`)
+    root.querySelector('.row')!.attachShadow({ mode: 'open' }).innerHTML = shadow
+    return root
+  }
+
+  it('复现：shadow root 里只有隐藏元素、没有 slot —— 前置：宿主的 light DOM 有文字但未分配到 slot，页面不显示；步骤：生成快照；期望：这段文字不进入快照', () => {
+    const { lines } = buildA11yTree(setupShadowRow('未分配的文字', '<span hidden>操作</span>'))
+
+    expect(lines).toEqual([])
+  })
+
+  it('shadow root 里有隐藏元素和 slot 时，输出分配到 slot 的文字', () => {
+    const { lines } = buildA11yTree(setupShadowRow('季度报告.pdf', '<slot></slot><span hidden>操作</span>'))
+
+    expect(lines).toEqual(['- generic "季度报告.pdf"'])
+  })
+
+  it('shadow root 里只有文本时，输出 shadow root 中显示的文字，不输出未分配的 light DOM 文字', () => {
+    const { lines } = buildA11yTree(setupShadowRow('未分配的文字', '组件内文字'))
+
+    expect(lines).toEqual(['- generic "组件内文字"'])
+  })
+
+  it('嵌套 slot 的内层被隐藏时，内层的默认内容不进入快照', () => {
+    const { lines } = buildA11yTree(setupShadowRow('', '<slot><slot hidden>隐藏的默认内容</slot></slot>'))
+
+    expect(lines).toEqual([])
+  })
+})
