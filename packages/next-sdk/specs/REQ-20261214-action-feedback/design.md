@@ -4,8 +4,8 @@
 
 两项信息都在已有的动作窗口内采集：`beginAction()` 开始，`settle()` 结束。
 
-- **提示文案**：新模块 `utils/announcements.ts`。`beginAction()` 调用 `observeAnnouncements()`，在 `document` 上启动 `MutationObserver`（`childList`、`subtree`、`characterData`）。回调中把以下节点记为候选，并立即记下当时的文本与是否隐藏：新插入且匹配提示选择器的节点及其匹配的后代；新增子节点或文本变化所在的 live region 祖先。`settle()` 结束前调用 `collect()` 停止观察并生成结果：仍在文档中的候选重新读取文本与可见性（插入后才填充文本、才显示的组件），已移除的候选使用插入时的记录；插入时或结束时可见即视为可见；去掉被其他候选包含的节点、空文本与重复文本，最多 3 条。
-- **写请求**：`utils/network.ts` 的 `track()` 在登记请求时，把非 `GET` / `HEAD` 的请求另记入 `writeRequests`。`settle()` 返回编号不小于 `firstId` 的写请求，地址经 `displayUrl` 脱敏。`writeRequests` 与 `inflight` 一样在进行中的动作数降到 0 时清空。
+- **提示文案**：新模块 `utils/announcements.ts`。`beginAction()` 调用 `observeAnnouncements()`，在 `document` 上启动 `MutationObserver`（`childList`、`subtree`、`characterData`）。回调中把以下节点记为候选，并立即记下当时的文本与是否隐藏：新插入且匹配提示选择器的节点及其匹配的后代；位于 live region 内的新增节点或文本变化。后者与屏幕阅读器的播报范围一致：所在区域为 atomic（`aria-atomic="true"`，或未声明 `aria-atomic` 的 `role="status"` / `"alert"`）时记录整个区域，否则只记录新增的元素（新增文本节点与文本变化记录其父元素），区域里原有的提示不计入。`settle()` 结束前调用 `collect()` 停止观察并生成结果：仍在文档中的候选重新读取文本与可见性（插入后才填充文本、才显示的组件），已移除的候选使用插入时的记录；插入时或结束时可见即视为可见；去掉被其他候选包含的节点、空文本与重复文本，最多 3 条。
+- **写请求**：`utils/network.ts` 的 `track()` 在登记请求时，把非 `GET` / `HEAD` 的请求另记入 `writeRequests`。请求结束时记下结果：`fetch` 收到响应头时取 `status`（不透明响应为 0，记为「状态不可读」），被拒绝或包装前的封装同步抛错时记为「未收到响应」；XHR 在 `loadend` 时取 `status`；页面复用同一 XHR 再次调用 `open()` 时，上一个登记由 `open` 包装函数结束，状态码取调用原 `open()` 之前的值（原 `open()` 会把它重置为 0）。状态码为 0（网络错误、中止、超时、收到响应头前被 `open()` 终止）时记为「未收到响应」。`settle()` 返回编号不小于 `firstId` 的写请求，格式为 `方法 地址（结果）`，尚未结束的记为「未完成」，地址经 `displayUrl` 脱敏。`writeRequests` 与 `inflight` 一样在进行中的动作数降到 0 时清空。
 - **写入结果**：`settle()` 改为返回 `ActionSettleResult`。`withSettleNote()` 写入 `waitResult`、`announcements`，并在结果 `kind` 为 `diff`、`content` 为 `# (no changes)` 且有写请求时写入 `actionNote`。`scroll` 自行拼装结果，改为同样调用 `withSettleNote()`。
 
 ```mermaid
@@ -46,7 +46,7 @@ sequenceDiagram
 interface ActionSettleResult {
   waitResult?: string
   announcements: string[]
-  writeRequests: string[] // 如 'POST /api/submit'
+  writeRequests: string[] // 如 'POST /api/submit（200）'
 }
 export function beginAction(maxWaitMs = 2000): { settle(): Promise<ActionSettleResult> }
 export function withSettleNote<T>(res: T, settled: ActionSettleResult): T
@@ -67,7 +67,7 @@ export function observeAnnouncements(): { collect(): string[] }
 | 符号或行为 | 变更类型 | 说明 |
 | --- | --- | --- |
 | 工具结果 `announcements` 字段 | 新增 | 动作窗口内出现的提示文案，与 Diff 是否变化无关 |
-| 工具结果 `actionNote` 字段 | 新增 | `diff` 模式下快照无变化、动作窗口内有非 `GET` / `HEAD` 请求时出现 |
+| 工具结果 `actionNote` 字段 | 新增 | `diff` 模式下快照无变化、动作窗口内有非 `GET` / `HEAD` 请求时出现，列出请求的状态码 |
 | `beginAction().settle()` 返回值 | 修改（模块内） | 由说明文字改为 `ActionSettleResult` |
 | `withSettleNote()` 参数 | 修改（模块内） | 由说明文字改为 `ActionSettleResult` |
 | `waitResult` 字段 | 不变 | 生成条件与内容不变 |
@@ -78,7 +78,7 @@ export function observeAnnouncements(): { collect(): string[] }
 - **POST 查询与埋点**：会触发 `actionNote`。代价是 Agent 多做一次只读检查；漏报的代价是重复提交，因此采用宽条件，措辞不宣称业务已完成。
 - **弹窗重复出现**：真正的确认弹窗新插入时同时出现在 `announcements` 与 `dialogs`，信息重复。
 - **观察开销**：观察只在动作窗口内进行，回调对每个新增元素执行一次 `matches` 与 `querySelectorAll`，对新增节点执行一次 `closest`。
-- **漏报**：提示组件不带上述角色、已挂载弹窗只切换显示状态、提示在 Shadow DOM 或 iframe 内、提示在 `settle()` 之后才出现。
+- **漏报**：提示组件不带上述角色（如 antd 5.29 的 `message` 没有任何 ARIA 属性）、已挂载弹窗只切换显示状态、提示在 Shadow DOM 或 iframe 内、提示在 `settle()` 之后才出现。
 
 ## 备选方案（未采用）
 

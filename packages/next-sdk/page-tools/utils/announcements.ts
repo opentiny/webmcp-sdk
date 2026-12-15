@@ -26,6 +26,14 @@ function textOf(el: Element): string {
   return text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH - 1)}…` : text
 }
 
+// role="alert" / "status" 隐含 aria-atomic="true"，显式属性优先
+function isAtomic(region: Element): boolean {
+  const atomic = region.getAttribute('aria-atomic')
+  if (atomic !== null) return atomic === 'true'
+  const role = region.getAttribute('role')
+  return role === 'alert' || role === 'status'
+}
+
 function observe(el: Element): Observed {
   return { text: textOf(el), visible: !isHidden(el) }
 }
@@ -38,21 +46,21 @@ export function observeAnnouncements(): { collect(): string[] } {
   // Map 保持候选的发现顺序
   const candidates = new Map<Element, Observed>()
   const note = (el: Element) => candidates.set(el, observe(el))
-  const noteLiveRegionOf = (node: Node) => {
-    const parent = node instanceof Element ? node : node.parentElement
-    const region = parent?.closest(LIVE_REGION_SELECTOR)
-    if (region) note(region)
+  // 与屏幕阅读器一致：atomic 区域记录整个区域，否则只记录变化所在的元素，区域里原有的旧提示不计入
+  const noteChange = (changed: Node) => {
+    const el = changed instanceof Element ? changed : changed.parentElement
+    const region = el?.closest(LIVE_REGION_SELECTOR)
+    if (region) note(isAtomic(region) ? region : el!)
   }
 
   const handle = (records: MutationRecord[]) => {
     for (const record of records) {
       if (record.type === 'characterData') {
-        noteLiveRegionOf(record.target)
+        noteChange(record.target)
         continue
       }
-      // 新子节点所在的 live region 文本有变化
-      if (record.addedNodes.length > 0) noteLiveRegionOf(record.target)
       for (const node of Array.from(record.addedNodes)) {
+        noteChange(node)
         if (!(node instanceof Element)) continue
         if (node.matches(INSERTED_SELECTOR)) note(node)
         node.querySelectorAll(INSERTED_SELECTOR).forEach(note)

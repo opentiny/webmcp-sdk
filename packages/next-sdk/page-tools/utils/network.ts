@@ -8,6 +8,8 @@ interface TrackedRequest {
   method: string
   url: string
   startedAt: number
+  /** 请求结束时的 HTTP 状态码，或「未收到响应」「状态不可读」；进行中时为空 */
+  outcome?: string
 }
 
 // 记录进行中的 fetch 与 XHR 请求，键为单调递增编号；只登记动作期间开始的请求
@@ -34,7 +36,7 @@ let outsideFetchUrls: string[] = []
 const preActionHrefs: string[] = []
 const xhrRequestInfo = new WeakMap<XMLHttpRequest, { method: string; url: string }>()
 // 每个 XHR 当前登记中的请求，值为结束登记的函数
-const xhrPending = new WeakMap<XMLHttpRequest, () => void>()
+const xhrPending = new WeakMap<XMLHttpRequest, (status: number) => void>()
 // handler 在 beginAction() 之后提前返回或抛错时不会调用 settle()；超过该时间仍未结束的动作按已结束处理
 const ABANDONED_ACTION_MS = 10_000
 
@@ -48,6 +50,11 @@ function track(method: string, url: string): number | undefined {
   inflight.set(id, req)
   if (req.method !== 'GET' && req.method !== 'HEAD') writeRequests.set(id, req)
   return id
+}
+
+function noteOutcome(id: number, outcome: string) {
+  const req = writeRequests.get(id)
+  if (req) req.outcome = outcome
 }
 
 function untrack(id: number) {
@@ -181,15 +188,19 @@ function installRequestTracker() {
         result = originalFetch.apply(this, args)
       } catch (err) {
         // 原生 fetch 不会同步抛错，页面在包装前安装的封装可能会；请求没有发出
+        noteOutcome(id, '未收到响应')
         untrack(id)
         throw err
       }
       return result.then(
         (res) => {
+          // no-cors 的不透明响应状态码为 0
+          noteOutcome(id, res.status > 0 ? String(res.status) : '状态不可读')
           onFetchHeaders(id, res)
           return res
         },
         (err) => {
+          noteOutcome(id, '未收到响应')
           untrack(id)
           throw err
         }
@@ -202,6 +213,8 @@ function installRequestTracker() {
     xhrProto.open = function (this: XMLHttpRequest, ...args: unknown[]) {
       const previous = xhrPending.get(this)
       const previousInfo = xhrRequestInfo.get(this)
+      // 原 open 会把 status 重置为 0：先取上一个请求的状态码
+      const previousStatus = this.status
       // 对已收到响应头的 XHR 调用 open() 时，返回前会同步派发 readystatechange，页面可以在处理函数里 send：
       // 先移除上一个登记并记下新地址，使这次 send 被登记
       xhrPending.delete(this)
@@ -216,7 +229,7 @@ function installRequestTracker() {
         throw err
       }
       // open() 会终止进行中的请求且不派发 loadend，在这里结束上一个登记
-      previous?.()
+      previous?.(previousStatus)
     } as XMLHttpRequest['open']
     const originalSend = xhrProto.send
     xhrProto.send = function (this: XMLHttpRequest, ...args: Parameters<XMLHttpRequest['send']>) {
@@ -225,7 +238,9 @@ function installRequestTracker() {
       const info = xhrRequestInfo.get(this) ?? { method: 'GET', url: '' }
       const id = track(info.method, info.url)
       if (id === undefined) return originalSend.apply(this, args)
-      const finish = () => {
+      const finish = (status: number) => {
+        // 网络错误、中止、超时，以及收到响应头前被 open() 终止时状态码为 0
+        noteOutcome(id, status > 0 ? String(status) : '未收到响应')
         this.removeEventListener('loadend', onLoadEnd)
         if (xhrPending.get(this) === finish) xhrPending.delete(this)
         inflight.delete(id)
@@ -233,7 +248,7 @@ function installRequestTracker() {
       // 页面在 load 或 readystatechange 处理函数里复用该 XHR 再次 open、send 时，上一个请求的 loadend 会在之后派发，
       // 此时 readyState 不是 DONE，不属于本次请求；正常完成、abort、超时或出错时，loadend 派发时的 readyState 都是 DONE
       const onLoadEnd = () => {
-        if (this.readyState === XMLHttpRequest.DONE) finish()
+        if (this.readyState === XMLHttpRequest.DONE) finish(this.status)
       }
       this.addEventListener('loadend', onLoadEnd)
       xhrPending.set(this, finish)
@@ -241,7 +256,7 @@ function installRequestTracker() {
         return originalSend.apply(this, args)
       } catch (err) {
         // 未 open 时同步抛出 InvalidStateError，请求没有发出，不会触发 loadend
-        finish()
+        finish(0)
         throw err
       }
     }
@@ -280,7 +295,8 @@ function describePending(firstId: number, waitedMs: number): string | undefined 
 
 function describeWrites(firstId: number): string[] {
   const listed = new Set<string>()
-  for (const [id, req] of writeRequests) if (id >= firstId) listed.add(`${req.method} ${displayUrl(req.url)}`)
+  for (const [id, req] of writeRequests)
+    if (id >= firstId) listed.add(`${req.method} ${displayUrl(req.url)}（${req.outcome ?? '未完成'}）`)
   return [...listed]
 }
 
@@ -298,7 +314,8 @@ function describeUnconfirmedWrites(stateText: string, writes: string[]): string 
   }
   const more = writes.length > 3 ? ` 等 ${writes.length} 个请求` : ''
   return (
-    `[动作结果] 动作期间发出了 ${writes.slice(0, 3).join('、')}${more}，页面快照没有变化，无法确认操作结果。` +
+    `[动作结果] 动作期间发出了 ${writes.slice(0, 3).join('、')}${more}，页面快照没有变化，无法确认操作结果：` +
+    '页面可能在请求结束数秒后才显示结果，快照没有变化不代表操作没有生效。' +
     '该操作如有副作用，先等待几秒再用 browserState 检查页面，不要通过 click 或 executeJavascript 重复执行'
   )
 }
@@ -322,7 +339,7 @@ export interface ActionSettleResult {
   waitResult?: string
   /** 动作期间出现的提示文本 */
   announcements: string[]
-  /** 动作期间开始的非 GET / HEAD 请求，如 `POST /api/submit`（地址已脱敏，去重） */
+  /** 动作期间开始的非 GET / HEAD 请求及其结果，如 `POST /api/submit（200）`（地址已脱敏，去重） */
   writeRequests: string[]
 }
 

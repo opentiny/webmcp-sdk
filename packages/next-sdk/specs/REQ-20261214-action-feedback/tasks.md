@@ -10,10 +10,13 @@
   - [x] 测试：`packages/next-sdk/test/page-tools/action-feedback.test.ts`（验收 5–6）
 - [x] Task 3: 更新工具说明、用户文档、Skill、Spec 索引，并核对 `REQ-20261126-action-request-settle` 中 `settle()` / `withSettleNote()` 的描述
   - 产物：`packages/next-sdk/page-tools/page-agent-prompt.md`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`、`packages/next-sdk/specs/README.md`、`packages/next-sdk/specs/REQ-20261126-action-request-settle/design.md`
+- [x] Task 4: live region 按 `aria-atomic` 取文本；`actionNote` 列出写请求的结果并说明页面可能延迟显示
+  - 产物：`packages/next-sdk/page-tools/utils/announcements.ts`、`packages/next-sdk/page-tools/utils/network.ts`
+  - [x] 测试：`packages/next-sdk/test/page-tools/action-feedback.test.ts`（验收 2、5 中新增的用例）
 
 ## 依赖顺序
 
-1 → 2 → 3
+1 → 2 → 3 → 4
 
 ## 验收命令
 

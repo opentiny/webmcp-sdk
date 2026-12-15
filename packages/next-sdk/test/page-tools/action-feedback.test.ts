@@ -64,19 +64,38 @@ async function refOf(run: ReturnType<typeof captureTool>, name: string): Promise
   return Number(new RegExp(`button #(\\d+) "${name}"`).exec(state.content)![1])
 }
 
-// 动作首次执行时会包装 window.fetch；用例通过 requests 记录页面发出的请求
+// 动作首次执行时会包装 window.fetch 与 XMLHttpRequest.prototype.send；用例通过 requests 记录页面发出的请求，
+// 通过 fetchResponse / xhrStatus 指定响应
 const requests: string[] = []
+let fetchResponse: () => Promise<Response>
+let xhrStatus: number
 beforeAll(() => {
   // jsdom 里取到的是 Node 的 PerformanceObserver，不会为模拟请求产出条目；去掉后 fetch 计到响应头
   ;(window as any).PerformanceObserver = undefined
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     requests.push(`${init?.method ?? 'GET'} ${String(input)}`)
-    return new Response('{}')
+    return fetchResponse()
   }) as typeof fetch
+  // send 在下一个任务以 xhrStatus 结束请求；open 删除这两个属性，恢复 jsdom 的取值（OPENED、状态码 0）
+  const jsdomOpen = XMLHttpRequest.prototype.open as (...args: unknown[]) => void
+  XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, ...args: unknown[]) {
+    delete (this as any).readyState
+    delete (this as any).status
+    jsdomOpen.apply(this, args)
+  } as XMLHttpRequest['open']
+  XMLHttpRequest.prototype.send = function (this: XMLHttpRequest) {
+    setTimeout(() => {
+      Object.defineProperty(this, 'readyState', { value: XMLHttpRequest.DONE, configurable: true })
+      Object.defineProperty(this, 'status', { value: xhrStatus, configurable: true })
+      this.dispatchEvent(new ProgressEvent('loadend'))
+    })
+  }
 })
 
 beforeEach(() => {
   requests.length = 0
+  fetchResponse = async () => new Response('{}')
+  xhrStatus = 200
   Element.prototype.scrollIntoView = () => {}
 })
 
@@ -135,6 +154,35 @@ describe('动作结果的 announcements', () => {
     const state = await run({ action: 'click', index })
 
     expect(state.announcements).toEqual(['提交中'])
+  })
+
+  it('常驻 live region 容器内追加提示时，只报告新增的提示（Sonner 的结构）', async () => {
+    document.body.innerHTML = '<button>领取</button><section aria-live="polite"><ol><li>已领取 A 券</li></ol></section>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.querySelector('ol')!.insertAdjacentHTML('afterbegin', '<li>已领取 B 券</li>')
+    })
+    const run = captureTool()
+    const index = await refOf(run, '领取')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['已领取 B 券'])
+  })
+
+  it.each([
+    ['aria-atomic="true"', 'aria-live="polite" aria-atomic="true"'],
+    ['role="status"（隐含 atomic）', 'role="status"']
+  ])('%s 的容器内追加内容时，报告整个容器的文本', async (_, attrs) => {
+    document.body.innerHTML = `<button>下一步</button><p ${attrs}>第 1 步，共 3 步</p>`
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.querySelector('p')!.insertAdjacentHTML('beforeend', '<span>（已保存）</span>')
+    })
+    const run = captureTool()
+    const index = await refOf(run, '下一步')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['第 1 步，共 3 步（已保存）'])
   })
 
   it.each(['dialog', 'alertdialog'])('外层容器的后代带 role="%s" 时报告其文本（TinyVue Modal.message 的结构）', async (role) => {
@@ -205,6 +253,66 @@ describe('动作结果的 actionNote', () => {
     expect(state.actionNote).toContain('POST /api/submit')
     expect(state.actionNote).not.toContain('token')
     expect(state.actionNote).not.toContain('成功')
+  })
+
+  it.each([
+    ['fetch 收到响应时列出状态码', () => (fetchResponse = async () => new Response('{}', { status: 409 })), '（409）'],
+    [
+      'fetch 被拒绝时说明未收到响应',
+      () => (fetchResponse = async () => Promise.reject(new TypeError('Failed to fetch'))),
+      '（未收到响应）'
+    ]
+  ])('%s', async (_, setup, expected) => {
+    setup()
+    document.body.innerHTML = '<button>领取</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      window.fetch('api/claim', { method: 'POST' }).catch(() => {})
+    })
+    const run = captureTool()
+    const index = await refOf(run, '领取')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.actionNote).toContain(`POST /api/claim${expected}`)
+  })
+
+  it('XHR 结束时列出状态码', async () => {
+    xhrStatus = 500
+    document.body.innerHTML = '<button>领取</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', 'api/claim')
+      xhr.send()
+    })
+    const run = captureTool()
+    const index = await refOf(run, '领取')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.actionNote).toContain('POST /api/claim（500）')
+  })
+
+  it('页面在 loadend 处理函数里复用 XHR 发出下一个请求时，仍列出上一个请求的状态码', async () => {
+    xhrStatus = 201
+    document.body.innerHTML = '<button>领取</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      const xhr = new XMLHttpRequest()
+      let reused = false
+      xhr.addEventListener('loadend', () => {
+        if (reused) return
+        reused = true
+        xhr.open('GET', 'api/coupons')
+        xhr.send()
+      })
+      xhr.open('POST', 'api/claim')
+      xhr.send()
+    })
+    const run = captureTool()
+    const index = await refOf(run, '领取')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.actionNote).toContain('POST /api/claim（201）')
   })
 })
 
