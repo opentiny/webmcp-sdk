@@ -73,13 +73,21 @@ describe('buildA11yTree - 同源 iframe', () => {
     expect(refMap.size).toBe(0)
   })
 
-  it('跨源 iframe 读不到文档时，输出带来源与 cross-origin 的 iframe 行，来源不含查询串与 hash，不分配编号', () => {
+  it('跨源 iframe 读不到文档时，输出带来源与 cross-origin 的 iframe 行，来源不含查询串与 hash 且标出省略处，不分配编号', () => {
     const root = setupRoot(`<iframe title="支付" src="https://pay.example.com/checkout?token=abc123#step2"></iframe>`)
     Object.defineProperty(root.querySelector('iframe')!, 'contentDocument', { get: () => null })
     const { lines, refMap } = buildA11yTree(root)
 
-    expect(lines).toEqual(['- iframe [src=\\"https://pay.example.com/checkout\\" cross-origin] "支付"'])
+    expect(lines).toEqual(['- iframe [src=\\"https://pay.example.com/checkout?…#…\\" cross-origin] "支付"'])
     expect(refMap.size).toBe(0)
+  })
+
+  it('跨源 iframe 的 src 无法解析时，来源为 [无效地址]，不含原文中的用户名与密码', () => {
+    const root = setupRoot(`<iframe title="支付" src="http://user:secret@bad host/a?x"></iframe>`)
+    Object.defineProperty(root.querySelector('iframe')!, 'contentDocument', { get: () => null })
+    const { lines } = buildA11yTree(root)
+
+    expect(lines).toEqual(['- iframe [src=\\"[无效地址]\\" cross-origin] "支付"'])
   })
 
   it('iframe 内的敏感输入框按同样规则脱敏，原值不进入快照', () => {

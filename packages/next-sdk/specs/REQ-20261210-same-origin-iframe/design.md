@@ -10,7 +10,7 @@
 
 序列化时 iframe 是文档边界：祖先的内容汇总（`innerText`）读不到其中文字，所以 `hasInteractiveDescendant` 把 iframe 计为交互分支，`isStaticBranch` 排除 iframe，`findSingleKeptDescendant` 计入 iframe，祖先不会折叠、上提或合并掉它。`serializeVNode` 对 iframe 输出一行，再在下一级输出子文档内容。
 
-`src` 经 `utils/url.ts` 的 `displayUrl` 处理：同源只留路径，跨域留 origin + 路径，去掉查询串、hash 与用户信息；无法解析的地址输出 `[无效地址]`。`displayUrl` 从 `utils/network.ts` 移出，`frame.ts` 若导入 `network.ts` 会形成 `sensitive → frame → network → dom → sensitive` 的循环。
+`src` 经 `utils/url.ts` 的 `displayUrl` 处理：同源只留路径，跨域留 origin + 路径，去掉查询串、hash 与用户信息，省略处标出 `…`（见 `REQ-20261215-display-url-omission`）。`displayUrl` 从 `utils/network.ts` 移出，`frame.ts` 若导入 `network.ts` 会形成 `sensitive → frame → network → dom → sensitive` 的循环。
 
 iframe 内元素属于另一个 realm，`instanceof` 判断改为按 `tagName` 或命名空间：`fill`（`INPUT` / `TEXTAREA`，降级写值用元素所在 realm 的原生 `HTMLInputElement` / `HTMLTextAreaElement` 原型上的 setter，继承原生输入框的自定义元素同样适用）、`select`（`SELECT`）、`isEditingHost`（HTML 命名空间）、`label for` 的目标（在 label 的 `ownerDocument` 中查找）、`aria-describedby` 的 tooltip（在元素的 `ownerDocument` 中查找）、`utils/dom.ts` 的 `isInShadowDom`（改用 `sensitive.ts` 的 `getShadowHostParent` 按节点特征判断，`select`、`fill` 据此决定是否补发 `composed` 事件）。`click` 由 `@page-agent/page-controller` 的 `clickElement` 执行，本包不修改。
 

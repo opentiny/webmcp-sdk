@@ -1,0 +1,53 @@
+# Design：发给模型的地址标出省略的部分
+
+## 方案概述
+
+只改 `utils/url.ts` 的 `displayUrl`，调用方（`waitResult`、`actionNote` 的请求地址，iframe 行的 `src`）不变；工具说明增加一条规则。
+
+`displayUrl(url)` 按以下顺序处理：
+
+1. `new URL(url, location.href)` 解析失败时返回 `[无效地址]`，不输出原文的任何部分：原文在 `?` 之前可能含用户信息。
+2. 协议不是 `http:` / `https:` 时返回 `协议…`（如 `data:…`、`blob:…`）。`data:` 地址的路径就是内容本身，`blob:` 地址内嵌另一个地址，都不输出。
+3. 路径中每段的 `;` 及其后内容替换为 `;…`（如 `/p;jsessionid=…/list` → `/p;…/list`），路径参数常带会话标识。
+4. 同源时主体为路径；跨域时主体为 `origin + 路径`，带用户信息时 origin 写为 `协议//…@主机`。
+5. 主体超过 80 个字符时截断为 79 个字符加 `…`。
+6. 有查询串时接 `?…`，有 hash 时接 `#…`。标记在截断之后追加，不会被截掉。
+
+| 输入 | 输出 |
+| --- | --- |
+| `/api/export?id=7&access_token=X#top`（同源） | `/api/export?…#…` |
+| `https://u:p@files.example.com/dl/a.csv?sig=X` | `https://…@files.example.com/dl/a.csv?…` |
+| `/p;jsessionid=X/list` | `/p;…/list` |
+| `data:text/plain,X` | `data:…` |
+| `http://u:p@bad host/a?x`（无法解析） | `[无效地址]` |
+| `/api/list` | `/api/list` |
+
+省略处统一写 `…`：工具说明只需说明一种标记。原来的截断写 `...`，改为 `…` 后同样表示「此处有省略」。
+
+## 涉及模块 / 文件
+
+| 路径 | 职责 |
+| --- | --- |
+| `packages/next-sdk/page-tools/utils/url.ts` | `displayUrl` 标出省略的部分，处理无法解析与非 http(s) 地址 |
+| `packages/next-sdk/page-tools/page-agent-prompt.md` | 增加地址用途的规则 |
+| `docs/webmcp-sdk/page-agent-tool.md` | 用户文档中 `waitResult` 与 iframe 来源的地址说明 |
+| `packages/next-sdk/skills/page-agent/SKILL.md` | 编码 Agent Skill |
+| `packages/next-sdk/specs/REQ-20261126-action-request-settle/`、`REQ-20261210-same-origin-iframe/`、`REQ-20261214-action-feedback/` | 地址格式的描述指向本 Spec |
+
+## API / 行为变更
+
+| 符号或行为 | 变更类型 | 说明 |
+| --- | --- | --- |
+| `waitResult`、`actionNote` 中的请求地址 | 修改 | 删去的部分以 `…` 标出 |
+| iframe 行的 `src` | 修改 | 同上；无法解析时为 `[无效地址]` |
+| `displayUrl` | 修改（模块内） | 不从包入口导出 |
+
+## 风险与兼容
+
+- 依赖 `waitResult` 原文做字符串匹配的调用方会受影响；该字段是给模型的说明文字，没有格式承诺。
+- 路径中合法的 `;`（非路径参数）也会被替换为 `;…`，只影响展示。
+
+## 备选方案（未采用）
+
+- **掩码（`?token=***&id=***`）**：参数名同样来自页面；签名地址常有多个参数，输出明显变长；值被遮盖后对模型没有用处。
+- **只在工具说明中声明地址经过处理，不加标记**：模型无法区分「原地址就是这样」与「原地址被删减过」。

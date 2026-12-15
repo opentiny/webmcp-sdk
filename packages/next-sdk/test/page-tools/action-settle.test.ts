@@ -327,11 +327,11 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     expect(Date.now() - started).toBeLessThan(3000)
     const text = res.content[0].text
     expect(text).toContain('仍有 1 个请求未完成')
-    expect(text).toContain('GET /api/export（')
+    expect(text).toContain('GET /api/export?…（')
     expect(text).toContain('progressbar')
   })
 
-  it('复现：未完成的请求 URL 带 access_token 或签名参数；步骤 click 且请求超过上限；期望结果只列出 origin 与路径，不含查询串和用户信息', async () => {
+  it('复现：未完成的请求 URL 带 access_token 或签名参数；步骤 click 且请求超过上限；期望结果只列出 origin 与路径，不含查询串和用户信息，省略处标出 …', async () => {
     fetchImpl = slowFetch(5_000, {})
     document.body.innerHTML = '<button>下载</button>'
     const button = document.querySelector('button')!
@@ -343,10 +343,44 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     const res = await handleClick({ index: 0 }, contextFor(button, []))
 
     const text = res.content[0].text
-    expect(text).toContain('GET /api/export（')
-    expect(text).toContain('GET https://files.example.com/dl/report.csv（')
+    expect(text).toContain('GET /api/export?…#…（')
+    expect(text).toContain('GET https://…@files.example.com/dl/report.csv?…（')
     for (const secret of ['SECRET-TOKEN', 'access_token', 'SIG-VALUE', 'user:pw', '#top'])
       expect(text).not.toContain(secret)
+  })
+
+  it('复现：未完成的请求是 data: 地址或带路径参数；步骤 click 且请求超过上限；期望 data: 地址只列出协议，路径参数被省略', async () => {
+    fetchImpl = slowFetch(5_000, {})
+    document.body.innerHTML = '<button>预览</button>'
+    const button = document.querySelector('button')!
+    button.addEventListener('click', () => {
+      void window.fetch('data:text/plain,SECRET-DATA')
+      void window.fetch('/p;jsessionid=SECRET-SESSION/list')
+    })
+
+    const res = await handleClick({ index: 0 }, contextFor(button, []))
+
+    const text = res.content[0].text
+    expect(text).toContain('GET data:…（')
+    expect(text).toContain('GET /p;…/list（')
+    expect(text).not.toContain('SECRET')
+  })
+
+  it('未完成的请求地址没有被省略的部分时不加标记，路径过长时截断后保留查询串标记', async () => {
+    fetchImpl = slowFetch(5_000, {})
+    const longPath = `/api/${'segment/'.repeat(12)}end`
+    document.body.innerHTML = '<button>刷新</button>'
+    const button = document.querySelector('button')!
+    button.addEventListener('click', () => {
+      void window.fetch('/api/list')
+      void window.fetch(`${longPath}?page=2`)
+    })
+
+    const res = await handleClick({ index: 0 }, contextFor(button, []))
+
+    const text = res.content[0].text
+    expect(text).toContain('GET /api/list（')
+    expect(text).toContain(`GET ${longPath.slice(0, 79)}…?…（`)
   })
 
   it('动作发起的 SSE 只计到响应头，不拖慢点击返回', async () => {
@@ -638,7 +672,7 @@ describe('handleScroll - 滚动后等待页面请求完成再返回状态', () =
     const res = await handleScroll({ index: 0, down: true, pixels: 300 }, contextFor(box, []))
 
     expect(res.content[0].text).toContain('垂直滚动 300px')
-    expect(res.content[0].text).toContain('仍有 1 个请求未完成：GET /api/list（')
+    expect(res.content[0].text).toContain('仍有 1 个请求未完成：GET /api/list?…（')
   })
 
   /** 自绘时间线：文档不能原生滚动，滚轮处理函数拦截事件，请求 500ms 返回后才渲染下一页 */

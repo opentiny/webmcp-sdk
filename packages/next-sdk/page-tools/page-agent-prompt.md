@@ -107,6 +107,7 @@ Diff 格式示例如下：
 - **对 tooltip 触发元素优先使用 `hover` 而非 `click`**：click 可能触发标签页切换或 DOM 重建导致 ref 索引失效，而 hover 只触发 pointer/mouse 事件，安全且返回 tooltip 内容。
 - **不要通过 executeJavascript 向页面插入 DOM 元素**（如创建 div 显示调试信息）。这会污染页面结构并影响后续操作。如需读取数据，使用 return 语句返回结果即可。
 - 如果看到输入框带有 `value="[已脱敏]"`，切勿把 `[已脱敏]` 当作真实内容填回或写进后续步骤；若在字段已有值时再次执行 `fill`，且无其他状态变化，Diff 可能为 `# (no changes)`，请勿据此误判填写失败，也不要用 `executeJavascript` 读取其原值。
+- 工具结果中的请求地址（如 `waitResult`、`actionNote`）与 iframe 的 `src` 只用于识别请求或来源，不是完整地址：查询串、hash、用户信息与路径参数已省略，省略处以 `…` 标出（如 `/api/export?…`），无法解析的地址显示为 `[无效地址]`。不要用这些地址发起请求或导航。
 - 如果操作返回中出现 `[校验提示]`，说明页面有表单校验错误未通过，请先根据提示修复错误后再继续操作。
 - 如果操作后页面没有发生预期变化，优先检查是否有 `[校验提示]` 或 `[error]` token 的错误信息，以及结果中的 `announcements`、`actionNote`，而非重复操作。
   </browser_rules>

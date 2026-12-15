@@ -97,7 +97,7 @@
 ## 非功能要求
 
 - 不新增公开 API、配置项或导出类型；`announcements`、`announcementsMore` 与 `actionNote` 与 `waitResult` 一样，是结果 JSON 的可选字段。
-- `announcements` 最多 3 条，每条合并空白后最多 80 个字符（按 Unicode 码点计）；`actionNote` 最多列出 3 项，方法、地址与结果都相同的请求合并为一项，地址经 `displayUrl` 去掉查询串、hash 与用户信息，无法解析的地址显示为 `[无效地址]`。
+- `announcements` 最多 3 条，每条合并空白后最多 80 个字符（按 Unicode 码点计）；`actionNote` 最多列出 3 项，方法、地址与结果都相同的请求合并为一项，地址经 `displayUrl` 去掉查询串、hash 与用户信息，无法解析的地址显示为 `[无效地址]`（省略处的标记见 `REQ-20261215-display-url-omission`）。
 - 不改变动作的等待时长。
 
 ## 完成定义
