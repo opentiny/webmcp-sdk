@@ -19,10 +19,13 @@
 - [x] Task 6: 文本节点被改为空时保留之前记下的提示；未调用 `open` 的 XHR `send` 不登记；`announcementsMore` 给出未列出的提示条数；`actionNote` 说明未列出的项数；提示按码点截断；工具说明补齐 `waitResult`、`actionNote`、`announcementsMore`，并注明操作后需要再检查页面的例外
   - 产物：`packages/next-sdk/page-tools/utils/announcements.ts`、`packages/next-sdk/page-tools/utils/network.ts`、`packages/next-sdk/page-tools/page-agent-prompt.md`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`、`packages/next-sdk/specs/REQ-20261126-action-request-settle/design.md`
   - [x] 测试：`packages/next-sdk/test/page-tools/action-feedback.test.ts`（验收 2、4、5、6 中新增的用例）
+- [x] Task 7: 按完整文本去重后再截断；内层提示只在外层文本包含它时去掉；插入时隐藏的候选在属性变化后记下显示状态；候选当前包含敏感控件时不保留之前的文本；写明第一次动作前调用 `open` 的 XHR 不计入写请求
+  - 产物：`packages/next-sdk/page-tools/utils/announcements.ts`、`docs/webmcp-sdk/page-agent-tool.md`
+  - [x] 测试：`packages/next-sdk/test/page-tools/action-feedback.test.ts`（验收 2、4 中新增的用例）
 
 ## 依赖顺序
 
-1 → 2 → 3 → 4 → 5 → 6
+1 → 2 → 3 → 4 → 5 → 6 → 7
 
 ## 验收命令
 

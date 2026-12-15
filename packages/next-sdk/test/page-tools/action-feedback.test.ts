@@ -146,6 +146,30 @@ describe('动作结果的 announcements', () => {
     expect(state.announcements).toEqual(['已删除'])
   })
 
+  it.each([
+    ['提示自身带 hidden', '<div role="status" hidden>已删除</div>', (el: HTMLElement) => el.removeAttribute('hidden')],
+    [
+      '外层容器 display: none',
+      '<div style="display: none"><div role="status">已删除</div></div>',
+      (el: HTMLElement) => (el.style.display = '')
+    ]
+  ])('复现：%s的提示插入后才显示，返回前已被移除；步骤 click；期望报告显示过的提示', async (_, html, reveal) => {
+    document.body.innerHTML = '<button>删除</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.body.insertAdjacentHTML('beforeend', html)
+      const inserted = document.body.lastElementChild as HTMLElement
+      setTimeout(() => reveal(inserted), 20)
+      setTimeout(() => inserted.remove(), 60)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '删除')
+
+    const state = await run({ action: 'click', index })
+
+    expect(document.querySelector('[role="status"]')).toBeNull()
+    expect(state.announcements).toEqual(['已删除'])
+  })
+
   it('已有 live region 的文字更新时，报告更新后的文本', async () => {
     document.body.innerHTML = '<button>提交</button><p aria-live="polite">待提交</p>'
     document.querySelector('button')!.addEventListener('click', () => {
@@ -220,6 +244,24 @@ describe('动作结果的 announcements', () => {
     const state = await run({ action: 'click', index })
 
     expect(state.announcements).toEqual(['已领取 B 券'])
+  })
+
+  it('复现：内层 role="status" 显示提示后被清空，外层 live region 随后直接追加文字；步骤 click；期望两条提示都报告', async () => {
+    document.body.innerHTML = '<button>保存</button><div aria-live="polite"><div role="status"></div></div>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      const status = document.querySelector('[role="status"]')!
+      status.textContent = '草稿已保存'
+      setTimeout(() => {
+        status.textContent = ''
+        document.querySelector('[aria-live]')!.append('已同步')
+      }, 50)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['草稿已保存', '已同步'])
   })
 
   it.each([
@@ -311,6 +353,22 @@ describe('动作结果的 announcements', () => {
     expect(state.announcements).toEqual(['成'.repeat(78) + '😀…'])
   })
 
+  it('复现：5 条超过 80 个字符的不同提示前 79 个字符相同；步骤 click；期望按完整文本去重，announcementsMore 为 2', async () => {
+    const prefix = '成'.repeat(79)
+    document.body.innerHTML = '<button>批量保存</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      for (let i = 1; i <= 5; i++)
+        document.body.insertAdjacentHTML('beforeend', `<div role="status">${prefix}第 ${i} 行</div>`)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '批量保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual([`${prefix}…`, `${prefix}…`, `${prefix}…`])
+    expect(state.announcementsMore).toBe(2)
+  })
+
   it('提示里的敏感控件不进入文本', async () => {
     document.body.innerHTML = '<button>发送验证码</button>'
     document.querySelector('button')!.addEventListener('click', () => {
@@ -325,6 +383,20 @@ describe('动作结果的 announcements', () => {
     const state = await run({ action: 'click', index })
 
     expect(state.announcements).toEqual(['请输入验证码'])
+  })
+
+  it('复现：提示插入后其中的输入框才设为 one-time-code；步骤 click；期望不报告插入时记下的输入框文本', async () => {
+    document.body.innerHTML = '<button>发送验证码</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.body.insertAdjacentHTML('beforeend', '<div role="status"><textarea>839201</textarea></div>')
+      setTimeout(() => document.querySelector('textarea')!.setAttribute('autocomplete', 'one-time-code'), 20)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '发送验证码')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toBeUndefined()
   })
 })
 

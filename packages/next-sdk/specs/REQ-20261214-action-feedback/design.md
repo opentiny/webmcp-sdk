@@ -4,8 +4,8 @@
 
 两项信息都在已有的动作窗口内采集：`beginAction()` 开始，`settle()` 结束。
 
-- **提示文案**：新模块 `utils/announcements.ts`。`beginAction()` 调用 `observeAnnouncements()`，在 `document` 上启动 `MutationObserver`（`childList`、`subtree`、`characterData`）。回调中把以下节点记为候选，并立即记下当时的文本与是否隐藏（同一候选再次变化时更新记录，但新文本为空时保留之前的记录，覆盖文本节点 `data` 被改为空的情况）：新插入且匹配提示选择器的节点及其匹配的后代；位于 live region 内的新增节点或文本变化。后者与屏幕阅读器的播报范围一致：所在区域为 atomic（`aria-atomic="true"`，或未声明 `aria-atomic` 的 `role="status"` / `"alert"`）时记录整个区域，否则只记录新增的元素（新增文本节点与文本变化记录其父元素），区域里原有的提示不计入。`settle()` 结束前调用 `collect()` 停止观察并生成结果：仍在文档中的候选重新读取文本与可见性（插入后才填充文本、才显示的组件），重新读取的文本为空时（常驻区域的文字在窗口内被清空）使用之前的记录；已移除的候选使用之前的记录；插入时或结束时可见即视为可见；去掉被其他候选包含的节点（沿祖先链查找）、空文本与重复文本，前 3 条为 `announcements`，其余条数为 `announcementsMore`。
-- **写请求**：`utils/network.ts` 的 `track()` 在登记请求时，把非 `GET` / `HEAD` 的请求另记入 `writeRequests`。请求结束时记下结果：`fetch` 收到响应头时取 `status`（不透明响应为 0，记为「状态不可读」），被拒绝时记为「未收到响应」；包装前的封装同步抛错时请求没有发出，从 `writeRequests` 移除；XHR 在 `loadend` 时取 `status`，调用 `send` 时 `readyState` 不是 `OPENED`（未调用 `open`，包括复用已结束的 XHR）的请求没有发出，不登记；页面复用同一 XHR 再次调用 `open()` 时，上一个登记由 `open` 包装函数结束，状态码取调用原 `open()` 之前的值（原 `open()` 会把它重置为 0）。状态码为 0（网络错误、中止、超时、收到响应头前被 `open()` 终止）时记为「未收到响应」。`settle()` 返回编号不小于 `firstId` 的写请求，格式为 `方法 地址（结果）`，尚未结束的记为「未完成」，地址经 `displayUrl` 脱敏，相同的字符串只保留一项。`actionNote` 列出前 3 项，其余写「另有 N 项不同的请求未列出」，N 是项数而不是请求数。`writeRequests` 与 `inflight` 一样在进行中的动作数降到 0 时清空。
+- **提示文案**：新模块 `utils/announcements.ts`。`beginAction()` 调用 `observeAnnouncements()`，在 `document` 上启动 `MutationObserver`（`childList`、`subtree`、`characterData`，以及 `attributeFilter` 为 `hidden`、`aria-hidden`、`style`、`class` 的属性变化）。回调中把以下节点记为候选，并立即记下当时的完整文本、是否隐藏，以及读取时是否跳过了敏感控件（同一候选再次变化时更新记录；新文本为空且没有跳过敏感控件时保留之前的文本，覆盖文本节点 `data` 被改为空的情况，可见性取两次记录中任一次为可见；跳过了敏感控件时不保留，之前的文本可能来自后来才变成敏感字段的控件）：新插入且匹配提示选择器的节点及其匹配的后代；位于 live region 内的新增节点或文本变化。后者与屏幕阅读器的播报范围一致：所在区域为 atomic（`aria-atomic="true"`，或未声明 `aria-atomic` 的 `role="status"` / `"alert"`）时记录整个区域，否则只记录新增的元素（新增文本节点与文本变化记录其父元素），区域里原有的提示不计入。属性变化时，重新读取变化节点内（含自身）仍记为隐藏的候选，使插入时隐藏、之后显示又在 `collect()` 前被移除的提示仍可报告。`settle()` 结束前调用 `collect()` 停止观察并生成结果：仍在文档中的候选重新读取文本与可见性（插入后才填充文本、才显示的组件），按上述规则与之前的记录合并；已移除的候选使用之前的记录；记录中或结束时可见即视为可见；去掉空文本、重复文本，以及文本已包含在祖先候选文本中的候选（祖先文本是之后才写入的其他内容时，内层显示过的提示仍保留），前 3 条截断后为 `announcements`，其余条数为 `announcementsMore`。去重与包含判断都用截断前的完整文本，前 79 个字符相同的不同提示分别计数。
+- **写请求**：`utils/network.ts` 的 `track()` 在登记请求时，把非 `GET` / `HEAD` 的请求另记入 `writeRequests`。请求结束时记下结果：`fetch` 收到响应头时取 `status`（不透明响应为 0，记为「状态不可读」），被拒绝时记为「未收到响应」；包装前的封装同步抛错时请求没有发出，从 `writeRequests` 移除；XHR 在 `loadend` 时取 `status`；请求跟踪在第一次 `beginAction()` 时安装，之前调用 `open` 的 XHR 没有记下方法，按 `GET` 登记、不计入写请求；调用 `send` 时 `readyState` 不是 `OPENED`（未调用 `open`，包括复用已结束的 XHR）的请求没有发出，不登记；页面复用同一 XHR 再次调用 `open()` 时，上一个登记由 `open` 包装函数结束，状态码取调用原 `open()` 之前的值（原 `open()` 会把它重置为 0）。状态码为 0（网络错误、中止、超时、收到响应头前被 `open()` 终止）时记为「未收到响应」。`settle()` 返回编号不小于 `firstId` 的写请求，格式为 `方法 地址（结果）`，尚未结束的记为「未完成」，地址经 `displayUrl` 脱敏，相同的字符串只保留一项。`actionNote` 列出前 3 项，其余写「另有 N 项不同的请求未列出」，N 是项数而不是请求数。`writeRequests` 与 `inflight` 一样在进行中的动作数降到 0 时清空。
 - **写入结果**：`settle()` 改为返回 `ActionSettleResult`。`withSettleNote()` 写入 `waitResult`、`announcements`、`announcementsMore`（大于 0 时），并在结果 `kind` 为 `diff`、`content` 为 `# (no changes)` 且有写请求时写入 `actionNote`。`scroll` 自行拼装结果，改为同样调用 `withSettleNote()`。
 
 ```mermaid
@@ -65,7 +65,7 @@ export function observeAnnouncements(): { collect(): CollectedAnnouncements }
 - live region（新插入或文本变化）：`[role="status"]`、`[role="alert"]`、`[aria-live="polite"]`、`[aria-live="assertive"]`
 - 弹窗（仅新插入）：`[role="dialog"]`、`[role="alertdialog"]`
 
-文本合并空白后按 Unicode 码点截断到 80 个字符，不拆开代理对。
+文本合并空白后保存完整文本，输出时按 Unicode 码点截断到 80 个字符，不拆开代理对。
 
 隐藏判定：自身或祖先带 `hidden` 属性或 `aria-hidden="true"`，或自身、祖先的计算样式 `display: none`，或自身 `visibility: hidden`。文本按 DOM 顺序拼接文本节点，跳过敏感表单控件，以及自身带 `hidden` 属性、`aria-hidden="true"`、`display: none` 或 `visibility: hidden` 的后代与 `script`、`style` 等非内容元素。候选自身隐藏时仍取文本，因为组件常先隐藏插入再显示，候选在 `collect()` 前被移除时要用插入时的记录。不按 `opacity` 判断，toast 常以 `opacity: 0` 插入再淡入。
 
@@ -85,8 +85,8 @@ export function observeAnnouncements(): { collect(): CollectedAnnouncements }
 - **无关提示**：动作期间页面自身出现的提示（自动保存、全局通知）也会列出。`announcements` 只陈述出现的文案，`actionNote` 不以 `announcements` 为空为条件，避免无关提示掩盖写请求。
 - **POST 查询与埋点**：会触发 `actionNote`。代价是 Agent 多做一次只读检查；漏报的代价是重复提交，因此采用宽条件，措辞不宣称业务已完成。
 - **弹窗重复出现**：真正的确认弹窗新插入时同时出现在 `announcements` 与 `dialogs`，信息重复。
-- **观察开销**：观察只在动作窗口内进行，回调对每个新增元素执行一次 `matches` 与 `querySelectorAll`，对新增节点执行一次 `closest`。
-- **漏报**：提示组件不带上述角色（如 antd 5.29 的 `message` 没有任何 ARIA 属性）、已挂载弹窗只切换显示状态、提示在 Shadow DOM 或 iframe 内、提示在 `settle()` 之后才出现。
+- **观察开销**：观察只在动作窗口内进行，回调对每个新增元素执行一次 `matches` 与 `querySelectorAll`，对新增节点执行一次 `closest`；对每条 `hidden`、`aria-hidden`、`style`、`class` 属性变化遍历一次候选，只对位于变化节点内、仍记为隐藏的候选重新读取。
+- **漏报**：提示组件不带上述角色（如 antd 5.29 的 `message` 没有任何 ARIA 属性）、已挂载弹窗只切换显示状态、提示在 Shadow DOM 或 iframe 内、提示在 `settle()` 之后才出现、提示只经由样式表或伪类变化显示后又在 `collect()` 前移除。第一次动作之前调用 `open` 的 XHR 方法未知，不计入写请求：把方法未知的请求都算作写请求会让这类 `GET` 也产生 `actionNote`。
 
 ## 备选方案（未采用）
 

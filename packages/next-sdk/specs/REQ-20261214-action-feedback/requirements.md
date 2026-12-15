@@ -28,7 +28,7 @@
 ### In Scope
 
 - `click`、`fill`、`select`、`scroll` 的动作窗口（`beginAction()` 到 `settle()` 结束）内：
-  - 采集新插入或文本发生变化的 `role="status"`、`role="alert"`、`aria-live="polite"`、`aria-live="assertive"` 节点，以及新插入的 `role="dialog"`、`role="alertdialog"` 节点的文本，写入结果的 `announcements` 字段；去掉嵌套与重复的文本后超过 3 条时，未列出的条数写入 `announcementsMore` 字段。节点在动作窗口内被移除或文字被清空时，仍按之前记下的文本报告。live region 按屏幕阅读器的播报范围取文本：`aria-atomic="true"` 或未声明 `aria-atomic` 的 `role="status"` / `"alert"` 区域取整个区域，其他区域只取新插入或文字变化的元素。
+  - 采集新插入或文本发生变化的 `role="status"`、`role="alert"`、`aria-live="polite"`、`aria-live="assertive"` 节点，以及新插入的 `role="dialog"`、`role="alertdialog"` 节点的文本，写入结果的 `announcements` 字段；按完整文本去掉重复文本、以及文本已包含在外层候选中的内层候选后，超过 3 条时，未列出的条数写入 `announcementsMore` 字段。节点在动作窗口内被移除或文字被清空时，仍按之前记下的文本报告；节点插入时隐藏、在窗口内因 `hidden`、`aria-hidden`、`style` 或 `class` 变化而显示后被移除时同样报告。节点当前包含敏感表单控件时，文字被清空后不再报告之前记下的文本。live region 按屏幕阅读器的播报范围取文本：`aria-atomic="true"` 或未声明 `aria-atomic` 的 `role="status"` / `"alert"` 区域取整个区域，其他区域只取新插入或文字变化的元素。
   - 记录动作窗口内开始的非 `GET` / `HEAD` 的 `fetch` / XHR 请求。`responseMode` 为 `diff` 且 Diff 为 `# (no changes)` 时，如果有这类请求，结果增加 `actionNote` 字段，说明观察到的请求及其结果（HTTP 状态码、未收到响应、状态不可读或未完成）、页面快照没有变化、无法确认业务结果、页面可能在请求结束数秒后才显示结果，提示先等待再检查页面、不要重复执行。
 - 工具说明列出 `announcements`、`announcementsMore`、`waitResult`、`actionNote` 字段；「操作后不需要再调用 `browserState`」的说明注明结果带 `waitResult` 或 `actionNote` 时除外。
 
@@ -40,6 +40,7 @@
 - Shadow DOM 与同源 iframe 内的提示节点。
 - `role="log"` 区域（实时日志、聊天记录常带此角色，容易带入与动作无关的内容）。
 - 判断请求是否成功、业务是否完成；`actionNote` 只陈述观察到的请求。
+- 页面在工具第一次执行动作（请求跟踪安装）之前调用 `open`、在动作期间才 `send` 的 XHR：方法未知，不计入 `actionNote`。
 - 用 `GET` 执行写操作的页面：不产生 `actionNote`。
 - 延长默认等待时间、改变 Diff 算法、拦截重复动作。
 
@@ -54,6 +55,8 @@
    - 验收：常驻的 `role="status"` 区域内文本节点的 `data` 改为「保存成功」，50ms 后改为空字符串（Vue 更新 `{{ msg }}` 的方式），`announcements` 为 `["保存成功"]`。
    - 验收：常驻的 `section[aria-live="polite"]` 中已有「已领取 A 券」，点击后插入「已领取 B 券」，`announcements` 为 `["已领取 B 券"]`。
    - 验收：`aria-atomic="true"` 的区域、以及 `role="status"` 的区域在「第 1 步，共 3 步」后追加「（已保存）」，`announcements` 为整个区域的文字。
+   - 验收：`aria-live="polite"` 区域内的 `role="status"` 显示「草稿已保存」后被清空，外层区域随后直接追加「已同步」，`announcements` 为 `["草稿已保存", "已同步"]`。
+   - 验收：点击后插入带 `hidden` 的 `role="status"`「已删除」，或插入 `display: none` 容器内的该提示，20ms 后显示、60ms 后移除，`announcements` 为 `["已删除"]`。
 3. 作为 Agent，我希望看到以 `role="dialog"` 渲染的成功提示。
    - 验收：点击后插入外层容器，其后代 `[role="dialog"]` 的文字为「保存成功」，`announcements` 为 `["保存成功"]`；`role="alertdialog"` 同样报告。
 4. 作为 Agent，我不希望看到与提示无关的内容。
@@ -64,6 +67,8 @@
    - 验收：点击后插入 5 条不同的 `role="status"` 提示，`announcements` 为前 3 条，`announcementsMore` 为 2；正好 3 条时结果不含 `announcementsMore`。
    - 验收：点击后插入 3 条不同的提示，以及一条重复提示、一条带 `hidden` 的提示和一个内含 `role="status"` 的 `role="alert"`，`announcementsMore` 为 1。
    - 验收：提示文字为 78 个汉字后接「😀xyz」时，`announcements` 为 78 个汉字后接「😀…」，不拆开 emoji。
+   - 验收：点击后插入 5 条前 79 个字符相同、超过 80 个字符的不同提示，`announcements` 为 3 条截断后的文本，`announcementsMore` 为 2。
+   - 验收：提示插入后，其中的 `<textarea>` 才设为 `autocomplete="one-time-code"`，结果不含 `announcements`。
 5. 作为 Agent，动作发出写请求而页面暂未变化时，我希望知道结果无法确认，而不是判断动作没有生效。
    - 验收：点击发出 `POST /api/submit?token=abc` 且请求立即完成、页面不变，结果的 `actionNote` 包含 `POST /api/submit`，不含 `token`，不含「成功」。
    - 验收：同时出现提示时，`announcements` 与 `actionNote` 都返回。
