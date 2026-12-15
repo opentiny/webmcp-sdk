@@ -19,13 +19,14 @@ import {
   isPointerInputAction,
   REF_ACTION_LABELS,
   type ActionContext,
+  type ActionElementSelectors,
   type BrowserStateResponseMode,
   type BrowserStateSnapshot,
   type PageAgentToolErrorResult,
   type RefActionName
 } from './context'
 import { detectPageDialog, detectValidationErrors, detectVisibleTooltips } from './utils/dom'
-import { withActionElement } from './utils/selector'
+import { buildActionElement, withActionElement } from './utils/selector'
 import { DEFAULT_PAGE_AGENT_TOOL_CONFIG, getPageAgentToolConfig, setPageAgentToolConfig } from './tool-config'
 
 import { handleBrowserState } from './handlers/browserState'
@@ -164,9 +165,10 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
    */
   function createInvocationContext(expectedGeneration: number): ActionContext {
     const isStale = () => expectedGeneration !== sessionGeneration
-    // 本次调用中 index 解析出的目标元素：resolveRefOrError 成功时记为 ref 元素，
-    // handler 解析出实际被操作元素（如 shadow host 内控件）后通过 setActionElement 覆盖
-    let actionElement: Element | undefined
+    // 本次调用的 actionElement 选择器快照：resolveRefOrError 成功时立即对 ref 元素生成，
+    // handler 解析出实际被操作元素（如 shadow host 内控件）后通过 setActionElement 立即重新生成覆盖。
+    // 必须在动作执行前采集：click/fill 等执行后 DOM 可能变化（临时状态类、结构重排），延迟采集会失真
+    let actionElementSelectors: ActionElementSelectors | undefined
 
     const withGenerationGuard = async <T,>(
       run: () => T | Promise<T>,
@@ -270,7 +272,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
       resolveRefOrError: async (action: RefActionName, index: number) => {
         const el = isStale() ? undefined : currentRefMap.get(index)
         if (el && el.isConnected && isActiveDocument(el.ownerDocument)) {
-          actionElement = el
+          actionElementSelectors = buildActionElement(el)
           return { ok: true, el }
         }
         return {
@@ -279,9 +281,9 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         }
       },
       setActionElement: (el: Element) => {
-        actionElement = el
+        actionElementSelectors = buildActionElement(el)
       },
-      getActionElement: () => actionElement,
+      getActionElement: () => actionElementSelectors,
       errContent,
       actionError
     }
@@ -404,7 +406,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         default:
           ret = { content: [{ type: 'text' as const, text: `未知操作: ${args.action}` }] }
       }
-      // 依赖 index 的动作（click/fill/select/hover 及带 index 的 scroll）统一附带被操作元素的 CSS 定位信息；
+      // 依赖 index 的动作（click/fill/select/hover 及带 index 的 scroll）统一附带动作前采集的选择器快照；
       // 未解析过 ref（如 scroll 不带 index、参数缺失早退）或返回非 JSON 文本时不改动
       return withActionElement(ret, ctx.getActionElement())
     } catch (error) {

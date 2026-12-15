@@ -32,7 +32,8 @@ export async function handleFill(args: any, ctx: ActionContext) {
   }
 
   const action = beginAction()
-  // actionElement 指向实际写入的控件（编号可能指向容器，上面解析到其中的输入框）
+  // 写入前立即采集选择器快照（实际写入控件，编号可能指向容器，上面解析到其中的输入框）；
+  // 填写后 DOM 可能变化（校验提示、临时状态类），不能在动作后再采集
   ctx.setActionElement?.(targetEl)
   if (isInput(targetEl) && targetEl.readOnly) {
     targetEl.value = args.text

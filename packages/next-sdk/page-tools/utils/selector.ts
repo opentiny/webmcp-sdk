@@ -15,6 +15,39 @@ function locatorAttrName(name: string): boolean {
   return name.startsWith('data-') || LOCATOR_ATTRS.has(name)
 }
 
+/**
+ * 临时状态类：随交互变化（点击 / 悬浮 / 选中 / 展开等），不能作为稳定定位依据。
+ * is-* / has-* 前缀（BEM 状态修饰惯例）与常见裸状态词一律排除，
+ * 主选择器的 className 候选与候补选择器的锚点 class 都套用该规则。
+ */
+const TRANSIENT_STATE_CLASSES = new Set([
+  'active',
+  'hover',
+  'hovered',
+  'focus',
+  'focused',
+  'selected',
+  'checked',
+  'open',
+  'opened',
+  'closed',
+  'current',
+  'expanded',
+  'collapsed',
+  'loading',
+  'disabled',
+  'pressed',
+  'dragging',
+  'highlight',
+  'highlighted',
+  'visited'
+])
+
+function isTransientStateClass(name: string): boolean {
+  const lower = name.toLowerCase()
+  return lower.startsWith('is-') || lower.startsWith('has-') || TRANSIENT_STATE_CLASSES.has(lower)
+}
+
 /** 对齐 CSS.escape 的核心规则（前导数字十六进制转义、标点反斜杠转义），供无 CSS.escape 的环境兜底 */
 function cssEscape(value: string): string {
   if (value === '') return ''
@@ -100,15 +133,46 @@ function isActiveDocument(doc: Document): boolean {
 }
 
 /**
- * 候补选择器：从 body 起的完整 DOM 结构路径（`>` 直接子级）。
- * 每级用标签名；同标签兄弟不唯一时加 `:nth-of-type(k)`；
+ * 候补选择器：在最近稳定锚点祖先的基础上补充锚点到目标的局部 DOM 层级（`>` 直接子级），
+ * 不要求从 body 建立全路径。每级用 localName；同标签兄弟不唯一时加 `:nth-of-type(k)`；
  * 兄弟中混排其他标签时再叠加 `:nth-child(m)`，强化对 DOM 层级与结构的依赖。
  */
-function buildStructuralSelector(el: Element, doc: Document): string {
+function buildStructuralSelector(
+  el: Element,
+  doc: Document,
+  sensitiveValues: Set<string>
+): string {
+  // 从目标向上找最近的稳定锚点祖先（不含目标自身）：稳定 ID 优先，其次稳定 class；
+  // 排除临时状态类与敏感原值拷贝，且锚点选择器须在文档中唯一命中，不唯一时继续向上
+  let anchorEl: Element | null = null
+  let anchorSelector = ''
+  for (let cur = el.parentElement; cur && cur !== doc.body; cur = cur.parentElement) {
+    const id = cur.getAttribute('id')
+    if (id && !isTransientStateClass(id) && !carriesSensitiveValue(id, sensitiveValues)) {
+      const candidate = `#${cssEscape(id)}`
+      if (doc.querySelectorAll(candidate).length === 1) {
+        anchorEl = cur
+        anchorSelector = candidate
+        break
+      }
+    }
+    for (const cls of Array.from(cur.classList)) {
+      if (isTransientStateClass(cls) || carriesSensitiveValue(cls, sensitiveValues)) continue
+      const candidate = `.${cssEscape(cls)}`
+      if (doc.querySelectorAll(candidate).length === 1) {
+        anchorEl = cur
+        anchorSelector = candidate
+        break
+      }
+    }
+    if (anchorEl) break
+  }
+
+  // 从目标向上逐级构建路径段，到锚点（不含）或 body（含）为止
   const parts: string[] = []
   let current: Element | null = el
-  while (current && current !== doc.documentElement) {
-    if (current === doc.body) {
+  while (current && current !== doc.documentElement && current !== anchorEl) {
+    if (!anchorEl && current === doc.body) {
       parts.unshift('body')
       break
     }
@@ -130,15 +194,21 @@ function buildStructuralSelector(el: Element, doc: Document): string {
     parts.unshift(part)
     current = parent
   }
-  return parts.join(' > ')
+  const path = parts.join(' > ')
+  if (anchorEl) return anchorSelector + (path ? ` > ${path}` : '')
+  return path
 }
 
 /**
- * 为被操作元素生成主 / 候补 CSS 选择器。
- * - mainSelector：@medv/finder 生成的最优最短唯一选择器，优先 ID / class / 自定义属性（penalty 排序），
+ * 为被操作元素生成主 / 候补 CSS 选择器。**须在动作执行前调用**（动作后 DOM 变化会使
+ * 选择器不再对应动作时刻的目标），调用方保存返回的快照。
+ * - mainSelector：@medv/finder 从目标逐层向上生成的最优最短唯一选择器，优先目标及最近祖先的
+ *   稳定 ID / class / 自定义属性（penalty 排序）；is-active / is-hover 等临时状态类被排除；
  *   属性经白名单收紧（不含 href / value）；目标为敏感控件时禁用全部属性候选，
  *   id / class / 属性值拷贝了文档内敏感控件原值的候选一律拒绝，密码等原值不会进入选择器。
- * - secondSelector：body 起的完整结构路径（:nth-of-type / :nth-child），标签名用 localName 保留 SVG 大小写。
+ * - secondSelector：最近稳定锚点（唯一命中的 #id / .class）+ 锚点到目标的 > 局部结构路径
+ *   （:nth-of-type / :nth-child）；无稳定锚点时回落为 body 起的完整结构路径。
+ *   标签名用 localName 保留 SVG 大小写。
  * - shadow DOM 内元素：document 级选择器无法穿透 shadow boundary，
  *   mainSelector 降级为最近的文档内 shadow host 的选择器，secondSelector 为 ''（避免误命中其他元素）。
  * - 元素脱离文档、所属文档已不是其窗口的当前文档（iframe 导航后的旧元素），
@@ -169,14 +239,14 @@ export function buildActionElement(el: Element): ActionElementSelectors | undefi
     // 只允许 id / class / 标签 / nth；其余元素按白名单 + 敏感原值比对过滤
     const sensitiveValues = collectSensitiveValues(doc)
     const targetSensitive = isSensitiveField(el)
-    const secondSelector = buildStructuralSelector(el, doc)
+    const secondSelector = buildStructuralSelector(el, doc, sensitiveValues)
     if (!secondSelector) return undefined
     let mainSelector: string
     try {
       mainSelector = finder(el, {
         root: doc.body,
         idName: (name) => !carriesSensitiveValue(name, sensitiveValues),
-        className: (name) => !carriesSensitiveValue(name, sensitiveValues),
+        className: (name) => !isTransientStateClass(name) && !carriesSensitiveValue(name, sensitiveValues),
         attr: (name, value) =>
           !targetSensitive &&
           locatorAttrName(name) &&
@@ -199,13 +269,15 @@ export function buildActionElement(el: Element): ActionElementSelectors | undefi
 }
 
 /**
- * 将 actionElement 统一合并进依赖 index 的动作返回值 JSON（与 scrollResult / waitResult 同层平铺）。
+ * 将动作前采集的 actionElement 选择器快照统一合并进依赖 index 的动作返回值 JSON
+ * （与 scrollResult / waitResult 同层平铺）。只读取快照，不再触碰 DOM——
+ * 动作执行后 DOM 可能已变化，延迟采集会拿到与动作时刻不符的选择器。
  * 返回文本不是 JSON（如纯文本提示）时原样返回，不破坏既有返回。
  */
 export function withActionElement<
   T extends { content: Array<{ type: 'text'; text: string }> }
->(result: T, el: Element | undefined): T {
-  if (!el) return result
+>(result: T, selectors: ActionElementSelectors | undefined): T {
+  if (!selectors) return result
   const text = result.content[0]?.text
   if (!text) return result
   let parsed: unknown
@@ -215,8 +287,6 @@ export function withActionElement<
     return result
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return result
-  const selectors = buildActionElement(el)
-  if (!selectors) return result
   result.content[0].text = withStateFields(text, { actionElement: selectors })
   return result
 }

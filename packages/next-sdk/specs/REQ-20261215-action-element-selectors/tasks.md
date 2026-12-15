@@ -17,6 +17,9 @@
 - [x] Task 6: PR #611 检视意见修复（敏感值按值封堵 + href 移除 + ARIA 收窄为 aria-label、SVG localName、iframe 活跃文档复查、早退回落文档化）
   - 产物：`page-tools/utils/selector.ts`、`docs/webmcp-sdk/page-agent-tool.md`、`page-agent-prompt.md`、`skills/page-agent/SKILL.md`、本 Spec requirements/design 回写
   - [x] 测试：`action-element-selectors.test.ts` 新增 6 用例（27/27 通过）；包级回归 38 文件 596 用例通过
+- [x] Task 7: 用户反馈修订——采集时机改为动作前立即快照（setActionElement 即采集，getActionElement 返回选择器快照）、主选择器排除 is-active/is-hover 等临时状态类、候补选择器改为最近稳定锚点 + 局部 DOM 层级（不再强制 body 全路径）
+  - 产物：`page-tools/utils/selector.ts`、`context.ts`、`page-agent-tool.ts`、`handlers/{click,fill,select,hover}.ts`（hover 采集移到派发事件前）、本 Spec requirements/design 回写、用户文档 / prompt / SKILL 同步
+  - [x] 测试：`action-element-selectors.test.ts` 更新至 33 用例（动作后 DOM 变化快照不漂移、临时类排除、候补锚点局部层级等）；包级回归 38 文件 602 用例通过
 
 ## 依赖顺序
 

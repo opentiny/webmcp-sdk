@@ -122,6 +122,62 @@ describe('buildActionElement - 主/候补选择器生成', () => {
     expect(buildActionElement(el)).toBeUndefined()
   })
 
+  it('is-active / is-hover 等临时状态类不作为主选择器候选，优先稳定 class', () => {
+    document.body.innerHTML =
+      '<div><button class="submit-btn is-active is-hover">提交</button><button>取消</button></div>'
+    const btn = document.querySelector('.submit-btn')!
+    const sel = buildActionElement(btn)!
+    expect(sel.mainSelector).toBe('.submit-btn')
+    expect(sel.mainSelector).not.toContain('is-active')
+    expect(sel.mainSelector).not.toContain('is-hover')
+    expect(document.querySelector(sel.mainSelector)).toBe(btn)
+  })
+
+  it('只有临时状态类（is-* / has-* / 裸状态词）时不依赖它们，退化为结构定位仍唯一命中', () => {
+    document.body.innerHTML =
+      '<div><button class="is-active">甲</button><button class="active hover selected">乙</button><button class="has-error">丙</button></div>'
+    for (const btn of Array.from(document.querySelectorAll('button'))) {
+      const sel = buildActionElement(btn)!
+      expect(sel.mainSelector).not.toContain('is-active')
+      expect(sel.mainSelector).not.toContain('has-error')
+      expect(sel.mainSelector).not.toContain('.active')
+      expect(sel.mainSelector).not.toContain('.hover')
+      expect(sel.mainSelector).not.toContain('.selected')
+      expect(document.querySelectorAll(sel.mainSelector)).toHaveLength(1)
+      expect(document.querySelector(sel.mainSelector)).toBe(btn)
+      expect(document.querySelector(sel.secondSelector)).toBe(btn)
+    }
+  })
+
+  it('候补选择器以最近稳定锚点为前缀补局部层级，不从 body 建立全路径', () => {
+    document.body.innerHTML =
+      '<div><section class="toolbar-panel"><div><span>标签</span><button>甲</button><button>乙</button></div></section></div>'
+    const target = document.querySelectorAll('button')[1]
+    const sel = buildActionElement(target)!
+    expect(sel.secondSelector.startsWith('.toolbar-panel > ')).toBe(true)
+    expect(sel.secondSelector).not.toContain('body')
+    expect(sel.secondSelector).toContain('button:nth-of-type(2)')
+    expect(document.querySelectorAll(sel.secondSelector)).toHaveLength(1)
+    expect(document.querySelector(sel.secondSelector)).toBe(target)
+  })
+
+  it('候补锚点排除临时状态类与非唯一 class，取更上层的稳定 ID', () => {
+    document.body.innerHTML = `
+      <div id="outer-panel">
+        <section class="is-active"><button>甲</button></section>
+        <section class="row"><button>乙</button></section>
+        <section class="row"><button>丙</button></section>
+      </div>`
+    // is-active 是临时类不能作锚点；.row 非唯一不能作锚点；回落 #outer-panel
+    const target = document.querySelectorAll('button')[2]
+    const sel = buildActionElement(target)!
+    expect(sel.secondSelector.startsWith('#outer-panel > ')).toBe(true)
+    expect(sel.secondSelector).not.toContain('is-active')
+    expect(sel.secondSelector).not.toContain('.row')
+    expect(document.querySelectorAll(sel.secondSelector)).toHaveLength(1)
+    expect(document.querySelector(sel.secondSelector)).toBe(target)
+  })
+
   it('敏感控件把密码镜像进 data-* 属性时，主选择器不输出该属性值（按敏感原值比对封堵）', () => {
     document.body.innerHTML =
       '<form><input type="password" data-secret="hunter-two-secret" value="hunter-two-secret"><input type="password" value="hunter-two-secret"></form>'
@@ -217,10 +273,11 @@ describe('withActionElement - 统一合并', () => {
     document.body.innerHTML = ''
   })
 
-  it('JSON 返回文本平铺合并 actionElement，保留既有字段', () => {
+  it('JSON 返回文本平铺合并 actionElement 快照，保留既有字段', () => {
     const el = document.querySelector('#merge-target')!
+    const selectors = buildActionElement(el)!
     const result = { content: [{ type: 'text' as const, text: '{"kind":"diff","rev":3}' }] }
-    const merged = withActionElement(result, el)
+    const merged = withActionElement(result, selectors)
     const parsed = JSON.parse(merged.content[0].text)
     expect(parsed.kind).toBe('diff')
     expect(parsed.rev).toBe(3)
@@ -231,12 +288,24 @@ describe('withActionElement - 统一合并', () => {
   it('非 JSON 文本原样返回，不破坏既有返回', () => {
     const el = document.querySelector('#merge-target')!
     const result = { content: [{ type: 'text' as const, text: '纯文本结果' }] }
-    expect(withActionElement(result, el).content[0].text).toBe('纯文本结果')
+    expect(withActionElement(result, buildActionElement(el)).content[0].text).toBe('纯文本结果')
   })
 
-  it('未解析到元素（el 为 undefined）时原样返回', () => {
+  it('快照为 undefined（未解析到元素或生成失败）时原样返回', () => {
     const result = { content: [{ type: 'text' as const, text: '{"kind":"full"}' }] }
     expect(withActionElement(result, undefined).content[0].text).toBe('{"kind":"full"}')
+  })
+
+  it('合并只读取快照：采集后 DOM 变化不影响已合并的选择器', () => {
+    const el = document.querySelector('#merge-target')!
+    const selectors = buildActionElement(el)!
+    // 采集后元素改 id / 加临时类，模拟动作后的 DOM 变化
+    el.id = 'renamed-target'
+    el.classList.add('is-active')
+    const result = { content: [{ type: 'text' as const, text: '{"kind":"diff"}' }] }
+    const parsed = JSON.parse(withActionElement(result, selectors).content[0].text)
+    expect(parsed.actionElement.mainSelector).toBe('#merge-target')
+    expect(parsed.actionElement).toEqual(selectors)
   })
 })
 
@@ -330,6 +399,26 @@ describe('page-agent-tool 依赖 index 的动作统一返回 actionElement', () 
     expectUniqueHit(state.actionElement.secondSelector, target)
     // 主选择器依赖 class / 自定义属性，不含结构链
     expect(state.actionElement.mainSelector).not.toContain('nth')
+  })
+
+  it('采集时机：click 执行后目标改 id / 加临时类 / 结构重排，返回的仍是动作前采集的选择器快照', async () => {
+    const index = await refFromState(execute, /button #(\d+)[^\n]*"提交"/)
+    const target = document.querySelector('.submit-btn')!
+    // 动作前记录选择器基准（与 handler 内 setActionElement 同一时刻的 DOM 形态）
+    const before = buildActionElement(target)!
+    // 点击处理器模拟动作后的 DOM 变化：改 id、加临时状态类、在前方插入兄弟改变 nth 序号
+    target.addEventListener('click', () => {
+      target.id = 'renamed-after-click'
+      target.classList.add('is-active')
+      target.parentElement!.insertBefore(document.createElement('button'), target)
+    })
+    const res = await execute(args({ action: 'click', index }))
+    const state = JSON.parse(res.content[0].text)
+    // 返回的选择器与动作前快照完全一致，不随动作后的 DOM 变化漂移
+    expect(state.actionElement).toEqual(before)
+    expect(state.actionElement.mainSelector).toBe('.submit-btn')
+    // 快照描述的是动作时刻的元素：改 id 后主选择器仍按原 class 命中同一元素
+    expect(document.querySelector(state.actionElement.mainSelector)).toBe(target)
   })
 
   it('fill 成功后返回 actionElement，指向实际写入的 input', async () => {
