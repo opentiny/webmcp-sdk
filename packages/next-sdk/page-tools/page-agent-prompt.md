@@ -17,6 +17,7 @@
 - dialogs（可选）: 当前可见的模态弹窗列表，每项含 `text` 与 `buttons`；若存在请优先处理。
 - validationErrors（可选）: 当前可见的表单校验错误文案列表；若存在请先修复。
 - tooltips（可选）: 当前可见的 tooltip / 浮层提示文案列表（常见于 hover 后）。
+- actionElement（可选，仅依赖 `index` 的动作：`click`、`fill`、`select`、`hover` 及带 `index` 的 `scroll`）: 被操作元素的 CSS 定位信息 `{ mainSelector, secondSelector }`，为**动作执行前**立即采集的快照，动作后 DOM 变化不影响它。`mainSelector` 为最优最短的主选择器（从目标向上优先稳定 ID / class / 自定义属性，排除 `is-active` / `is-hover` 等临时状态类；属性白名单不含 `href` / `value`，ARIA 仅 `aria-label`，敏感控件原值不会进入选择器）；`secondSelector` 为最近稳定锚点（唯一命中的 `#id` / `.class`）+ 锚点到目标的 `>` 局部路径（`:nth-of-type` / `:nth-child`，保留 SVG 标签大小写），无锚点时为 `body` 起全路径。目标在 shadow DOM 内时 `mainSelector` 指向宿主元素、`secondSelector` 为空字符串；动作在解析出内部控件前早退失败时回落为 `index` 元素的选择器。该字段供宿主复用定位，不需要在后续操作中使用它（操作仍用 `#N`）。
 - YAML 树：页面的语义化结构，格式如下：
 
 ```yaml

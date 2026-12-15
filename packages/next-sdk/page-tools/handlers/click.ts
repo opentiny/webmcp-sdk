@@ -20,6 +20,9 @@ export async function handleClick(args: any, ctx: ActionContext) {
     }
   }
   const action = beginAction()
+  // 点击前立即采集选择器快照（实际被点击元素，可能是 shadow host 内部解析出的可点击元素）；
+  // 点击后 DOM 可能变化（临时状态类、结构重排），不能在动作后再采集
+  ctx.setActionElement?.(targetEl)
   await clickElement(targetEl)
   // 等待动作期间发起的请求完成、框架异步插入的内容稳定后再采集状态
   const settleNote = await action.settle()

@@ -19,6 +19,9 @@ export async function handleHover(args: PageAgentToolInput, ctx: ActionContext) 
     }
   }
 
+  // 在派发 hover 事件前立即采集选择器快照：hover 可能触发 is-hover 等临时状态类，之后再采集会失真
+  ctx.setActionElement?.(targetEl)
+
   // 获取元素中心坐标，用于生成符合真实指针位置的事件
   const rect = targetEl.getBoundingClientRect()
   const cx = rect.left + rect.width / 2

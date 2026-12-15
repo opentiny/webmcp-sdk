@@ -12,6 +12,14 @@ export type PageAgentToolErrorCode =
 
 export type BrowserStateResponseMode = 'full' | 'diff' | 'both'
 
+/** 依赖 index 的动作返回值中附带的被操作元素 CSS 定位信息（动作执行前采集的快照） */
+export interface ActionElementSelectors {
+  /** 最优最短主选择器：优先目标及最近祖先的稳定 ID / class / 自定义属性（@medv/finder 生成），排除 is-active 等临时状态类 */
+  mainSelector: string
+  /** 候补结构选择器：最近稳定锚点 + > 局部路径（:nth-of-type / :nth-child）；无锚点时 body 起全路径；shadow DOM 内目标为 '' */
+  secondSelector: string
+}
+
 /** 依赖 #ref 索引的交互动作中文名称映射（统一供失效编号报错与异常兜底复用） */
 export const REF_ACTION_LABELS = {
   click: '点击',
@@ -59,6 +67,8 @@ export interface BrowserStateSnapshot {
   dialogs?: DetectedDialog[]
   validationErrors?: string[]
   tooltips?: string[]
+  /** 依赖 index 的动作（click/fill/select/hover 及带 index 的 scroll）附带：被操作元素的 CSS 定位信息 */
+  actionElement?: ActionElementSelectors
 }
 
 /** 将额外字段合并进 browserState JSON，保持整段可反序列化 */
@@ -149,6 +159,10 @@ export interface ActionContext {
   ) => Promise<{ content: Array<{ type: 'text'; text: string }> }>
   /** 解析活跃目标元素，若编号不在最新快照或元素已脱离文档则统一返回 REF_NOT_PRESENTED 错误 */
   resolveRefOrError: (action: RefActionName, index: number) => Promise<ResolvedRefElement>
+  /** handler 解析出实际被操作元素（如 shadow host 内控件）后，立即生成选择器快照覆盖；默认取 ref 元素的快照 */
+  setActionElement: (el: Element) => void
+  /** 读取动作前采集的选择器快照（resolveRefOrError 成功 / setActionElement 时立即生成）；未解析过 ref 或生成失败时为 undefined */
+  getActionElement: () => ActionElementSelectors | undefined
   errContent: (msg: string) => Promise<{ content: Array<{ type: 'text'; text: string }> }>
   actionError: (msg: string) => Promise<PageAgentToolErrorResult>
 }

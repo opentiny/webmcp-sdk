@@ -44,6 +44,9 @@ export async function handleSelect(args: any, ctx: ActionContext) {
   }
 
   const action = beginAction()
+  // 选择前立即采集选择器快照（实际 <select>，编号可能指向 shadow host / 容器）；
+  // 选中后 DOM 可能变化（联动渲染、临时状态类），不能在动作后再采集
+  ctx.setActionElement?.(targetSelect)
   match.option.selected = true
   // 与用户操作一致：input 为 composed，change 只在 shadow DOM 内需要穿透到宿主外的监听者时设为 composed
   targetSelect.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
