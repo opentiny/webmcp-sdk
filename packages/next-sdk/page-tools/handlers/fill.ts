@@ -32,6 +32,8 @@ export async function handleFill(args: any, ctx: ActionContext) {
   }
 
   const action = beginAction()
+  // actionElement 指向实际写入的控件（编号可能指向容器，上面解析到其中的输入框）
+  ctx.setActionElement?.(targetEl)
   if (isInput(targetEl) && targetEl.readOnly) {
     targetEl.value = args.text
     // composed:true 确保事件穿透 shadow boundary，事件委托框架可捕获

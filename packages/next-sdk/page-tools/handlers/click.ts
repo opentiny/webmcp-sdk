@@ -20,6 +20,8 @@ export async function handleClick(args: any, ctx: ActionContext) {
     }
   }
   const action = beginAction()
+  // actionElement 指向实际被点击的元素（可能是 shadow host 内部解析出的可点击元素）
+  ctx.setActionElement?.(targetEl)
   await clickElement(targetEl)
   // 等待动作期间发起的请求完成、框架异步插入的内容稳定后再采集状态
   const settleNote = await action.settle()

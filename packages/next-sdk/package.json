@@ -55,6 +55,7 @@
     "@ai-sdk/openai": "catalog:",
     "@ai-sdk/provider": "catalog:",
     "@mcp-b/webmcp-polyfill": "catalog:",
+    "@medv/finder": "catalog:",
     "@modelcontextprotocol/sdk": "catalog:",
     "@opentiny/next": "catalog:",
     "@page-agent/page-controller": "catalog:",

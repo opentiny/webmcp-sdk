@@ -1,0 +1,28 @@
+# REQ-20261215-action-element-selectors — tasks
+
+## 任务列表
+
+- [x] Task 1: 新增依赖 `@medv/finder`（catalog + next-sdk dependencies）并安装
+  - 产物：`pnpm-workspace.yaml`、`packages/next-sdk/package.json`（`pnpm-lock.yaml` 在本仓库被 .gitignore 忽略，不入库）
+- [x] Task 2: 实现 `page-tools/utils/selector.ts`（finder 主选择器 + 结构候补选择器 + shadow/iframe/异常降级）
+  - 输入：Task 1
+  - 产物：`page-tools/utils/selector.ts`、`context.ts` 类型与 ctx 字段
+  - [x] 测试：`packages/next-sdk/test/page-tools/action-element-selectors.test.ts`（选择器唯一命中、最短偏好、nth 结构、shadow 降级、异常不抛）
+- [x] Task 3: handler 覆盖实际目标元素 + `executePageAgentTool` 统一合并 `actionElement`
+  - 输入：Task 2
+  - 产物：`handlers/{click,fill,select,hover}.ts`、`page-agent-tool.ts`
+  - [x] 测试：同上文件（click/fill/select/hover 成功、scroll 带/不带 index、错误路径含 actionElement、不依赖 index 的动作不含）
+- [x] Task 4: 文档同步：`page-agent-prompt.md`、`docs/webmcp-sdk/page-agent-tool.md`、`skills/page-agent/SKILL.md`、`specs/README.md`
+- [x] Task 5: 包级测试回归 `pnpm -F @opentiny/next-sdk test`（38 文件 590 用例通过）
+
+## 依赖顺序
+
+1 → 2 → 3 → 4 → 5
+
+## 验收命令
+
+```bash
+pnpm -F @opentiny/next-sdk test
+# 聚焦：
+# pnpm -F @opentiny/next-sdk test -- test/page-tools/action-element-selectors.test.ts
+```

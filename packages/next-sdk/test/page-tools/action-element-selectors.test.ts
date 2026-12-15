@@ -1,0 +1,354 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+
+/**
+ * REQ-20261215-action-element-selectors：
+ * 依赖 index 的动作（click/fill/select/hover 及带 index 的 scroll）返回值统一附带
+ * actionElement: { mainSelector, secondSelector }。
+ * - mainSelector：@medv/finder 生成，优先 ID / class / 自定义属性，最优最短；
+ * - secondSelector：body 起的 DOM 结构路径（:nth-of-type / :nth-child）。
+ */
+
+// jsdom 无 WebGL2，避免 SimulatorMask → ai-motion 初始化刷 stderr（与 page-agent-tool.test.ts 一致）
+vi.mock('../../page-tools/page-agent-mask/SimulatorMask', () => ({
+  SimulatorMask: class SimulatorMask {
+    shown = false
+    show() {
+      this.shown = true
+    }
+    hide() {
+      this.shown = false
+    }
+    dispose() {}
+    removeBorderElement() {}
+    borderElement() {}
+    setCursorPosition() {}
+  },
+}))
+
+import { buildActionElement, withActionElement } from '../../page-tools/utils/selector'
+import { registerPageAgentTool } from '../../page-tools/page-agent-tool'
+import { initializeBuiltinWebMCP } from '../../page-tools/initialize-builtin-WebMCP'
+import type { PageAgentToolInput } from '../../page-tools/schema'
+
+// ─── 单元：buildActionElement / withActionElement ─────────────────────────
+
+describe('buildActionElement - 主/候补选择器生成', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('有 ID 时主选择器优先用 #id，且唯一命中', () => {
+    document.body.innerHTML = '<div id="app"><button id="save-button">保存</button></div>'
+    const btn = document.querySelector('#save-button')!
+    const sel = buildActionElement(btn)!
+    expect(sel.mainSelector).toBe('#save-button')
+    expect(document.querySelectorAll(sel.mainSelector)).toHaveLength(1)
+    expect(document.querySelector(sel.mainSelector)).toBe(btn)
+    expect(document.querySelector(sel.secondSelector)).toBe(btn)
+  })
+
+  it('无 ID 有 class 时主选择器优先用 class（penalty 低于属性与标签）', () => {
+    document.body.innerHTML =
+      '<form><button class="submit-btn" data-testid="submit-login">提交</button><button>取消</button></form>'
+    const btn = document.querySelector('.submit-btn')!
+    const sel = buildActionElement(btn)!
+    expect(sel.mainSelector).toBe('.submit-btn')
+    expect(document.querySelector(sel.mainSelector)).toBe(btn)
+    expect(document.querySelector(sel.secondSelector)).toBe(btn)
+  })
+
+  it('无 ID/class 时用自定义 data-* 属性生成主选择器', () => {
+    document.body.innerHTML = '<div><button data-testid="submit-login">提交</button><button>取消</button></div>'
+    const btn = document.querySelector('[data-testid]')!
+    const sel = buildActionElement(btn)!
+    expect(sel.mainSelector).toBe('[data-testid="submit-login"]')
+    expect(document.querySelector(sel.mainSelector)).toBe(btn)
+    expect(document.querySelector(sel.secondSelector)).toBe(btn)
+  })
+
+  it('无稳定标识时主选择器退化仍可唯一命中；候补选择器为 nth-of-type 结构路径', () => {
+    document.body.innerHTML = '<div><ul><li>一</li><li>二</li><li>三</li></ul></div>'
+    const target = document.querySelectorAll('li')[1]
+    const sel = buildActionElement(target)!
+    expect(document.querySelectorAll(sel.mainSelector)).toHaveLength(1)
+    expect(document.querySelector(sel.mainSelector)).toBe(target)
+    expect(sel.secondSelector).toContain(':nth-of-type(2)')
+    expect(sel.secondSelector.startsWith('body > ')).toBe(true)
+    expect(sel.secondSelector).toContain(' > ')
+    expect(document.querySelector(sel.secondSelector)).toBe(target)
+  })
+
+  it('同级混排其他标签时，候补选择器叠加 :nth-child 强化结构定位', () => {
+    document.body.innerHTML =
+      '<div><span>标签A</span><button>甲</button><span>标签B</span><button>乙</button></div>'
+    const target = document.querySelectorAll('button')[1]
+    const sel = buildActionElement(target)!
+    // 第 2 个 button（nth-of-type(2)），整体第 4 个子元素（nth-child(4)）
+    expect(sel.secondSelector).toContain('button:nth-of-type(2):nth-child(4)')
+    expect(document.querySelector(sel.secondSelector)).toBe(target)
+    expect(document.querySelector(sel.mainSelector)).toBe(target)
+  })
+
+  it('主选择器不输出 value 等可能携带敏感值的属性', () => {
+    document.body.innerHTML = '<form><input value="secret123"><input value="other456"></form>'
+    const target = document.querySelector('input')!
+    const sel = buildActionElement(target)!
+    expect(sel.mainSelector).not.toContain('secret123')
+    expect(sel.mainSelector).not.toContain('value')
+    expect(document.querySelector(sel.mainSelector)).toBe(target)
+    expect(document.querySelector(sel.secondSelector)).toBe(target)
+  })
+
+  it('shadow DOM 内元素：主选择器降级为宿主选择器，候补选择器为空字符串', () => {
+    document.body.innerHTML = '<div id="container"></div>'
+    const host = document.createElement('my-widget')
+    host.id = 'my-host'
+    document.querySelector('#container')!.append(host)
+    const inner = document.createElement('button')
+    inner.textContent = '内部按钮'
+    host.attachShadow({ mode: 'open' }).append(inner)
+
+    const sel = buildActionElement(inner)!
+    expect(document.querySelector(sel.mainSelector)).toBe(host)
+    expect(sel.secondSelector).toBe('')
+  })
+
+  it('元素脱离文档时返回 undefined，不抛错', () => {
+    const el = document.createElement('button')
+    expect(buildActionElement(el)).toBeUndefined()
+  })
+})
+
+describe('withActionElement - 统一合并', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '<button id="merge-target">按钮</button>'
+  })
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('JSON 返回文本平铺合并 actionElement，保留既有字段', () => {
+    const el = document.querySelector('#merge-target')!
+    const result = { content: [{ type: 'text' as const, text: '{"kind":"diff","rev":3}' }] }
+    const merged = withActionElement(result, el)
+    const parsed = JSON.parse(merged.content[0].text)
+    expect(parsed.kind).toBe('diff')
+    expect(parsed.rev).toBe(3)
+    expect(parsed.actionElement.mainSelector).toBe('#merge-target')
+    expect(document.querySelector(parsed.actionElement.secondSelector)).toBe(el)
+  })
+
+  it('非 JSON 文本原样返回，不破坏既有返回', () => {
+    const el = document.querySelector('#merge-target')!
+    const result = { content: [{ type: 'text' as const, text: '纯文本结果' }] }
+    expect(withActionElement(result, el).content[0].text).toBe('纯文本结果')
+  })
+
+  it('未解析到元素（el 为 undefined）时原样返回', () => {
+    const result = { content: [{ type: 'text' as const, text: '{"kind":"full"}' }] }
+    expect(withActionElement(result, undefined).content[0].text).toBe('{"kind":"full"}')
+  })
+})
+
+// ─── 集成：executePageAgentTool 统一出口 ──────────────────────────────────
+
+type Execute = (args: PageAgentToolInput) => Promise<{ content: Array<{ type: string; text: string }> }>
+
+function captureExecute(): Execute {
+  initializeBuiltinWebMCP()
+  const mcp = (document as any).modelContext
+  let execute: Execute | null = null
+  const original = mcp.registerTool.bind(mcp)
+  mcp.registerTool = (tool: any, options?: unknown) => {
+    if (tool?.name === 'page-agent-tool' && typeof tool.execute === 'function') {
+      execute = tool.execute.bind(tool)
+    }
+    return original(tool, options)
+  }
+  try {
+    registerPageAgentTool()
+  } finally {
+    mcp.registerTool = original
+  }
+  if (!execute) throw new Error('failed to capture page-agent-tool execute')
+  return execute
+}
+
+function args(partial: Record<string, unknown>): PageAgentToolInput {
+  return { contextLines: 2, maxMatches: 20, ...partial } as PageAgentToolInput
+}
+
+/** 先取全量状态建立 refMap，再从 YAML 中按正则提取目标元素的 #N */
+async function refFromState(execute: Execute, pattern: RegExp): Promise<number> {
+  const res = await execute(args({ action: 'browserState', responseMode: 'full' }))
+  const state = JSON.parse(res.content[0].text)
+  const m = String(state.content).match(pattern)
+  if (!m) throw new Error(`未在页面树中找到目标：${pattern}\n${state.content}`)
+  return Number(m[1])
+}
+
+function expectUniqueHit(selector: string, target: Element) {
+  expect(selector).toBeTruthy()
+  expect(document.querySelectorAll(selector)).toHaveLength(1)
+  expect(document.querySelector(selector)).toBe(target)
+}
+
+const FIXTURE = `
+  <form id="login-form">
+    <input id="username" type="text" aria-label="用户名">
+    <button type="button" class="submit-btn" data-testid="submit-login">提交</button>
+    <select id="city" aria-label="城市">
+      <option value="bj">北京</option>
+      <option value="sh">上海</option>
+    </select>
+  </form>
+`
+
+describe('page-agent-tool 依赖 index 的动作统一返回 actionElement', () => {
+  let execute: Execute
+
+  beforeEach(() => {
+    document.body.innerHTML = FIXTURE
+    // jsdom 未实现 PointerEvent，hover 的 pointer 事件序列用 MouseEvent 代位
+    ;(globalThis as any).PointerEvent ??= MouseEvent
+    // jsdom 没有布局：scrollBy 桩派发 scrollend，避免每个用例等满超时（与 scroll.test.ts 一致）
+    Element.prototype.scrollBy = function (this: Element) {
+      queueMicrotask(() => this.dispatchEvent(new Event('scrollend')))
+    } as Element['scrollBy']
+    window.scrollBy = (() =>
+      queueMicrotask(() => document.dispatchEvent(new Event('scrollend')))) as typeof window.scrollBy
+    // jsdom 未实现命中测试：scroll 不带 index 时视口中央命中返回空
+    ;(document as any).elementsFromPoint = () => []
+    execute = captureExecute()
+  })
+
+  afterEach(() => {
+    window.__nextSdkPageAgentToolEventCleanup?.()
+    document.body.innerHTML = ''
+    Reflect.deleteProperty(document, 'elementsFromPoint')
+    delete (window as any).__webmcpcli_toolConfig
+    delete (window as any).__webmcpcli_beforeGetBrowserState
+  })
+
+  it('click 成功后返回 actionElement，主/候补选择器均唯一命中被点击元素', async () => {
+    const index = await refFromState(execute, /button #(\d+)[^\n]*"提交"/)
+    const res = await execute(args({ action: 'click', index }))
+    const state = JSON.parse(res.content[0].text)
+    const target = document.querySelector('.submit-btn')!
+    expect(state.actionElement).toBeTruthy()
+    expectUniqueHit(state.actionElement.mainSelector, target)
+    expectUniqueHit(state.actionElement.secondSelector, target)
+    // 主选择器依赖 class / 自定义属性，不含结构链
+    expect(state.actionElement.mainSelector).not.toContain('nth')
+  })
+
+  it('fill 成功后返回 actionElement，指向实际写入的 input', async () => {
+    const index = await refFromState(execute, /textbox #(\d+)[^\n]*"用户名"/)
+    const res = await execute(args({ action: 'fill', index, text: '张三' }))
+    const state = JSON.parse(res.content[0].text)
+    const target = document.querySelector('#username')!
+    expect(state.actionElement).toBeTruthy()
+    expectUniqueHit(state.actionElement.mainSelector, target)
+    expectUniqueHit(state.actionElement.secondSelector, target)
+  })
+
+  it('select 成功后返回 actionElement，指向 <select>', async () => {
+    const index = await refFromState(execute, /(?:combobox|listbox) #(\d+)[^\n]*"城市"/)
+    const res = await execute(args({ action: 'select', index, text: '上海' }))
+    const state = JSON.parse(res.content[0].text)
+    const target = document.querySelector('#city')!
+    expect((target as HTMLSelectElement).value).toBe('sh')
+    expect(state.actionElement).toBeTruthy()
+    expectUniqueHit(state.actionElement.mainSelector, target)
+    expectUniqueHit(state.actionElement.secondSelector, target)
+  })
+
+  it('hover 成功后返回 actionElement，指向悬浮目标', async () => {
+    const index = await refFromState(execute, /button #(\d+)[^\n]*"提交"/)
+    const res = await execute(args({ action: 'hover', index }))
+    const state = JSON.parse(res.content[0].text)
+    const target = document.querySelector('.submit-btn')!
+    expect(state.actionElement).toBeTruthy()
+    expectUniqueHit(state.actionElement.mainSelector, target)
+    expectUniqueHit(state.actionElement.secondSelector, target)
+  })
+
+  it('scroll 带 index 时返回 actionElement，指向 index 元素', async () => {
+    const index = await refFromState(execute, /button #(\d+)[^\n]*"提交"/)
+    const res = await execute(args({ action: 'scroll', index, down: true, pixels: 100 }))
+    const state = JSON.parse(res.content[0].text)
+    const target = document.querySelector('.submit-btn')!
+    expect(state.actionElement).toBeTruthy()
+    expectUniqueHit(state.actionElement.mainSelector, target)
+    expectUniqueHit(state.actionElement.secondSelector, target)
+    // 既有字段不受影响
+    expect(state.scrollResult).toBeTruthy()
+  })
+
+  it('scroll 不带 index 时不返回 actionElement', async () => {
+    await refFromState(execute, /button #(\d+)[^\n]*"提交"/)
+    const res = await execute(args({ action: 'scroll', down: true, pixels: 100 }))
+    const state = JSON.parse(res.content[0].text)
+    expect(state.actionElement).toBeUndefined()
+    expect(state.scrollResult).toBeTruthy()
+  })
+
+  it('select 无匹配选项失败时，错误返回同样含 actionElement（index 已解析到元素）', async () => {
+    const index = await refFromState(execute, /(?:combobox|listbox) #(\d+)[^\n]*"城市"/)
+    const res = await execute(args({ action: 'select', index, text: '广州' }))
+    expect((res as any).isError).toBe(true)
+    const state = JSON.parse(res.content[0].text)
+    expect(state.error).toContain('没有与「广州」匹配的选项')
+    const target = document.querySelector('#city')!
+    expect(state.actionElement).toBeTruthy()
+    expectUniqueHit(state.actionElement.mainSelector, target)
+    expectUniqueHit(state.actionElement.secondSelector, target)
+  })
+
+  it('click 缺少 index 早退时不返回 actionElement', async () => {
+    await refFromState(execute, /button #(\d+)[^\n]*"提交"/)
+    const res = await execute(args({ action: 'click' }))
+    const state = JSON.parse(res.content[0].text)
+    expect(state.error).toContain('缺少元素索引')
+    expect(state.actionElement).toBeUndefined()
+  })
+
+  it('不依赖 index 的动作（browserState/searchTree/executeJavascript）不返回 actionElement', async () => {
+    const stateRes = await execute(args({ action: 'browserState', responseMode: 'full' }))
+    expect(JSON.parse(stateRes.content[0].text).actionElement).toBeUndefined()
+
+    const searchRes = await execute(args({ action: 'searchTree', query: '提交' }))
+    const searchText = searchRes.content[0].text
+    try {
+      expect(JSON.parse(searchText).actionElement).toBeUndefined()
+    } catch {
+      expect(searchText).not.toContain('actionElement')
+    }
+
+    const jsRes = await execute(args({ action: 'executeJavascript', script: 'return 1+1' }))
+    expect(jsRes.content[0].text).not.toContain('actionElement')
+  })
+
+  it('click 解析到 shadow host 内部按钮时，actionElement 主选择器降级为宿主选择器', async () => {
+    document.body.innerHTML = '<div id="shadow-area"></div>'
+    const host = document.createElement('my-widget')
+    host.id = 'shadow-host'
+    host.setAttribute('role', 'button')
+    host.setAttribute('aria-label', '影子按钮')
+    document.querySelector('#shadow-area')!.append(host)
+    const inner = document.createElement('button')
+    inner.textContent = '内部按钮'
+    host.attachShadow({ mode: 'open' }).append(inner)
+
+    const index = await refFromState(execute, /#(\d+)[^\n]*"影子按钮"/)
+    const res = await execute(args({ action: 'click', index }))
+    const state = JSON.parse(res.content[0].text)
+    expect(state.actionElement).toBeTruthy()
+    expectUniqueHit(state.actionElement.mainSelector, host)
+    expect(state.actionElement.secondSelector).toBe('')
+  })
+})

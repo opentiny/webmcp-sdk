@@ -48,6 +48,9 @@ export async function handleHover(args: PageAgentToolInput, ctx: ActionContext) 
   // 等待框架异步插入 tooltip / 悬浮菜单等内容稳定
   await waitForDomSettled()
 
+  // actionElement 指向实际悬浮的元素（可能是 shadow host 内部解析出的可交互元素）
+  ctx.setActionElement?.(targetEl)
+
   const mode = (args.responseMode as 'full' | 'diff' | 'both') ?? 'diff'
 
   // 重建 A11y 树；tooltips / dialogs / validationErrors 已平铺进 browserState 的 stateObj

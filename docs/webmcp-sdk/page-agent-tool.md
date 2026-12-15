@@ -95,6 +95,16 @@ registerPageAgentTool({
 
 需要 `#N` 的动作（`click`、`fill`、`select`、`hover`）及按索引滚动须传入有效 `#N`：当前上下文还没有该页面的 `#N` 时先调用 `browserState` 或 `searchTree`；操作动作（`click`、`fill`、`select`、`hover`、`scroll`）成功后工具会返回最新页面状态。`clipboard` 不依赖 `index`，也不展示 SimulatorMask。
 
+### 被操作元素的 CSS 定位信息 `actionElement`
+
+依赖 `index` 的动作（`click`、`fill`、`select`、`hover` 及带 `index` 的 `scroll`）在返回值 JSON 中统一平铺附带 `actionElement: { mainSelector, secondSelector }`（与 `scrollResult` / `waitResult` 同层；类型 `ActionElementSelectors` 从包入口导出）：
+
+- **`mainSelector`（主选择器）**：由 [`@medv/finder`](https://github.com/antonmedv/finder) 生成的最优最短唯一 CSS 选择器，优先依赖 ID、class、自定义属性（`data-*` / `aria-*`）等稳定标识；属性经定位白名单收紧，不会输出 `value` 等可能携带用户输入的敏感值。元素没有稳定标识时退化为标签名 / nth 组合。
+- **`secondSelector`（候补选择器）**：从 `body` 起的完整 DOM 结构路径，级间用 `>` 连接；同标签兄弟不唯一时加 `:nth-of-type(k)`，同级混排其他标签时再叠加 `:nth-child(m)`，增强对 DOM 层级与结构的依赖，主选择器失效时仍可准确定位。
+- **目标元素**：指向实际被操作的元素——`click` / `hover` 解析到 shadow host 内部的可交互元素、`fill` / `select` 解析到容器内的控件时，`actionElement` 对应该内部元素；`scroll` 对应 `index` 元素本身。
+- **shadow DOM 降级**：目标位于 shadow tree 内时，document 级选择器无法穿透 shadow boundary，`mainSelector` 降级为宿主元素的选择器，`secondSelector` 为空字符串 `''`。同源 iframe 内元素的选择器在其自身文档内有效。
+- **省略情形**：`scroll` 不带 `index`、参数缺失早退、`index` 解析失败（`REF_NOT_PRESENTED` / `SESSION_RESET`）、动作导致元素脱离文档，或选择器生成失败 / 超时（1 秒上限）时，不附带该字段；`browserState` / `searchTree` / `executeJavascript` / `clipboard` 不返回该字段。动作失败但 `index` 已解析到元素时（如 `select` 无匹配选项），错误返回中同样附带。
+
 `fill` / `select` 的编号指向容器时，写入容器内找到的第一个 `input` / `textarea` 或 `<select>`。写入目标是原生禁用（含 disabled `<fieldset>` 内的控件），或目标自身、祖先（含 shadow root 外的祖先）带 `aria-disabled="true"` 时，返回错误，不写入；第一个控件被禁用时不会改写容器内后面的控件。
 
 `select` 按以下顺序匹配 `<option>`，某一轮只有一个选项匹配时选中它：选项文字（连续空白折叠为一个空格）、`value`、不区分大小写的选项文字。选项文字取 `label` 属性，没有时取文本内容。某一轮匹配到多个选项时，文字与 `value` 都相同的选项视为同一个；仍有多个时，若其中恰好一个的 `value` 等于传入文本则选中它，否则返回错误，列出这些选项的文字与 `value`，提示改用 `value`；三轮都没有匹配时返回错误并列出可选项（最多 50 个）；敏感下拉框的这两种错误只列出打码后的选项文字，不列 `value`；匹配到的选项本身禁用或位于禁用的 `<optgroup>` 内时返回错误。出错时选中项不变。选中后派发冒泡的 `input` 与 `change` 事件，`input` 为 `composed`，`change` 只在下拉框位于 shadow DOM 内时为 `composed`。非原生的自定义下拉组件用 `click` 展开后再 `click` 选项。

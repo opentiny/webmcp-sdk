@@ -25,6 +25,7 @@ import {
   type RefActionName
 } from './context'
 import { detectPageDialog, detectValidationErrors, detectVisibleTooltips } from './utils/dom'
+import { withActionElement } from './utils/selector'
 import { DEFAULT_PAGE_AGENT_TOOL_CONFIG, getPageAgentToolConfig, setPageAgentToolConfig } from './tool-config'
 
 import { handleBrowserState } from './handlers/browserState'
@@ -163,6 +164,9 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
    */
   function createInvocationContext(expectedGeneration: number): ActionContext {
     const isStale = () => expectedGeneration !== sessionGeneration
+    // 本次调用中 index 解析出的目标元素：resolveRefOrError 成功时记为 ref 元素，
+    // handler 解析出实际被操作元素（如 shadow host 内控件）后通过 setActionElement 覆盖
+    let actionElement: Element | undefined
 
     const withGenerationGuard = async <T,>(
       run: () => T | Promise<T>,
@@ -266,6 +270,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
       resolveRefOrError: async (action: RefActionName, index: number) => {
         const el = isStale() ? undefined : currentRefMap.get(index)
         if (el && el.isConnected && isActiveDocument(el.ownerDocument)) {
+          actionElement = el
           return { ok: true, el }
         }
         return {
@@ -273,6 +278,10 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
           error: await staleRefError(action, index)
         }
       },
+      setActionElement: (el: Element) => {
+        actionElement = el
+      },
+      getActionElement: () => actionElement,
       errContent,
       actionError
     }
@@ -395,13 +404,18 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         default:
           ret = { content: [{ type: 'text' as const, text: `未知操作: ${args.action}` }] }
       }
-      return ret
+      // 依赖 index 的动作（click/fill/select/hover 及带 index 的 scroll）统一附带被操作元素的 CSS 定位信息；
+      // 未解析过 ref（如 scroll 不带 index、参数缺失早退）或返回非 JSON 文本时不改动
+      return withActionElement(ret, ctx.getActionElement())
     } catch (error) {
       // 仅对指针/输入类 DOM 交互异常包装为带最新整页状态的错误返回；
       // scroll（可在无 index 时滚动窗口）与只读/脚本类动作保持原样抛错以兼容既有调用约定
       if (isPointerInputAction(args.action)) {
-        return ctx.actionError(
-          `${REF_ACTION_LABELS[args.action]}执行异常: ${error instanceof Error ? error.message : String(error)}`
+        return withActionElement(
+          await ctx.actionError(
+            `${REF_ACTION_LABELS[args.action]}执行异常: ${error instanceof Error ? error.message : String(error)}`
+          ),
+          ctx.getActionElement()
         )
       }
       getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
