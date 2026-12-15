@@ -13,10 +13,13 @@
 - [x] Task 4: live region 按 `aria-atomic` 取文本；`actionNote` 列出写请求的结果并说明页面可能延迟显示
   - 产物：`packages/next-sdk/page-tools/utils/announcements.ts`、`packages/next-sdk/page-tools/utils/network.ts`
   - [x] 测试：`packages/next-sdk/test/page-tools/action-feedback.test.ts`（验收 2、5 中新增的用例）
+- [x] Task 5: 提示文本排除隐藏后代；`fetch` 封装同步抛错的请求不计入写请求
+  - 产物：`packages/next-sdk/page-tools/utils/announcements.ts`、`packages/next-sdk/page-tools/utils/network.ts`、`docs/webmcp-sdk/page-agent-tool.md`
+  - [x] 测试：`packages/next-sdk/test/page-tools/action-feedback.test.ts`（验收 2、4、6 中新增的用例）
 
 ## 依赖顺序
 
-1 → 2 → 3 → 4
+1 → 2 → 3 → 4 → 5
 
 ## 验收命令
 

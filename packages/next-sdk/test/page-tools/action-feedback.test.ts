@@ -72,7 +72,7 @@ let xhrStatus: number
 beforeAll(() => {
   // jsdom 里取到的是 Node 的 PerformanceObserver，不会为模拟请求产出条目；去掉后 fetch 计到响应头
   ;(window as any).PerformanceObserver = undefined
-  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     requests.push(`${init?.method ?? 'GET'} ${String(input)}`)
     return fetchResponse()
   }) as typeof fetch
@@ -154,6 +154,39 @@ describe('动作结果的 announcements', () => {
     const state = await run({ action: 'click', index })
 
     expect(state.announcements).toEqual(['提交中'])
+  })
+
+  it('常驻提示区域显示提示后又被清空时，报告显示过的文本', async () => {
+    document.body.innerHTML = '<button>保存</button><div role="status"></div>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      const status = document.querySelector('[role="status"]')!
+      status.textContent = '保存成功'
+      setTimeout(() => (status.textContent = ''), 50)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(document.querySelector('[role="status"]')!.textContent).toBe('')
+    expect(state.announcements).toEqual(['保存成功'])
+  })
+
+  it('提示内隐藏的后代不进入文本', async () => {
+    document.body.innerHTML = '<button>保存</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div role="status"><span aria-hidden="true">check_circle</span>保存成功' +
+          '<span hidden>内部说明</span><span style="display: none">调试信息</span></div>'
+      )
+    })
+    const run = captureTool()
+    const index = await refOf(run, '保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['保存成功'])
   })
 
   it('常驻 live region 容器内追加提示时，只报告新增的提示（Sonner 的结构）', async () => {
@@ -355,6 +388,22 @@ describe('actionNote 的触发条件', () => {
     })
 
     expect(state.content).not.toBe('# (no changes)')
+    expect(state.actionNote).toBeUndefined()
+  })
+
+  it('页面在包装前安装的 fetch 封装同步抛错时，请求没有发出，不返回 actionNote', async () => {
+    fetchResponse = () => {
+      throw new TypeError('请求参数无效')
+    }
+    const { state } = await clickWith(() => {
+      try {
+        void window.fetch('api/submit', { method: 'POST' })
+      } catch {
+        // 页面自行处理异常
+      }
+    })
+
+    expect(state.content).toBe('# (no changes)')
     expect(state.actionNote).toBeUndefined()
   })
 

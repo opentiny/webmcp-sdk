@@ -187,8 +187,8 @@ function installRequestTracker() {
       try {
         result = originalFetch.apply(this, args)
       } catch (err) {
-        // 原生 fetch 不会同步抛错，页面在包装前安装的封装可能会；请求没有发出
-        noteOutcome(id, '未收到响应')
+        // 原生 fetch 不会同步抛错，页面在包装前安装的封装可能会；请求没有发出，不计入写请求
+        writeRequests.delete(id)
         untrack(id)
         throw err
       }

@@ -1,4 +1,5 @@
-import { collectTextExcludingSensitive } from '../a11y/sensitive'
+import { isInsideSensitiveControl, isSensitiveField } from '../a11y/sensitive'
+import { isNonContentElement } from '../a11y/visibility'
 
 // 屏幕阅读器在这些区域的内容变化时播报：新插入或文本变化都计入
 const LIVE_REGION_SELECTOR = '[role="status"], [role="alert"], [aria-live="polite"], [aria-live="assertive"]'
@@ -21,8 +22,28 @@ function isHidden(el: Element): boolean {
   return false
 }
 
+// 后代只看自身：祖先已在遍历中检查过。不计 opacity，toast 常以 opacity: 0 插入再淡入
+function isSelfHidden(el: Element): boolean {
+  if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return true
+  const style = window.getComputedStyle(el)
+  return style.display === 'none' || style.visibility === 'hidden'
+}
+
+// 根节点自身隐藏时仍取文本：组件常先隐藏插入再显示，节点在 collect() 前被移除时要用插入时记下的文本
 function textOf(el: Element): string {
-  const text = collectTextExcludingSensitive(el).replace(/\s+/g, ' ').trim()
+  if (isSensitiveField(el) || isInsideSensitiveControl(el)) return ''
+  let raw = ''
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      raw += node.textContent ?? ''
+      return
+    }
+    if (!(node instanceof Element)) return
+    if (node !== el && (isNonContentElement(node) || isSensitiveField(node) || isSelfHidden(node))) return
+    node.childNodes.forEach(walk)
+  }
+  walk(el)
+  const text = raw.replace(/\s+/g, ' ').trim()
   return text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH - 1)}…` : text
 }
 
@@ -40,7 +61,7 @@ function observe(el: Element): Observed {
 
 /**
  * 在动作窗口内观察提示节点，collect() 停止观察并返回提示文本。
- * 节点在观察期间被移除时使用当时记下的文本；仍在文档中的节点重新读取，覆盖插入后才填充文本或才显示的组件
+ * 仍在文档中的节点重新读取，覆盖插入后才填充文本或才显示的组件；节点已被移除或文字已被清空时使用之前记下的文本
  */
 export function observeAnnouncements(): { collect(): string[] } {
   // Map 保持候选的发现顺序
