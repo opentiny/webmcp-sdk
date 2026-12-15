@@ -121,6 +121,92 @@ describe('buildActionElement - 主/候补选择器生成', () => {
     const el = document.createElement('button')
     expect(buildActionElement(el)).toBeUndefined()
   })
+
+  it('敏感控件把密码镜像进 data-* 属性时，主选择器不输出该属性值（按敏感原值比对封堵）', () => {
+    document.body.innerHTML =
+      '<form><input type="password" data-secret="hunter-two-secret" value="hunter-two-secret"><input type="password" value="hunter-two-secret"></form>'
+    const target = document.querySelector('[data-secret]')!
+    const sel = buildActionElement(target)!
+    expect(sel.mainSelector).not.toContain('hunter-two-secret')
+    expect(sel.mainSelector).not.toContain('data-secret')
+    expect(document.querySelector(sel.mainSelector)).toBe(target)
+    expect(document.querySelector(sel.secondSelector)).toBe(target)
+  })
+
+  it('普通元素把文档内敏感控件原值拷进 data-* / id / class 时，这些候选一律拒绝', () => {
+    document.body.innerHTML = `
+      <form>
+        <input type="password" value="hunter-two-secret">
+        <button data-token="hunter-two-secret">甲</button>
+        <button id="hunter-two-secret">乙</button>
+        <button class="hunter-two-secret">丙</button>
+      </form>`
+    for (const btn of Array.from(document.querySelectorAll('button'))) {
+      const sel = buildActionElement(btn)!
+      expect(sel.mainSelector).not.toContain('hunter-two-secret')
+      expect(document.querySelector(sel.mainSelector)).toBe(btn)
+      expect(document.querySelector(sel.secondSelector)).toBe(btn)
+    }
+  })
+
+  it('href 不作为主选择器候选：纯路径片段可能携带 session/token', () => {
+    document.body.innerHTML = '<nav><a href="user-session">会话</a><a href="other-page">其他</a></nav>'
+    const target = document.querySelector('a')!
+    const sel = buildActionElement(target)!
+    expect(sel.mainSelector).not.toContain('href')
+    expect(sel.mainSelector).not.toContain('user-session')
+    expect(document.querySelector(sel.mainSelector)).toBe(target)
+    expect(document.querySelector(sel.secondSelector)).toBe(target)
+  })
+
+  it('ARIA 属性仅 aria-label 可作为主选择器候选，aria-describedby 等不放行', () => {
+    document.body.innerHTML =
+      '<div><button aria-label="submit-login">提交</button><button aria-describedby="help-text">帮助</button></div>'
+    const labelled = document.querySelector('[aria-label]')!
+    const described = document.querySelector('[aria-describedby]')!
+    const sel1 = buildActionElement(labelled)!
+    expect(sel1.mainSelector).toBe('[aria-label="submit-login"]')
+    const sel2 = buildActionElement(described)!
+    expect(sel2.mainSelector).not.toContain('aria-describedby')
+    expect(document.querySelector(sel2.mainSelector)).toBe(described)
+    expect(document.querySelector(sel2.secondSelector)).toBe(described)
+  })
+
+  it('SVG 驼峰标签（foreignObject / linearGradient）在候补选择器中保留大小写并唯一命中', () => {
+    document.body.innerHTML =
+      '<svg><foreignObject><input id="svg-input"></foreignObject><linearGradient></linearGradient></svg>'
+    const input = document.querySelector('#svg-input')!
+    const sel = buildActionElement(input)!
+    expect(sel.secondSelector).toContain('foreignObject')
+    expect(sel.secondSelector).not.toContain('foreignobject')
+    expect(document.querySelectorAll(sel.secondSelector)).toHaveLength(1)
+    expect(document.querySelector(sel.secondSelector)).toBe(input)
+    const gradient = document.querySelector('linearGradient')!
+    const sel2 = buildActionElement(gradient)!
+    // finder 无法为 SVG 驼峰标签生成可匹配选择器：主选择器退化为保留大小写的结构路径
+    expect(sel2.mainSelector).toContain('linearGradient')
+    expect(document.querySelector(sel2.mainSelector)).toBe(gradient)
+    expect(document.querySelector(sel2.secondSelector)).toBe(gradient)
+  })
+
+  it('iframe 导航后旧文档元素仍 isConnected，但文档已非当前文档：返回 undefined', () => {
+    const el = document.createElement('button')
+    document.body.append(el)
+    const doc = el.ownerDocument
+    // 模拟 iframe 导航后的旧文档：元素仍连接，但窗口的 document 已换成新文档
+    const view = doc.defaultView!
+    const original = Object.getOwnPropertyDescriptor(view, 'document')
+    Object.defineProperty(view, 'document', { configurable: true, value: {} as Document })
+    try {
+      expect(el.isConnected).toBe(true)
+      expect(buildActionElement(el)).toBeUndefined()
+    } finally {
+      if (original) Object.defineProperty(view, 'document', original)
+      else Reflect.deleteProperty(view, 'document')
+    }
+    // 恢复后正常生成
+    expect(buildActionElement(el)).toBeTruthy()
+  })
 })
 
 describe('withActionElement - 统一合并', () => {

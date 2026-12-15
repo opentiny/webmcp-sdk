@@ -57,12 +57,14 @@
    - 验收：错误路径测试。
 4. shadow DOM 内目标元素：`querySelector` 无法穿透 shadow boundary。
    - 验收：`mainSelector` 降级为宿主元素（ref 元素）的选择器；`secondSelector` 为空字符串 `''`（不返回会误命中其他元素的选择器）。
-5. 元素无任何 id/class/属性可用时，主选择器允许由 finder 退化为标签名/nth 组合（尽力而为）；候补选择器始终为从 `body` 起的完整结构路径（`>` 直接子级 + `:nth-of-type`，同类兄弟不唯一时补 `:nth-child`）。
+5. 元素无任何 id/class/属性可用时，主选择器允许由 finder 退化为标签名/nth 组合（尽力而为）；候补选择器始终为从 `body` 起的完整结构路径（`>` 直接子级 + `:nth-of-type`，同类兄弟不唯一时补 `:nth-child`），标签名取 `localName` 保留 SVG 驼峰大小写（如 `foreignObject`）。finder 无法为 SVG 驼峰标签生成可匹配选择器时，主选择器退化为候补结构路径。
+6. 动作在解析出内部控件之前早退失败（如 `fill` 目标禁用、`select` 无匹配选项且编号指向容器）时，`actionElement` 回落为 index 元素本身的选择器（有意行为，非缺陷）。
+7. 动作触发 iframe 导航后，旧文档元素即使仍 `isConnected` 也不生成选择器（省略 `actionElement`）。
 
 ## 非功能要求
 
 - 生成过程有超时保护（finder `timeoutMs`），任何异常不得使动作结果失败：生成失败时省略 `actionElement`。
-- 敏感字段：选择器中的属性值只取白名单（`id`、`data-*`、`aria-*`、`name`、`role`、`type` 等定位属性），不得输出 `value` 等可能携带用户输入的敏感值；class 名按 finder 默认启发式过滤动态类。
+- 敏感字段：选择器中的属性值只取定位白名单（`id`、`data-*`、`role`、`name`、`aria-label`、`rel`、`type`、`for`、`placeholder`）；`value` 等取值属性与 `href`（纯路径片段可能携带 session/token）不在白名单内，ARIA 属性仅放行 `aria-label`。目标为敏感控件（密码 / 验证码 / 银行卡字段）时禁用全部属性候选；任何元素的 id / class / 属性值拷贝了文档内敏感控件原值的候选按值比对一律拒绝，生成结果再做整体防线比对，密码等原值不得进入选择器。class 名按 finder 默认启发式过滤动态类。
 - 不改变既有返回字段（`scrollResult`、`waitResult`、diff 语义等）。
 
 ## 完成定义

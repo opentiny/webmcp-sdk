@@ -14,6 +14,9 @@
   - [x] 测试：同上文件（click/fill/select/hover 成功、scroll 带/不带 index、错误路径含 actionElement、不依赖 index 的动作不含）
 - [x] Task 4: 文档同步：`page-agent-prompt.md`、`docs/webmcp-sdk/page-agent-tool.md`、`skills/page-agent/SKILL.md`、`specs/README.md`
 - [x] Task 5: 包级测试回归 `pnpm -F @opentiny/next-sdk test`（38 文件 590 用例通过）
+- [x] Task 6: PR #611 检视意见修复（敏感值按值封堵 + href 移除 + ARIA 收窄为 aria-label、SVG localName、iframe 活跃文档复查、早退回落文档化）
+  - 产物：`page-tools/utils/selector.ts`、`docs/webmcp-sdk/page-agent-tool.md`、`page-agent-prompt.md`、`skills/page-agent/SKILL.md`、本 Spec requirements/design 回写
+  - [x] 测试：`action-element-selectors.test.ts` 新增 6 用例（27/27 通过）；包级回归 38 文件 596 用例通过
 
 ## 依赖顺序
 

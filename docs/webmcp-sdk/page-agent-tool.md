@@ -99,11 +99,11 @@ registerPageAgentTool({
 
 依赖 `index` 的动作（`click`、`fill`、`select`、`hover` 及带 `index` 的 `scroll`）在返回值 JSON 中统一平铺附带 `actionElement: { mainSelector, secondSelector }`（与 `scrollResult` / `waitResult` 同层；类型 `ActionElementSelectors` 从包入口导出）：
 
-- **`mainSelector`（主选择器）**：由 [`@medv/finder`](https://github.com/antonmedv/finder) 生成的最优最短唯一 CSS 选择器，优先依赖 ID、class、自定义属性（`data-*` / `aria-*`）等稳定标识；属性经定位白名单收紧，不会输出 `value` 等可能携带用户输入的敏感值。元素没有稳定标识时退化为标签名 / nth 组合。
-- **`secondSelector`（候补选择器）**：从 `body` 起的完整 DOM 结构路径，级间用 `>` 连接；同标签兄弟不唯一时加 `:nth-of-type(k)`，同级混排其他标签时再叠加 `:nth-child(m)`，增强对 DOM 层级与结构的依赖，主选择器失效时仍可准确定位。
-- **目标元素**：指向实际被操作的元素——`click` / `hover` 解析到 shadow host 内部的可交互元素、`fill` / `select` 解析到容器内的控件时，`actionElement` 对应该内部元素；`scroll` 对应 `index` 元素本身。
-- **shadow DOM 降级**：目标位于 shadow tree 内时，document 级选择器无法穿透 shadow boundary，`mainSelector` 降级为宿主元素的选择器，`secondSelector` 为空字符串 `''`。同源 iframe 内元素的选择器在其自身文档内有效。
-- **省略情形**：`scroll` 不带 `index`、参数缺失早退、`index` 解析失败（`REF_NOT_PRESENTED` / `SESSION_RESET`）、动作导致元素脱离文档，或选择器生成失败 / 超时（1 秒上限）时，不附带该字段；`browserState` / `searchTree` / `executeJavascript` / `clipboard` 不返回该字段。动作失败但 `index` 已解析到元素时（如 `select` 无匹配选项），错误返回中同样附带。
+- **`mainSelector`（主选择器）**：由 [`@medv/finder`](https://github.com/antonmedv/finder) 生成的最优最短唯一 CSS 选择器，优先依赖 ID、class、自定义属性（`data-*`）等稳定标识。属性定位白名单为 `data-*`、`role`、`name`、`aria-label`、`rel`、`type`、`for`、`placeholder`：`value` 等取值属性与 `href`（纯路径片段可能携带 session/token）不在白名单内，ARIA 属性仅放行 `aria-label`（`aria-describedby` 等引用型属性不作为定位候选）。敏感值封堵：目标为敏感控件（密码 / 验证码 / 银行卡字段）时禁用全部属性候选；任何元素的 id / class / 属性值拷贝了文档内敏感控件原值的候选一律拒绝，密码等原值不会进入选择器。元素没有稳定标识时退化为标签名 / nth 组合；finder 无法为 SVG 驼峰标签（如 `linearGradient`）生成可匹配选择器时，主选择器退化为候补结构路径。
+- **`secondSelector`（候补选择器）**：从 `body` 起的完整 DOM 结构路径，级间用 `>` 连接；同标签兄弟不唯一时加 `:nth-of-type(k)`，同级混排其他标签时再叠加 `:nth-child(m)`，增强对 DOM 层级与结构的依赖，主选择器失效时仍可准确定位。标签名取 `localName`，保留 SVG 元素的大小写（如 `foreignObject`），HTML 元素仍为小写。
+- **目标元素**：指向实际被操作的元素——`click` / `hover` 解析到 shadow host 内部的可交互元素、`fill` / `select` 解析到容器内的控件时，`actionElement` 对应该内部元素；`scroll` 对应 `index` 元素本身。动作在解析出内部控件**之前**早退失败时（如 `fill` 目标禁用、`select` 无匹配选项且编号指向容器），`actionElement` 回落为 `index` 元素本身的选择器。
+- **shadow DOM 降级**：目标位于 shadow tree 内时，document 级选择器无法穿透 shadow boundary，`mainSelector` 降级为宿主元素的选择器，`secondSelector` 为空字符串 `''`。同源 iframe 内元素的选择器在其自身文档内有效；动作触发 iframe 导航后，旧文档的元素即使仍连接文档也不再生成选择器（省略该字段）。
+- **省略情形**：`scroll` 不带 `index`、参数缺失早退、`index` 解析失败（`REF_NOT_PRESENTED` / `SESSION_RESET`）、动作导致元素脱离文档或其所属文档已失效（iframe 导航）、选择器可能携带敏感原值，或选择器生成失败 / 超时（1 秒上限）时，不附带该字段；`browserState` / `searchTree` / `executeJavascript` / `clipboard` 不返回该字段。动作失败但 `index` 已解析到元素时（如 `select` 无匹配选项），错误返回中同样附带。
 
 `fill` / `select` 的编号指向容器时，写入容器内找到的第一个 `input` / `textarea` 或 `<select>`。写入目标是原生禁用（含 disabled `<fieldset>` 内的控件），或目标自身、祖先（含 shadow root 外的祖先）带 `aria-disabled="true"` 时，返回错误，不写入；第一个控件被禁用时不会改写容器内后面的控件。
 
