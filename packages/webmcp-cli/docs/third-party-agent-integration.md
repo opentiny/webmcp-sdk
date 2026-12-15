@@ -219,6 +219,7 @@ sequenceDiagram
     "capabilities": { "fs": false, "terminal": { "maxSessions": 12 }, "clientList": true }
   }
   ```
+  `capabilities.fs` 为 `true` 表示本机组件实现了宿主文件反向调用（见 [`specs/REQ-20261215-host-fs/requirements.md`](../specs/REQ-20261215-host-fs/requirements.md)），扩展据此决定是否显示「保存到工作目录」。
 - **客户端 → 本机组件**：`{ "type": "hello", "protocolVersion": "2.0.0", "name": "claude-code", "pid": 12345 }`，本机组件回 `hello_ok` 并附上扩展 `hello` 中的 `extensionVersion`、`instanceId`、`browser`。
 
 完整的消息表与错误码见 [`specs/REQ-20261214-wxt-native-messaging/requirements.md`](../specs/REQ-20261214-wxt-native-messaging/requirements.md)。

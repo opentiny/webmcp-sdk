@@ -40,6 +40,7 @@ import {
   type ExecBashResult
 } from './bash-executor.js'
 import { pickDirectory as defaultPickDirectory } from './directory-picker.js'
+import { HostFsError, handleHostFsCall, isHostFsMethod, revealInFileManager } from './host-fs.js'
 import {
   DEFAULT_MAX_TERMINAL_SESSIONS,
   TerminalSessionLimitError,
@@ -55,7 +56,7 @@ const SPLIT_CHUNK_CHARS = 100_000
 const EXIT_FLUSH_TIMEOUT_MS = 1_000
 
 export const HOST_CAPABILITIES: HostCapabilities = {
-  fs: false,
+  fs: true,
   terminal: { maxSessions: DEFAULT_MAX_TERMINAL_SESSIONS },
   clientList: true
 }
@@ -82,6 +83,8 @@ export interface NativeHostOptions {
   origin?: string
   executeBash?: (params: ExecBashParams) => Promise<ExecBashResult>
   pickDirectory?: (options: { title?: string; defaultPath?: string }) => Promise<string | null>
+  /** fs/reveal 在系统文件管理器中显示路径 */
+  revealPath?: (absPath: string) => Promise<void>
   spawnPty?: TerminalPtySpawn
   onExit?: (code: number) => void
   log?: (message: string) => void
@@ -154,6 +157,9 @@ export function fitBashResponse(id: JsonRpcId, result: ExecBashResult, limit = H
 }
 
 function formatSystemRpcError(err: any): { code: number; message: string } {
+  if (err instanceof HostFsError) {
+    return { code: err.code, message: err.message }
+  }
   if (err instanceof TerminalSessionLimitError) {
     return { code: BRIDGE_ERROR_CODE.TERMINAL_SESSION_LIMIT, message: err.message }
   }
@@ -171,6 +177,7 @@ export class NativeHost {
   private readonly routePrefix = randomBytes(4).toString('hex')
   private readonly exec: (params: ExecBashParams) => Promise<ExecBashResult>
   private readonly pick: (options: { title?: string; defaultPath?: string }) => Promise<string | null>
+  private readonly revealPath: (absPath: string) => Promise<void>
   private readonly log: (message: string) => void
   private extension: ExtensionInfo | null = null
   /** 扩展在 hello 中声明了会话能力；host 据此在客户端的 hello_ok 中声明 session */
@@ -190,6 +197,7 @@ export class NativeHost {
     this.id = options.id ?? String(process.pid)
     this.exec = options.executeBash ?? defaultExecuteBash
     this.pick = options.pickDirectory ?? defaultPickDirectory
+    this.revealPath = options.revealPath ?? revealInFileManager
     this.log = options.log ?? (() => {})
   }
 
@@ -329,6 +337,11 @@ export class NativeHost {
     const { id, method, params } = message
     if (!isJsonRpcId(id)) return
     try {
+      if (isHostFsMethod(method)) {
+        const result = await handleHostFsCall(method, isRecord(params) ? params : {}, { revealPath: this.revealPath })
+        this.respondToExtension(id, result)
+        return
+      }
       switch (method) {
         case BRIDGE_METHODS.SYSTEM_BASH:
           await this.runBash(id, isRecord(params) ? params : {})

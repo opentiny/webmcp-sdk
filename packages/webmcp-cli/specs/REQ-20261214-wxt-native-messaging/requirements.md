@@ -27,7 +27,7 @@ WXT 模式原先由 CLI 在 `127.0.0.1:18999` 拉起守护进程，扩展与 CLI
 
 ### Out of Scope
 
-- `fs/*` 反向调用：CLI 从未实现，host 声明 `capabilities.fs: false`，收到时回 `-32601`。
+- `fs/*` 反向调用：见 `REQ-20261215-host-fs`。
 - 分片传输：host → 扩展只做大小检查（§5），不切分大消息。
 - 对每个新客户端弹确认：信任边界与原 Token 文件相同，都是同一操作系统用户。
 - WebSocket 回退。
@@ -87,7 +87,7 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
 ### 4. 协议版本与能力
 
 - 协议版本 `2.0.0`。扩展或客户端的主版本不同时 host 回 `hello_error`。
-- `capabilities`：`{ fs: false, terminal: { maxSessions: 12 }, clientList: true }`。发给客户端的 `hello_ok` 另带 `session`：扩展在 `hello` 中声明 `capabilities.session: true` 时为 `true`，否则为 `false`。
+- `capabilities`：`{ fs: true, terminal: { maxSessions: 12 }, clientList: true }`。`fs` 的含义见 `REQ-20261215-host-fs`。发给客户端的 `hello_ok` 另带 `session`：扩展在 `hello` 中声明 `capabilities.session: true` 时为 `true`，否则为 `false`。
 
 ### 5. host → 扩展的大小检查
 

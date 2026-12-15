@@ -75,7 +75,7 @@ describe('native-host 与扩展握手', () => {
     extension.hello({ instanceId: 'inst-a', extensionVersion: '1.4.0' })
 
     const helloOk = await extension.next((frame) => frame.type === 'hello_ok')
-    expect(helloOk.capabilities).toEqual({ fs: false, terminal: { maxSessions: 12 }, clientList: true })
+    expect(helloOk.capabilities).toEqual({ fs: true, terminal: { maxSessions: 12 }, clientList: true })
     expect(await extension.next((frame) => frame.type === 'clients')).toEqual({ type: 'clients', clients: [] })
 
     const metadata = JSON.parse(fs.readFileSync(path.join(runDir, `${id}.json`), 'utf8'))
@@ -254,12 +254,6 @@ describe('native-host 执行扩展的反向调用', () => {
       expect(frame.params).toMatchObject({ id: 'b2', stream: 'stdout' })
       expect(extension.frameSizes[extension.frames.indexOf(frame)]).toBeLessThanOrEqual(HOST_TO_EXTENSION_FRAME_LIMIT)
     }
-  })
-
-  it('未实现的反向调用（fs/*）回 -32601', async () => {
-    const { extension } = await startReadyHost(makeRunDir())
-    extension.send({ jsonrpc: '2.0', id: 'f1', method: 'fs/read', params: {} })
-    expect(await extension.next((frame) => frame.id === 'f1')).toMatchObject({ error: { code: -32601 } })
   })
 })
 
