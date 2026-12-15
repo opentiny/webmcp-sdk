@@ -28,9 +28,9 @@
 ### In Scope
 
 - `click`、`fill`、`select`、`scroll` 的动作窗口（`beginAction()` 到 `settle()` 结束）内：
-  - 采集新插入或文本发生变化的 `role="status"`、`role="alert"`、`aria-live="polite"`、`aria-live="assertive"` 节点，以及新插入的 `role="dialog"`、`role="alertdialog"` 节点的文本，写入结果的 `announcements` 字段。节点在动作窗口内被移除或文字被清空时，仍按之前记下的文本报告。live region 按屏幕阅读器的播报范围取文本：`aria-atomic="true"` 或未声明 `aria-atomic` 的 `role="status"` / `"alert"` 区域取整个区域，其他区域只取新插入或文字变化的元素。
+  - 采集新插入或文本发生变化的 `role="status"`、`role="alert"`、`aria-live="polite"`、`aria-live="assertive"` 节点，以及新插入的 `role="dialog"`、`role="alertdialog"` 节点的文本，写入结果的 `announcements` 字段；去掉嵌套与重复的文本后超过 3 条时，未列出的条数写入 `announcementsMore` 字段。节点在动作窗口内被移除或文字被清空时，仍按之前记下的文本报告。live region 按屏幕阅读器的播报范围取文本：`aria-atomic="true"` 或未声明 `aria-atomic` 的 `role="status"` / `"alert"` 区域取整个区域，其他区域只取新插入或文字变化的元素。
   - 记录动作窗口内开始的非 `GET` / `HEAD` 的 `fetch` / XHR 请求。`responseMode` 为 `diff` 且 Diff 为 `# (no changes)` 时，如果有这类请求，结果增加 `actionNote` 字段，说明观察到的请求及其结果（HTTP 状态码、未收到响应、状态不可读或未完成）、页面快照没有变化、无法确认业务结果、页面可能在请求结束数秒后才显示结果，提示先等待再检查页面、不要重复执行。
-- 工具说明列出 `announcements` 字段。
+- 工具说明列出 `announcements`、`announcementsMore`、`waitResult`、`actionNote` 字段；「操作后不需要再调用 `browserState`」的说明注明结果带 `waitResult` 或 `actionNote` 时除外。
 
 ### Out of Scope
 
@@ -51,6 +51,7 @@
    - 验收：点击后插入 `role="alert"`「已删除」并在 50ms 后移除，`announcements` 为 `["已删除"]`。
    - 验收：已有 `aria-live="polite"` 区域的文字从「待提交」改为「提交中」，`announcements` 为 `["提交中"]`。
    - 验收：常驻的空 `role="status"` 区域显示「保存成功」，50ms 后文字被清空，`announcements` 为 `["保存成功"]`。
+   - 验收：常驻的 `role="status"` 区域内文本节点的 `data` 改为「保存成功」，50ms 后改为空字符串（Vue 更新 `{{ msg }}` 的方式），`announcements` 为 `["保存成功"]`。
    - 验收：常驻的 `section[aria-live="polite"]` 中已有「已领取 A 券」，点击后插入「已领取 B 券」，`announcements` 为 `["已领取 B 券"]`。
    - 验收：`aria-atomic="true"` 的区域、以及 `role="status"` 的区域在「第 1 步，共 3 步」后追加「（已保存）」，`announcements` 为整个区域的文字。
 3. 作为 Agent，我希望看到以 `role="dialog"` 渲染的成功提示。
@@ -60,20 +61,26 @@
    - 验收：点击后插入带 `hidden` 属性或 `display: none` 的 `[role="dialog"]`，结果不含 `announcements`。
    - 验收：提示内含密码输入框时，`announcements` 不含输入框的值。
    - 验收：提示内带 `aria-hidden="true"` 的图标文字、带 `hidden` 属性或 `display: none` 的后代不进入 `announcements` 的文本。
+   - 验收：点击后插入 5 条不同的 `role="status"` 提示，`announcements` 为前 3 条，`announcementsMore` 为 2；正好 3 条时结果不含 `announcementsMore`。
+   - 验收：点击后插入 3 条不同的提示，以及一条重复提示、一条带 `hidden` 的提示和一个内含 `role="status"` 的 `role="alert"`，`announcementsMore` 为 1。
+   - 验收：提示文字为 78 个汉字后接「😀xyz」时，`announcements` 为 78 个汉字后接「😀…」，不拆开 emoji。
 5. 作为 Agent，动作发出写请求而页面暂未变化时，我希望知道结果无法确认，而不是判断动作没有生效。
    - 验收：点击发出 `POST /api/submit?token=abc` 且请求立即完成、页面不变，结果的 `actionNote` 包含 `POST /api/submit`，不含 `token`，不含「成功」。
    - 验收：同时出现提示时，`announcements` 与 `actionNote` 都返回。
    - 验收：`fetch` 的 `POST /api/claim` 返回 409 时，`actionNote` 包含 `POST /api/claim（409）`；`fetch` 被拒绝时包含 `POST /api/claim（未收到响应）`；XHR 的 `POST /api/claim` 以状态码 500 结束时包含 `POST /api/claim（500）`。
+   - 验收：点击发出 6 个 `POST`，其中 2 个的地址与结果相同，`actionNote` 列出前 3 项，并说明「另有 2 项不同的请求未列出」。
 6. 作为 Agent，我不希望在无关情况下看到 `actionNote`。
    - 验收：点击只发出 `GET` 请求、页面不变时，结果不含 `actionNote`。
    - 验收：点击发出 `POST` 请求且页面有变化时，结果不含 `actionNote`。
    - 验收：页面在包装前安装的 `fetch` 封装对 `POST` 请求同步抛错、页面捕获异常且页面不变时，结果不含 `actionNote`。
    - 验收：前一次点击发出 `POST` 并出现提示，下一次点击不发请求、不出现提示时，下一次结果不含 `announcements` 与 `actionNote`。
+   - 验收：前一次点击用某个 XHR 发出 `POST` 并完成，下一次点击未调用 `open` 就对它调用 `send`、页面捕获异常时，下一次结果不含 `actionNote`。
+   - 验收：`responseMode` 为 `full` 时，点击发出 `POST` 并出现提示，结果含 `announcements`，不含 `actionNote`。
 
 ## 非功能要求
 
-- 不新增公开 API、配置项或导出类型；`announcements` 与 `actionNote` 与 `waitResult` 一样，是结果 JSON 的可选字段。
-- `announcements` 最多 3 条，每条合并空白后最多 80 个字符；`actionNote` 最多列出 3 个请求，地址经 `displayUrl` 去掉查询串、hash 与用户信息。
+- 不新增公开 API、配置项或导出类型；`announcements`、`announcementsMore` 与 `actionNote` 与 `waitResult` 一样，是结果 JSON 的可选字段。
+- `announcements` 最多 3 条，每条合并空白后最多 80 个字符（按 Unicode 码点计）；`actionNote` 最多列出 3 项，方法、地址与结果都相同的请求合并为一项，地址经 `displayUrl` 去掉查询串、hash 与用户信息。
 - 不改变动作的等待时长。
 
 ## 完成定义

@@ -44,7 +44,9 @@ function textOf(el: Element): string {
   }
   walk(el)
   const text = raw.replace(/\s+/g, ' ').trim()
-  return text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH - 1)}…` : text
+  // 按码点计数，截断时不拆开代理对
+  const chars = Array.from(text)
+  return chars.length > MAX_TEXT_LENGTH ? `${chars.slice(0, MAX_TEXT_LENGTH - 1).join('')}…` : text
 }
 
 // role="alert" / "status" 隐含 aria-atomic="true"，显式属性优先
@@ -59,14 +61,26 @@ function observe(el: Element): Observed {
   return { text: textOf(el), visible: !isHidden(el) }
 }
 
+export interface CollectedAnnouncements {
+  /** 最多 MAX_ANNOUNCEMENTS 条 */
+  texts: string[]
+  /** 未列出的不同提示文本数 */
+  more: number
+}
+
 /**
  * 在动作窗口内观察提示节点，collect() 停止观察并返回提示文本。
  * 仍在文档中的节点重新读取，覆盖插入后才填充文本或才显示的组件；节点已被移除或文字已被清空时使用之前记下的文本
  */
-export function observeAnnouncements(): { collect(): string[] } {
+export function observeAnnouncements(): { collect(): CollectedAnnouncements } {
   // Map 保持候选的发现顺序
   const candidates = new Map<Element, Observed>()
-  const note = (el: Element) => candidates.set(el, observe(el))
+  // 文字被清空（如文本节点的 data 改为空）时保留之前记下的提示
+  const note = (el: Element) => {
+    const now = observe(el)
+    const seen = candidates.get(el)
+    candidates.set(el, now.text || !seen ? now : seen)
+  }
   // 与屏幕阅读器一致：atomic 区域记录整个区域，否则只记录变化所在的元素，区域里原有的旧提示不计入
   const noteChange = (changed: Node) => {
     const el = changed instanceof Element ? changed : changed.parentElement
@@ -102,14 +116,16 @@ export function observeAnnouncements(): { collect(): string[] } {
         const text = now?.text || seen.text
         if (text && (seen.visible || now?.visible)) visible.push([el, text])
       }
-      const texts: string[] = []
-      for (const [el, text] of visible) {
-        // 外层提示已包含内层提示的文本
-        if (visible.some(([other]) => other !== el && other.contains(el))) continue
-        if (!texts.includes(text)) texts.push(text)
-        if (texts.length === MAX_ANNOUNCEMENTS) break
+      const visibleEls = new Set(visible.map(([el]) => el))
+      const nested = (el: Element) => {
+        for (let p = el.parentElement; p; p = p.parentElement) if (visibleEls.has(p)) return true
+        return false
       }
-      return texts
+      const texts = new Set<string>()
+      // 外层提示已包含内层提示的文本
+      for (const [el, text] of visible) if (!nested(el)) texts.add(text)
+      const all = [...texts]
+      return { texts: all.slice(0, MAX_ANNOUNCEMENTS), more: Math.max(0, all.length - MAX_ANNOUNCEMENTS) }
     }
   }
 }

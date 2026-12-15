@@ -16,10 +16,13 @@
 - [x] Task 5: 提示文本排除隐藏后代；`fetch` 封装同步抛错的请求不计入写请求
   - 产物：`packages/next-sdk/page-tools/utils/announcements.ts`、`packages/next-sdk/page-tools/utils/network.ts`、`docs/webmcp-sdk/page-agent-tool.md`
   - [x] 测试：`packages/next-sdk/test/page-tools/action-feedback.test.ts`（验收 2、4、6 中新增的用例）
+- [x] Task 6: 文本节点被改为空时保留之前记下的提示；未调用 `open` 的 XHR `send` 不登记；`announcementsMore` 给出未列出的提示条数；`actionNote` 说明未列出的项数；提示按码点截断；工具说明补齐 `waitResult`、`actionNote`、`announcementsMore`，并注明操作后需要再检查页面的例外
+  - 产物：`packages/next-sdk/page-tools/utils/announcements.ts`、`packages/next-sdk/page-tools/utils/network.ts`、`packages/next-sdk/page-tools/page-agent-prompt.md`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`、`packages/next-sdk/specs/REQ-20261126-action-request-settle/design.md`
+  - [x] 测试：`packages/next-sdk/test/page-tools/action-feedback.test.ts`（验收 2、4、5、6 中新增的用例）
 
 ## 依赖顺序
 
-1 → 2 → 3 → 4 → 5
+1 → 2 → 3 → 4 → 5 → 6
 
 ## 验收命令
 

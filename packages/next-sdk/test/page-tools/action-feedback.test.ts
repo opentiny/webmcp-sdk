@@ -35,6 +35,7 @@ type ToolState = {
   kind: string
   content: string
   announcements?: string[]
+  announcementsMore?: number
   actionNote?: string
 }
 
@@ -76,7 +77,8 @@ beforeAll(() => {
     requests.push(`${init?.method ?? 'GET'} ${String(input)}`)
     return fetchResponse()
   }) as typeof fetch
-  // send 在下一个任务以 xhrStatus 结束请求；open 删除这两个属性，恢复 jsdom 的取值（OPENED、状态码 0）
+  // send 在下一个任务以 xhrStatus 结束请求，未处于 OPENED 时与浏览器一样同步抛出 InvalidStateError；
+  // open 删除这两个属性，恢复 jsdom 的取值（OPENED、状态码 0）
   const jsdomOpen = XMLHttpRequest.prototype.open as (...args: unknown[]) => void
   XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, ...args: unknown[]) {
     delete (this as any).readyState
@@ -84,6 +86,7 @@ beforeAll(() => {
     jsdomOpen.apply(this, args)
   } as XMLHttpRequest['open']
   XMLHttpRequest.prototype.send = function (this: XMLHttpRequest) {
+    if (this.readyState !== XMLHttpRequest.OPENED) throw new DOMException('未调用 open', 'InvalidStateError')
     setTimeout(() => {
       Object.defineProperty(this, 'readyState', { value: XMLHttpRequest.DONE, configurable: true })
       Object.defineProperty(this, 'status', { value: xhrStatus, configurable: true })
@@ -172,6 +175,23 @@ describe('动作结果的 announcements', () => {
     expect(state.announcements).toEqual(['保存成功'])
   })
 
+  it('复现：常驻提示区域的文本节点先写入提示再改为空（Vue 更新 {{ msg }} 的方式）；步骤 click；期望仍报告写入过的提示', async () => {
+    document.body.innerHTML = '<button>保存</button><div role="status"></div>'
+    const text = document.createTextNode('')
+    document.querySelector('[role="status"]')!.appendChild(text)
+    document.querySelector('button')!.addEventListener('click', () => {
+      text.data = '保存成功'
+      setTimeout(() => (text.data = ''), 50)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(text.data).toBe('')
+    expect(state.announcements).toEqual(['保存成功'])
+  })
+
   it('提示内隐藏的后代不进入文本', async () => {
     document.body.innerHTML = '<button>保存</button>'
     document.querySelector('button')!.addEventListener('click', () => {
@@ -251,6 +271,46 @@ describe('动作结果的 announcements', () => {
     expect(state.announcements).toBeUndefined()
   })
 
+  it.each([
+    ['正好 3 条时不返回 announcementsMore', 3, '', undefined],
+    ['5 条不同的提示时列出前 3 条，announcementsMore 为 2', 5, '', 2],
+    [
+      '隐藏、嵌套与重复的提示不计入 announcementsMore',
+      3,
+      '<div role="status">提示 1</div><div role="status" hidden>隐藏提示</div>' +
+        '<div role="alert">外层<span role="status">内层</span></div>',
+      1
+    ]
+  ])('%s', async (_, count, extra, more) => {
+    document.body.innerHTML = '<button>批量操作</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      for (let i = 1; i <= count; i++)
+        document.body.insertAdjacentHTML('beforeend', `<div role="status">提示 ${i}</div>`)
+      document.body.insertAdjacentHTML('beforeend', extra)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '批量操作')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['提示 1', '提示 2', '提示 3'])
+    expect(state.announcementsMore).toBe(more)
+  })
+
+  it('提示超过 80 个字符时按字符截断，不拆开 emoji', async () => {
+    const long = '成'.repeat(78) + '😀xyz'
+    document.body.innerHTML = '<button>保存</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.body.insertAdjacentHTML('beforeend', `<div role="status">${long}</div>`)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['成'.repeat(78) + '😀…'])
+  })
+
   it('提示里的敏感控件不进入文本', async () => {
     document.body.innerHTML = '<button>发送验证码</button>'
     document.querySelector('button')!.addEventListener('click', () => {
@@ -307,6 +367,22 @@ describe('动作结果的 actionNote', () => {
     const state = await run({ action: 'click', index })
 
     expect(state.actionNote).toContain(`POST /api/claim${expected}`)
+  })
+
+  it('超过 3 项时说明另有几项不同的请求未列出，相同方法、地址与结果的请求合并为一项', async () => {
+    document.body.innerHTML = '<button>批量提交</button>'
+    document.querySelector('button')!.addEventListener('click', async () => {
+      await Promise.all(['a', 'a', 'b', 'c', 'd', 'e'].map((path) => window.fetch(`api/${path}`, { method: 'POST' })))
+    })
+    const run = captureTool()
+    const index = await refOf(run, '批量提交')
+
+    const state = await run({ action: 'click', index })
+
+    expect(requests).toHaveLength(6)
+    expect(state.actionNote).toContain(
+      'POST /api/a（200）、POST /api/b（200）、POST /api/c（200），另有 2 项不同的请求未列出，'
+    )
   })
 
   it('XHR 结束时列出状态码', async () => {
@@ -371,6 +447,23 @@ describe('actionNote 的触发条件', () => {
     expect(state.actionNote).toContain('POST /api/claim')
   })
 
+  it('responseMode 为 full 时返回 announcements，不返回 actionNote', async () => {
+    document.body.innerHTML = '<button>操作</button>'
+    document.querySelector('button')!.addEventListener('click', async () => {
+      await window.fetch('api/claim', { method: 'POST' })
+      document.body.insertAdjacentHTML('beforeend', '<div role="status">领取成功</div>')
+      document.querySelector('[role="status"]')!.remove()
+    })
+    const run = captureTool()
+    const index = await refOf(run, '操作')
+
+    const state = await run({ action: 'click', index, responseMode: 'full' })
+
+    expect(state.kind).toBe('full')
+    expect(state.announcements).toEqual(['领取成功'])
+    expect(state.actionNote).toBeUndefined()
+  })
+
   it('只发出 GET 请求、页面不变时不返回 actionNote', async () => {
     const { state } = await clickWith(async () => {
       await window.fetch('api/list')
@@ -389,6 +482,29 @@ describe('actionNote 的触发条件', () => {
 
     expect(state.content).not.toBe('# (no changes)')
     expect(state.actionNote).toBeUndefined()
+  })
+
+  it('复现：页面复用已完成 POST 的 XHR、未调用 open 就再次 send；步骤 click 两次；期望第二次不列出没有发出的请求', async () => {
+    const xhr = new XMLHttpRequest()
+    let first = true
+    const { run, index } = await clickWith(() => {
+      if (first) {
+        first = false
+        xhr.open('POST', 'api/claim')
+        xhr.send()
+        return
+      }
+      try {
+        xhr.send()
+      } catch {
+        // 页面自行处理异常
+      }
+    })
+
+    const second = await run({ action: 'click', index })
+
+    expect(second.content).toBe('# (no changes)')
+    expect(second.actionNote).toBeUndefined()
   })
 
   it('页面在包装前安装的 fetch 封装同步抛错时，请求没有发出，不返回 actionNote', async () => {

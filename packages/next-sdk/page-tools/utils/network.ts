@@ -1,6 +1,6 @@
 import { withStateFields } from '../context'
 import { NO_CHANGES_DIFF_TEXT } from '../structured-yaml-diff'
-import { observeAnnouncements } from './announcements'
+import { observeAnnouncements, type CollectedAnnouncements } from './announcements'
 import { waitForDomSettled } from './dom'
 import { displayUrl } from './url'
 
@@ -235,6 +235,8 @@ function installRequestTracker() {
     xhrProto.send = function (this: XMLHttpRequest, ...args: Parameters<XMLHttpRequest['send']>) {
       // 仍有登记且之后没有调用 open：上一个请求还没结束，原生 send 会抛出 InvalidStateError，上一个请求继续进行
       if (xhrPending.has(this)) return originalSend.apply(this, args)
+      // 未调用 open（包括复用已结束的 XHR 时）原生 send 同样抛出 InvalidStateError，请求没有发出
+      if (this.readyState !== XMLHttpRequest.OPENED) return originalSend.apply(this, args)
       const info = xhrRequestInfo.get(this) ?? { method: 'GET', url: '' }
       const id = track(info.method, info.url)
       if (id === undefined) return originalSend.apply(this, args)
@@ -255,7 +257,7 @@ function installRequestTracker() {
       try {
         return originalSend.apply(this, args)
       } catch (err) {
-        // 未 open 时同步抛出 InvalidStateError，请求没有发出，不会触发 loadend
+        // 同步请求的网络错误在 send 中抛出，不会触发 loadend
         finish(0)
         throw err
       }
@@ -312,7 +314,8 @@ function describeUnconfirmedWrites(stateText: string, writes: string[]): string 
   } catch {
     return undefined
   }
-  const more = writes.length > 3 ? ` 等 ${writes.length} 个请求` : ''
+  // writes 已按方法、地址与结果去重，条数不是请求数
+  const more = writes.length > 3 ? `，另有 ${writes.length - 3} 项不同的请求未列出` : ''
   return (
     `[动作结果] 动作期间发出了 ${writes.slice(0, 3).join('、')}${more}，页面快照没有变化，无法确认操作结果：` +
     '页面可能在请求结束数秒后才显示结果，快照没有变化不代表操作没有生效。' +
@@ -339,6 +342,8 @@ export interface ActionSettleResult {
   waitResult?: string
   /** 动作期间出现的提示文本 */
   announcements: string[]
+  /** 未列出的不同提示文本数 */
+  announcementsMore: number
   /** 动作期间开始的非 GET / HEAD 请求及其结果，如 `POST /api/submit（200）`（地址已脱敏，去重） */
   writeRequests: string[]
 }
@@ -365,7 +370,7 @@ export function beginAction(maxWaitMs = 2000) {
   }
   activeActions++
   const announcementObserver = observeAnnouncements()
-  let announcements: string[] | undefined
+  let announcements: CollectedAnnouncements | undefined
   const stopObserving = () => (announcements ??= announcementObserver.collect())
   let ended = false
   const end = () => {
@@ -380,7 +385,8 @@ export function beginAction(maxWaitMs = 2000) {
     async settle(): Promise<ActionSettleResult> {
       try {
         const waitResult = await waitForRequests(firstId, maxWaitMs)
-        return { waitResult, announcements: stopObserving(), writeRequests: describeWrites(firstId) }
+        const { texts, more } = stopObserving()
+        return { waitResult, announcements: texts, announcementsMore: more, writeRequests: describeWrites(firstId) }
       } finally {
         end()
       }
@@ -395,6 +401,7 @@ export function withSettleNote<T extends { content: Array<{ type: 'text'; text: 
   const fields: Record<string, unknown> = {}
   if (settled.waitResult) fields.waitResult = settled.waitResult
   if (settled.announcements.length > 0) fields.announcements = settled.announcements
+  if (settled.announcementsMore > 0) fields.announcementsMore = settled.announcementsMore
   const actionNote = describeUnconfirmedWrites(res.content[0].text, settled.writeRequests)
   if (actionNote) fields.actionNote = actionNote
   if (Object.keys(fields).length > 0) res.content[0].text = withStateFields(res.content[0].text, fields)
