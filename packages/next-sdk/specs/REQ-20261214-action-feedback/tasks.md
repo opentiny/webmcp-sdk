@@ -23,9 +23,13 @@
   - 产物：`packages/next-sdk/page-tools/utils/announcements.ts`、`docs/webmcp-sdk/page-agent-tool.md`
   - [x] 测试：`packages/next-sdk/test/page-tools/action-feedback.test.ts`（验收 2、4 中新增的用例）
 
+- [x] Task 8: 候选只保存最近一次可见时的文本；非 atomic 区域的直接文本节点单独作为候选，忽略注释节点；可见变化让已登记的祖先候选重新采样；属性变化重新采样有祖先或后代关系的候选；只因移除子节点造成的文字变化不更新记录；同一任务内插入又移除的节点不报告；删除 Task 7 中「当前包含敏感控件时不保留之前文本」的规则，敏感字段只在读取时判断；`displayUrl` 对无法解析的地址返回 `[无效地址]`
+  - 产物：`packages/next-sdk/page-tools/utils/announcements.ts`、`packages/next-sdk/page-tools/utils/url.ts`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/specs/REQ-20261126-action-request-settle/`、`packages/next-sdk/specs/REQ-20261210-same-origin-iframe/design.md`
+  - [x] 测试：`packages/next-sdk/test/page-tools/action-feedback.test.ts`（验收 2、4、5 中新增的用例）
+
 ## 依赖顺序
 
-1 → 2 → 3 → 4 → 5 → 6 → 7
+1 → 2 → 3 → 4 → 5 → 6 → 7 → 8
 
 ## 验收命令
 

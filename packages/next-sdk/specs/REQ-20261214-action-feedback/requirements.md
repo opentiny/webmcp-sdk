@@ -28,14 +28,15 @@
 ### In Scope
 
 - `click`、`fill`、`select`、`scroll` 的动作窗口（`beginAction()` 到 `settle()` 结束）内：
-  - 采集新插入或文本发生变化的 `role="status"`、`role="alert"`、`aria-live="polite"`、`aria-live="assertive"` 节点，以及新插入的 `role="dialog"`、`role="alertdialog"` 节点的文本，写入结果的 `announcements` 字段；按完整文本去掉重复文本、以及文本已包含在外层候选中的内层候选后，超过 3 条时，未列出的条数写入 `announcementsMore` 字段。节点在动作窗口内被移除或文字被清空时，仍按之前记下的文本报告；节点插入时隐藏、在窗口内因 `hidden`、`aria-hidden`、`style` 或 `class` 变化而显示后被移除时同样报告。节点当前包含敏感表单控件时，文字被清空后不再报告之前记下的文本。live region 按屏幕阅读器的播报范围取文本：`aria-atomic="true"` 或未声明 `aria-atomic` 的 `role="status"` / `"alert"` 区域取整个区域，其他区域只取新插入或文字变化的元素。
+  - 采集新插入或文本发生变化的 `role="status"`、`role="alert"`、`aria-live="polite"`、`aria-live="assertive"` 节点，以及新插入的 `role="dialog"`、`role="alertdialog"` 节点的文本，写入结果的 `announcements` 字段；按完整文本去掉重复文本、以及文本已包含在外层候选中的内层候选后，超过 3 条时，未列出的条数写入 `announcementsMore` 字段。每个节点报告它在动作窗口内最近一次可见时的非空文本：节点之后被隐藏、被移除或文字被清空时，仍报告该文本；同一任务内插入又移除、从未可见的节点不报告。节点插入时隐藏、在窗口内因自身、祖先或后代的 `hidden`、`aria-hidden`、`style`、`class` 变化而显示时，报告显示后的文本。新插入的弹窗、以及 live region 内新插入的提示，其后代在窗口内新增或改变可见文字时，报告整个节点更新后的文本。live region 按屏幕阅读器的播报范围取文本：`aria-atomic="true"` 或未声明 `aria-atomic` 的 `role="status"` / `"alert"` 区域取整个区域，其他区域只取新插入或文字变化的元素；变化的是非 atomic 区域的直接文本子节点时，只取该文本节点。文本跳过读取时的敏感表单控件。
   - 记录动作窗口内开始的非 `GET` / `HEAD` 的 `fetch` / XHR 请求。`responseMode` 为 `diff` 且 Diff 为 `# (no changes)` 时，如果有这类请求，结果增加 `actionNote` 字段，说明观察到的请求及其结果（HTTP 状态码、未收到响应、状态不可读或未完成）、页面快照没有变化、无法确认业务结果、页面可能在请求结束数秒后才显示结果，提示先等待再检查页面、不要重复执行。
 - 工具说明列出 `announcements`、`announcementsMore`、`waitResult`、`actionNote` 字段；「操作后不需要再调用 `browserState`」的说明注明结果带 `waitResult` 或 `actionNote` 时除外。
 
 ### Out of Scope
 
 - 动作窗口结束后才出现的提示，以及已挂载的弹窗只切换显示状态（`v-show`、`class`）的情况。
-- live region 只因移除子节点而改变的文字：`aria-relevant` 默认为 `additions text`，屏幕阅读器不播报移除。不读取页面声明的 `aria-relevant`。
+- live region 只因移除子节点而改变的文字：`aria-relevant` 默认为 `additions text`，屏幕阅读器不播报移除，已记下的文本不会被移除后的文字替换。不读取页面声明的 `aria-relevant`。
+- 提示内的表单控件在文本被记下之后才变成敏感字段（如之后才设 `autocomplete="one-time-code"`）：已记下的文本照常报告。
 - 在同一个任务中写入后又同步清空、从未渲染的文字。
 - Shadow DOM 与同源 iframe 内的提示节点。
 - `role="log"` 区域（实时日志、聊天记录常带此角色，容易带入与动作无关的内容）。
@@ -57,6 +58,11 @@
    - 验收：`aria-atomic="true"` 的区域、以及 `role="status"` 的区域在「第 1 步，共 3 步」后追加「（已保存）」，`announcements` 为整个区域的文字。
    - 验收：`aria-live="polite"` 区域内的 `role="status"` 显示「草稿已保存」后被清空，外层区域随后直接追加「已同步」，`announcements` 为 `["草稿已保存", "已同步"]`。
    - 验收：点击后插入带 `hidden` 的 `role="status"`「已删除」，或插入 `display: none` 容器内的该提示，20ms 后显示、60ms 后移除，`announcements` 为 `["已删除"]`。
+   - 验收：常驻的 `role="status"` 显示「保存成功」后被隐藏，隐藏期间文字改为「已关闭」，`announcements` 为 `["保存成功"]`。
+   - 验收：非 atomic 区域「待同步<span>（共 3 项）</span>」直接追加文本节点「已同步」，或把原有文本节点改为「已同步」，`announcements` 为 `["已同步"]`。
+   - 验收：点击后插入空的 `role="dialog"`，20ms 后填入「保存成功」、40ms 后移除，`announcements` 为 `["保存成功"]`。
+   - 验收：常驻的 `section[aria-live="polite"]` 中插入「保存<span>中</span>」，20ms 后 `span` 的文字改为「成功」，`announcements` 为 `["保存成功"]`。
+   - 验收：点击后插入 `role="status"`「订单状态：<b>已提交</b>」，之后移除 `<b>`、再修改提示的 `style`，`announcements` 为 `["订单状态：已提交"]`；移除子节点之后另有可见文字新增，或同时显示了隐藏的后代时，报告新的文字。
 3. 作为 Agent，我希望看到以 `role="dialog"` 渲染的成功提示。
    - 验收：点击后插入外层容器，其后代 `[role="dialog"]` 的文字为「保存成功」，`announcements` 为 `["保存成功"]`；`role="alertdialog"` 同样报告。
 4. 作为 Agent，我不希望看到与提示无关的内容。
@@ -68,10 +74,12 @@
    - 验收：点击后插入 3 条不同的提示，以及一条重复提示、一条带 `hidden` 的提示和一个内含 `role="status"` 的 `role="alert"`，`announcementsMore` 为 1。
    - 验收：提示文字为 78 个汉字后接「😀xyz」时，`announcements` 为 78 个汉字后接「😀…」，不拆开 emoji。
    - 验收：点击后插入 5 条前 79 个字符相同、超过 80 个字符的不同提示，`announcements` 为 3 条截断后的文本，`announcementsMore` 为 2。
-   - 验收：提示插入后，其中的 `<textarea>` 才设为 `autocomplete="one-time-code"`，结果不含 `announcements`。
+   - 验收：同一任务内插入 `role="status"`「保存成功」又立即移除，结果不含 `announcements`。
+   - 验收：非 atomic 区域插入注释节点，结果不含 `announcements`。
 5. 作为 Agent，动作发出写请求而页面暂未变化时，我希望知道结果无法确认，而不是判断动作没有生效。
    - 验收：点击发出 `POST /api/submit?token=abc` 且请求立即完成、页面不变，结果的 `actionNote` 包含 `POST /api/submit`，不含 `token`，不含「成功」。
    - 验收：同时出现提示时，`announcements` 与 `actionNote` 都返回。
+   - 验收：`fetch` 的 `POST` 地址无法解析且带用户信息（含前导空格、多余斜杠）时，`actionNote` 包含 `POST [无效地址]（未收到响应）`，不含用户信息。
    - 验收：`fetch` 的 `POST /api/claim` 返回 409 时，`actionNote` 包含 `POST /api/claim（409）`；`fetch` 被拒绝时包含 `POST /api/claim（未收到响应）`；XHR 的 `POST /api/claim` 以状态码 500 结束时包含 `POST /api/claim（500）`。
    - 验收：点击发出 6 个 `POST`，其中 2 个的地址与结果相同，`actionNote` 列出前 3 项，并说明「另有 2 项不同的请求未列出」。
 6. 作为 Agent，我不希望在无关情况下看到 `actionNote`。
@@ -85,7 +93,7 @@
 ## 非功能要求
 
 - 不新增公开 API、配置项或导出类型；`announcements`、`announcementsMore` 与 `actionNote` 与 `waitResult` 一样，是结果 JSON 的可选字段。
-- `announcements` 最多 3 条，每条合并空白后最多 80 个字符（按 Unicode 码点计）；`actionNote` 最多列出 3 项，方法、地址与结果都相同的请求合并为一项，地址经 `displayUrl` 去掉查询串、hash 与用户信息。
+- `announcements` 最多 3 条，每条合并空白后最多 80 个字符（按 Unicode 码点计）；`actionNote` 最多列出 3 项，方法、地址与结果都相同的请求合并为一项，地址经 `displayUrl` 去掉查询串、hash 与用户信息，无法解析的地址显示为 `[无效地址]`。
 - 不改变动作的等待时长。
 
 ## 完成定义

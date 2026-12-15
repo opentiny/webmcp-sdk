@@ -170,6 +170,145 @@ describe('动作结果的 announcements', () => {
     expect(state.announcements).toEqual(['已删除'])
   })
 
+  it('复现：常驻提示区域显示提示后被隐藏，隐藏期间文字改变；步骤 click；期望报告显示过的提示', async () => {
+    document.body.innerHTML = '<button>保存</button><div role="status"></div>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      const status = document.querySelector<HTMLElement>('[role="status"]')!
+      status.textContent = '保存成功'
+      setTimeout(() => (status.hidden = true), 20)
+      setTimeout(() => (status.textContent = '已关闭'), 40)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['保存成功'])
+  })
+
+  it('复现：同一任务内插入提示又立即移除；步骤 click；期望不报告从未渲染的提示', async () => {
+    document.body.innerHTML = '<button>保存</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.body.insertAdjacentHTML('beforeend', '<div role="status">保存成功</div>')
+      document.querySelector('[role="status"]')!.remove()
+    })
+    const run = captureTool()
+    const index = await refOf(run, '保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toBeUndefined()
+  })
+
+  it.each([
+    ['追加文本节点', (region: HTMLElement) => region.append('已同步')],
+    ['修改原有的文本节点', (region: HTMLElement) => ((region.firstChild as Text).data = '已同步')]
+  ])('复现：非 atomic 区域直接%s；步骤 click；期望只报告新的文字，不带区域原有的文字', async (_, change) => {
+    document.body.innerHTML =
+      '<button>同步</button><section aria-live="polite">待同步<span>（共 3 项）</span></section>'
+    document.querySelector('button')!.addEventListener('click', () => change(document.querySelector('section')!))
+    const run = captureTool()
+    const index = await refOf(run, '同步')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['已同步'])
+  })
+
+  it('复现：新插入的空弹窗随后才填入文字，返回前已被移除；步骤 click；期望报告填入的文字', async () => {
+    document.body.innerHTML = '<button>保存</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.body.insertAdjacentHTML('beforeend', '<div role="dialog"></div>')
+      const dialog = document.querySelector('[role="dialog"]')!
+      setTimeout(() => (dialog.textContent = '保存成功'), 20)
+      setTimeout(() => dialog.remove(), 40)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['保存成功'])
+  })
+
+  it('非 atomic 区域里新插入的提示，其后代文字随后改变时报告整条提示的新文字', async () => {
+    document.body.innerHTML = '<button>保存</button><section aria-live="polite"></section>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.querySelector('section')!.insertAdjacentHTML('beforeend', '<div>保存<span>中</span></div>')
+      setTimeout(() => (document.querySelector('section span')!.textContent = '成功'), 20)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['保存成功'])
+  })
+
+  it('复现：提示只移除了部分子节点，之后提示的 style 又有变化；步骤 click；期望报告移除前显示的完整文字', async () => {
+    document.body.innerHTML = '<button>提交</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.body.insertAdjacentHTML('beforeend', '<div role="status">订单状态：<b>已提交</b></div>')
+      const status = document.querySelector<HTMLElement>('[role="status"]')!
+      setTimeout(() => status.querySelector('b')!.remove(), 20)
+      setTimeout(() => (status.style.transform = 'translateY(1px)'), 40)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '提交')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['订单状态：已提交'])
+  })
+
+  it.each([
+    [
+      '之后新增了可见文字',
+      (status: HTMLElement) => {
+        status.querySelector('b')!.remove()
+        setTimeout(() => (status.querySelector('span')!.textContent = '已完成'), 20)
+      },
+      '已完成'
+    ],
+    [
+      '同时显示了隐藏的后代',
+      (status: HTMLElement) => {
+        status.querySelector('b')!.remove()
+        status.querySelector('i')!.hidden = false
+      },
+      '处理中，请稍候'
+    ]
+  ])('提示移除部分子节点后%s时，报告新的文字', async (_, change, expected) => {
+    document.body.innerHTML = '<button>提交</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div role="status"><span>处理中</span><b>…</b><i hidden>，请稍候</i></div>'
+      )
+      const status = document.querySelector<HTMLElement>('[role="status"]')!
+      setTimeout(() => change(status), 20)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '提交')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual([expected])
+  })
+
+  it('非 atomic 区域插入注释节点时不报告', async () => {
+    document.body.innerHTML = '<button>刷新</button><section aria-live="polite">已是最新</section>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.querySelector('section')!.append(document.createComment('v-if'))
+    })
+    const run = captureTool()
+    const index = await refOf(run, '刷新')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toBeUndefined()
+  })
+
   it('已有 live region 的文字更新时，报告更新后的文本', async () => {
     document.body.innerHTML = '<button>提交</button><p aria-live="polite">待提交</p>'
     document.querySelector('button')!.addEventListener('click', () => {
@@ -384,20 +523,6 @@ describe('动作结果的 announcements', () => {
 
     expect(state.announcements).toEqual(['请输入验证码'])
   })
-
-  it('复现：提示插入后其中的输入框才设为 one-time-code；步骤 click；期望不报告插入时记下的输入框文本', async () => {
-    document.body.innerHTML = '<button>发送验证码</button>'
-    document.querySelector('button')!.addEventListener('click', () => {
-      document.body.insertAdjacentHTML('beforeend', '<div role="status"><textarea>839201</textarea></div>')
-      setTimeout(() => document.querySelector('textarea')!.setAttribute('autocomplete', 'one-time-code'), 20)
-    })
-    const run = captureTool()
-    const index = await refOf(run, '发送验证码')
-
-    const state = await run({ action: 'click', index })
-
-    expect(state.announcements).toBeUndefined()
-  })
 })
 
 describe('动作结果的 actionNote', () => {
@@ -440,6 +565,24 @@ describe('动作结果的 actionNote', () => {
 
     expect(state.actionNote).toContain(`POST /api/claim${expected}`)
   })
+
+  it.each(['https://user:secret@bad host/x', ' https://user:secret@bad host/x', 'https:///user:secret@bad host/x'])(
+    '复现：POST 到无法解析且带用户信息的地址 %j 被拒绝；步骤 click；期望 actionNote 不含用户信息',
+    async (url) => {
+      fetchResponse = async () => Promise.reject(new TypeError('Failed to fetch'))
+      document.body.innerHTML = '<button>提交</button>'
+      document.querySelector('button')!.addEventListener('click', () => {
+        window.fetch(url, { method: 'POST' }).catch(() => {})
+      })
+      const run = captureTool()
+      const index = await refOf(run, '提交')
+
+      const state = await run({ action: 'click', index })
+
+      expect(state.actionNote).toContain('POST [无效地址]（未收到响应）')
+      expect(state.actionNote).not.toContain('secret')
+    }
+  )
 
   it('超过 3 项时说明另有几项不同的请求未列出，相同方法、地址与结果的请求合并为一项', async () => {
     document.body.innerHTML = '<button>批量提交</button>'
@@ -524,7 +667,7 @@ describe('actionNote 的触发条件', () => {
     document.querySelector('button')!.addEventListener('click', async () => {
       await window.fetch('api/claim', { method: 'POST' })
       document.body.insertAdjacentHTML('beforeend', '<div role="status">领取成功</div>')
-      document.querySelector('[role="status"]')!.remove()
+      setTimeout(() => document.querySelector('[role="status"]')!.remove(), 20)
     })
     const run = captureTool()
     const index = await refOf(run, '操作')

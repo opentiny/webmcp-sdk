@@ -8,15 +8,8 @@ const DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]'
 const INSERTED_SELECTOR = `${LIVE_REGION_SELECTOR}, ${DIALOG_SELECTOR}`
 const MAX_ANNOUNCEMENTS = 3
 const MAX_TEXT_LENGTH = 80
-// 这些属性变化可能让已记下但不可见的候选显示出来
+// 这些属性变化可能改变候选或其后代的可见性
 const VISIBILITY_ATTRIBUTES = ['hidden', 'aria-hidden', 'style', 'class']
-
-interface Observed {
-  text: string
-  visible: boolean
-  /** 读取文本时跳过了敏感控件 */
-  redacted: boolean
-}
 
 function isHidden(el: Element): boolean {
   if (el.closest('[hidden], [aria-hidden="true"]')) return true
@@ -33,28 +26,43 @@ function isSelfHidden(el: Element): boolean {
   return style.display === 'none' || style.visibility === 'hidden'
 }
 
-// 根节点自身隐藏时仍取文本：组件常先隐藏插入再显示，节点在 collect() 前被移除时要用插入时记下的文本
-function textOf(el: Element): { text: string; redacted: boolean } {
-  if (isSensitiveField(el) || isInsideSensitiveControl(el)) return { text: '', redacted: true }
+// 候选：提示元素，或非 atomic 区域的直接文本子节点
+type Candidate = Element | Text
+
+function isCandidateNode(node: Node): node is Candidate {
+  return node instanceof Element || node instanceof Text
+}
+
+interface Entry {
+  /** 最近一次可见时读到的非空文本，尚未可见时为空串 */
+  shown: string
+  /** 只因移除子节点而变成的文字，采样到它时不覆盖 shown */
+  baseline?: string
+}
+
+// 文本节点的可见性取其父元素
+function isShown(node: Candidate): boolean {
+  const el = node instanceof Element ? node : node.parentElement
+  return node.isConnected && !!el && !isHidden(el)
+}
+
+// 跳过当时的敏感控件；控件在读取之后才变成敏感字段时，已读到的文本照常保留
+function textOf(node: Candidate): string {
+  const el = node instanceof Element ? node : node.parentElement
+  if (!el || isSensitiveField(el) || isInsideSensitiveControl(el)) return ''
+  if (node instanceof Text && isNonContentElement(el)) return ''
   let raw = ''
-  let redacted = false
   const walk = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
       raw += node.textContent ?? ''
       return
     }
     if (!(node instanceof Element)) return
-    if (node !== el) {
-      if (isSensitiveField(node)) {
-        redacted = true
-        return
-      }
-      if (isNonContentElement(node) || isSelfHidden(node)) return
-    }
+    if (node !== el && (isNonContentElement(node) || isSensitiveField(node) || isSelfHidden(node))) return
     node.childNodes.forEach(walk)
   }
-  walk(el)
-  return { text: raw.replace(/\s+/g, ' ').trim(), redacted }
+  walk(node)
+  return raw.replace(/\s+/g, ' ').trim()
 }
 
 // 按码点计数，截断时不拆开代理对
@@ -71,19 +79,6 @@ function isAtomic(region: Element): boolean {
   return role === 'alert' || role === 'status'
 }
 
-function observe(el: Element): Observed {
-  return { ...textOf(el), visible: !isHidden(el) }
-}
-
-/**
- * 候选重新读取后的记录。文字被清空（如文本节点的 data 改为空）时保留之前记下的文本；
- * 当前读取跳过了敏感控件时不保留，之前的文本可能来自后来才变成敏感字段的控件
- */
-function update(seen: Observed | undefined, now: Observed): Observed {
-  if (now.text || now.redacted || !seen) return now
-  return { ...seen, visible: seen.visible || now.visible }
-}
-
 export interface CollectedAnnouncements {
   /** 最多 MAX_ANNOUNCEMENTS 条 */
   texts: string[]
@@ -93,37 +88,74 @@ export interface CollectedAnnouncements {
 
 /**
  * 在动作窗口内观察提示节点，collect() 停止观察并返回提示文本。
- * 仍在文档中的节点重新读取，覆盖插入后才填充文本或才显示的组件；节点已被移除或文字已被清空时使用之前记下的文本
+ * 每个候选保存最近一次可见时读到的非空文本：之后被隐藏、清空或移除都不改写它；
+ * 只因移除子节点而缩短的文字也不改写它
  */
 export function observeAnnouncements(): { collect(): CollectedAnnouncements } {
   // Map 保持候选的发现顺序
-  const candidates = new Map<Element, Observed>()
-  const note = (el: Element) => candidates.set(el, update(candidates.get(el), observe(el)))
-  // 与屏幕阅读器一致：atomic 区域记录整个区域，否则只记录变化所在的元素，区域里原有的旧提示不计入
-  const noteChange = (changed: Node) => {
-    const el = changed instanceof Element ? changed : changed.parentElement
-    const region = el?.closest(LIVE_REGION_SELECTOR)
-    if (region) note(isAtomic(region) ? region : el!)
+  const candidates = new Map<Candidate, Entry>()
+  const sample = (node: Candidate) => {
+    const entry = candidates.get(node)!
+    // 同一任务内插入又移除的节点在回调时已断开，不计入
+    if (!isShown(node)) return
+    const text = textOf(node)
+    if (text && text !== entry.baseline) entry.shown = text
   }
 
   const handle = (records: MutationRecord[]) => {
+    // 本批要采样的候选（每个只采样一次）：变化所在的候选、有可见新增或文字变化的候选、受属性变化影响的候选
+    const pending = new Set<Candidate>()
+    const visiblyChanged = new Set<Candidate>()
+    const attributed = new Set<Candidate>()
+    // 有子节点被移除的候选
+    const removed = new Set<Candidate>()
+    const note = (node: Candidate) => {
+      if (!candidates.has(node)) candidates.set(node, { shown: '' })
+      pending.add(node)
+    }
+    const registeredAncestors = (from: Node, out: Set<Candidate>) => {
+      for (let p: Node | null = from; p; p = p.parentNode) if (candidates.has(p as Candidate)) out.add(p as Candidate)
+    }
+    // 与屏幕阅读器一致：atomic 区域记录整个区域，否则只记录变化所在的元素，区域里原有的旧提示不计入。
+    // 文本节点记录其父元素；父元素就是非 atomic 区域时只记录该文本节点，不带上区域原有的文字。
+    // 可见的变化还会让已登记的祖先候选（如新插入的弹窗、非 atomic 区域里新插入的提示）重新采样
+    const noteChange = (node: Candidate, visible: boolean) => {
+      const el = node instanceof Element ? node : node.parentElement
+      const region = el?.closest(LIVE_REGION_SELECTOR)
+      const target = region && (isAtomic(region) ? region : el === region && node instanceof Text ? node : el!)
+      if (target) note(target)
+      if (!visible) return
+      if (target) visiblyChanged.add(target)
+      registeredAncestors(node, visiblyChanged)
+    }
+
     for (const record of records) {
       if (record.type === 'attributes') {
-        // 候选插入时隐藏、之后显示：记下显示时的状态，候选在 collect() 前被移除时仍可报告
-        for (const [el, seen] of candidates) if (!seen.visible && record.target.contains(el)) note(el)
+        // 候选自身或祖先的属性可能改变候选的可见性，后代的属性可能改变候选的可见文本
+        const target = record.target
+        for (const node of candidates.keys()) if (target.contains(node) || node.contains(target)) attributed.add(node)
         continue
       }
       if (record.type === 'characterData') {
-        noteChange(record.target)
+        if (record.target instanceof Text) noteChange(record.target, isShown(record.target))
         continue
       }
+      if (Array.from(record.removedNodes).some(isCandidateNode)) registeredAncestors(record.target, removed)
       for (const node of Array.from(record.addedNodes)) {
-        noteChange(node)
+        if (!isCandidateNode(node)) continue
+        noteChange(node, isShown(node) && textOf(node) !== '')
         if (!(node instanceof Element)) continue
         if (node.matches(INSERTED_SELECTOR)) note(node)
         node.querySelectorAll(INSERTED_SELECTOR).forEach(note)
       }
     }
+    // 只因移除子节点造成的文字变化不更新记录（aria-relevant 默认不含 removals）：记下移除后的文字，
+    // 之后采样到相同文字时不覆盖。同一批内另有可见变化或属性变化的候选不记，变化归于后者
+    for (const node of removed) {
+      if (!visiblyChanged.has(node) && !attributed.has(node)) candidates.get(node)!.baseline = textOf(node)
+    }
+    for (const node of visiblyChanged) delete candidates.get(node)!.baseline
+    new Set([...pending, ...visiblyChanged, ...attributed]).forEach(sample)
   }
   const observer = new MutationObserver(handle)
   observer.observe(document, {
@@ -138,19 +170,19 @@ export function observeAnnouncements(): { collect(): CollectedAnnouncements } {
       // 尚未交给回调的记录
       handle(observer.takeRecords())
       observer.disconnect()
-      const visible: Array<[Element, string]> = []
-      for (const [el, seen] of candidates) {
-        const now = el.isConnected ? update(seen, observe(el)) : seen
-        if (now.text && (seen.visible || now.visible)) visible.push([el, now.text])
-      }
-      const visibleTexts = new Map(visible)
+      // 只补读从未可见过的候选（结束时才可见，或经样式表变为可见），不改写已记下的文本
+      for (const [node, entry] of candidates) if (!entry.shown) sample(node)
+      const shown = [...candidates]
+        .filter(([, entry]) => entry.shown)
+        .map(([node, entry]) => [node, entry.shown] as const)
+      const shownTexts = new Map<Candidate, string>(shown)
       // 外层提示的文本已包含内层提示时不再单列内层；外层文本是之后才写入的其他内容时，内层显示过的提示仍保留
-      const nested = (el: Element, text: string) => {
-        for (let p = el.parentElement; p; p = p.parentElement) if (visibleTexts.get(p)?.includes(text)) return true
+      const nested = (node: Candidate, text: string) => {
+        for (let p = node.parentElement; p; p = p.parentElement) if (shownTexts.get(p)?.includes(text)) return true
         return false
       }
       const texts = new Set<string>()
-      for (const [el, text] of visible) if (!nested(el, text)) texts.add(text)
+      for (const [node, text] of shown) if (!nested(node, text)) texts.add(text)
       // 按完整文本去重后再截断：截断后相同的不同提示仍分别计数
       const all = [...texts]
       return { texts: all.slice(0, MAX_ANNOUNCEMENTS).map(truncate), more: Math.max(0, all.length - MAX_ANNOUNCEMENTS) }
