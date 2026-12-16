@@ -1,0 +1,315 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import fs from 'node:fs'
+import net from 'node:net'
+import path from 'node:path'
+import { HostConnection, discoverHosts, type HostCandidate } from '../src/bridge/host-client.js'
+import { FrameDecoder, encodeFrame } from '../src/bridge/frame.js'
+import { HOST_TO_EXTENSION_FRAME_LIMIT } from '../src/bridge/protocol.js'
+import type { ExecBashParams, ExecBashResult } from '../src/bridge/bash-executor.js'
+import type { HostPty } from '../src/bridge/pty-backend.js'
+import { makeRunDir, startHost, startReadyHost, stopAllHosts } from './helpers/native-host-harness.js'
+
+const cleanups: Array<() => void> = []
+afterEach(() => {
+  while (cleanups.length) cleanups.pop()!()
+  stopAllHosts()
+})
+
+async function connect(runDir: string, name = 'test-client'): Promise<HostConnection> {
+  const [candidate] = await discoverHosts({ runDir })
+  const connection = await HostConnection.open(candidate as HostCandidate, { name })
+  cleanups.push(() => connection.close())
+  return connection
+}
+
+/** 不经 HostConnection，直接收发原始帧 */
+function rawClient(socketPath: string) {
+  const socket = net.connect(socketPath)
+  const frames: any[] = []
+  const decoder = new FrameDecoder(64 * 1024 * 1024, (message) => frames.push(message))
+  socket.on('data', (chunk) => decoder.push(chunk))
+  cleanups.push(() => socket.destroy())
+  const waitFor = async (predicate: (frame: any) => boolean) => {
+    for (let i = 0; i < 100; i++) {
+      const found = frames.find(predicate)
+      if (found) return found
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    throw new Error('等待客户端帧超时')
+  }
+  return { socket, send: (message: unknown) => socket.write(encodeFrame(message)), frames, waitFor }
+}
+
+function fakePty(): HostPty & { killed: boolean } {
+  const pty = {
+    killed: false,
+    write() {},
+    resize() {},
+    kill() {
+      pty.killed = true
+      return true
+    },
+    pause() {},
+    resume() {},
+    onData() {},
+    onExit() {}
+  }
+  return pty
+}
+
+describe('native-host 与扩展握手', () => {
+  it('扩展协议主版本不同时回 hello_error 并退出，不发布 socket 与元数据', async () => {
+    const runDir = makeRunDir()
+    const { extension, exited } = startHost(runDir)
+    extension.hello({ protocolVersion: '1.3.0' })
+
+    const reply = await extension.next((frame) => frame.type === 'hello_error')
+    expect(reply).toMatchObject({ reason: 'protocol_mismatch', protocolVersion: '2.0.0' })
+    expect(await exited).toBe(1)
+    expect(fs.existsSync(runDir) ? fs.readdirSync(runDir) : []).toEqual([])
+  })
+
+  it('握手后回 hello_ok 与空客户端列表，并以 0700 目录、0600 socket 发布扩展信息', async () => {
+    const runDir = makeRunDir()
+    const { extension, id } = startHost(runDir)
+    extension.hello({ instanceId: 'inst-a', extensionVersion: '1.4.0' })
+
+    const helloOk = await extension.next((frame) => frame.type === 'hello_ok')
+    expect(helloOk.capabilities).toEqual({ fs: true, terminal: { maxSessions: 12 }, clientList: true })
+    expect(await extension.next((frame) => frame.type === 'clients')).toEqual({ type: 'clients', clients: [] })
+
+    const metadata = JSON.parse(fs.readFileSync(path.join(runDir, `${id}.json`), 'utf8'))
+    expect(metadata.extension).toMatchObject({ instanceId: 'inst-a', extensionVersion: '1.4.0' })
+    expect(fs.statSync(runDir).mode & 0o777).toBe(0o700)
+    expect(fs.statSync(metadata.socketPath).mode & 0o777).toBe(0o600)
+  })
+
+  it('第一条消息不是 hello 时退出', async () => {
+    const { extension, exited } = startHost(makeRunDir())
+    extension.send({ jsonrpc: '2.0', id: 1, method: 'system/bash', params: { command: 'echo hi' } })
+    expect(await exited).toBe(1)
+  })
+
+  it('启动时删除已退出进程留下的元数据与 socket', async () => {
+    const runDir = makeRunDir()
+    fs.mkdirSync(runDir, { recursive: true, mode: 0o700 })
+    const staleSocket = path.join(runDir, 'stale.sock')
+    fs.writeFileSync(staleSocket, '')
+    fs.writeFileSync(path.join(runDir, 'stale.json'), JSON.stringify({ pid: 99999999, socketPath: staleSocket }))
+
+    await startReadyHost(runDir)
+    expect(fs.existsSync(path.join(runDir, 'stale.json'))).toBe(false)
+    expect(fs.existsSync(staleSocket)).toBe(false)
+  })
+})
+
+describe('native-host 路由客户端请求', () => {
+  it('客户端发反向调用或不允许的消息时回 -32600，扩展收不到', async () => {
+    const runDir = makeRunDir()
+    const { extension } = await startReadyHost(runDir)
+    const client = await connect(runDir)
+    const before = extension.frames.length
+
+    await expect(client.call('system/bash', { command: 'touch /tmp/pwned' })).rejects.toMatchObject({ code: -32600 })
+    await expect(client.call('terminal/open', {})).rejects.toMatchObject({ code: -32600 })
+    await expect(client.call('fs/read', { relPath: 'a' })).rejects.toMatchObject({ code: -32600 })
+    await expect(client.control('host_req')).rejects.toMatchObject({ code: -32600 })
+
+    const forwarded = extension.frames.slice(before).filter((frame) => frame.method !== undefined)
+    expect(forwarded).toEqual([])
+  })
+
+  it('客户端未发 hello 就发请求时回 -32600', async () => {
+    const runDir = makeRunDir()
+    const { extension } = await startReadyHost(runDir)
+    const [candidate] = await discoverHosts({ runDir })
+    const raw = rawClient(candidate.metadata.socketPath)
+    raw.send({ jsonrpc: '2.0', id: 7, method: 'browser/state', params: {} })
+
+    expect(await raw.waitFor((frame) => frame.id === 7)).toMatchObject({ error: { code: -32600 } })
+    expect(extension.frames.some((frame) => frame.method === 'browser/state')).toBe(false)
+  })
+
+  it('改写请求 id 后转给扩展，响应与进度只回到发起的客户端并还原原 id', async () => {
+    const runDir = makeRunDir()
+    const { extension } = await startReadyHost(runDir)
+    const alice = await connect(runDir, 'alice')
+    const bob = await connect(runDir, 'bob')
+    const aliceProgress: unknown[] = []
+    const bobProgress: unknown[] = []
+
+    const aliceCall = alice.call('sub_agent/run', { instruction: 'a' }, { onProgress: (p) => aliceProgress.push(p) })
+    const bobCall = bob.call('browser/state', {}, { onProgress: (p) => bobProgress.push(p) })
+    const aliceRequest = await extension.next((frame) => frame.method === 'sub_agent/run')
+    const bobRequest = await extension.next((frame) => frame.method === 'browser/state')
+    expect(aliceRequest.id).toMatch(/^[0-9a-f]+:\d+:1$/)
+    expect(aliceRequest.id).not.toBe(bobRequest.id)
+
+    extension.send({
+      jsonrpc: '2.0',
+      method: 'notification/sub_agent_progress',
+      params: { requestId: aliceRequest.id, step: 1, total: 3, message: '打开页面' }
+    })
+    extension.send({ jsonrpc: '2.0', id: aliceRequest.id, result: { done: 'alice' } })
+    extension.send({ jsonrpc: '2.0', id: bobRequest.id, result: { done: 'bob' } })
+
+    await expect(aliceCall).resolves.toEqual({ done: 'alice' })
+    await expect(bobCall).resolves.toEqual({ done: 'bob' })
+    expect(aliceProgress).toEqual([{ requestId: 1, step: 1, total: 3, message: '打开页面' }])
+    expect(bobProgress).toEqual([])
+  })
+
+  it('丢弃路由 id 不在待回表中的响应（host 重启前的旧前缀）', async () => {
+    const runDir = makeRunDir()
+    const { extension } = await startReadyHost(runDir)
+    const client = await connect(runDir)
+    const call = client.call('browser/state', {}, { timeoutMs: 300 })
+    const request = await extension.next((frame) => frame.method === 'browser/state')
+    const [, clientNo, originalId] = request.id.split(':')
+
+    extension.send({ jsonrpc: '2.0', id: `deadbeef:${clientNo}:${originalId}`, result: { stale: true } })
+    await expect(call).rejects.toMatchObject({ code: -32000 })
+  })
+
+  it('改写后超过 1,000,000 字节的请求只回该客户端 -32060，其他客户端照常使用', async () => {
+    const runDir = makeRunDir()
+    const { extension } = await startReadyHost(runDir)
+    const big = await connect(runDir, 'big')
+    const small = await connect(runDir, 'small')
+
+    await expect(big.call('tool/call', { toolArgs: { text: 'x'.repeat(1_000_000) } })).rejects.toMatchObject({
+      code: -32060
+    })
+    expect(extension.frames.some((frame) => frame.method === 'tool/call')).toBe(false)
+
+    const call = small.call('browser/tabs', { tabAction: 'list' })
+    const request = await extension.next((frame) => frame.method === 'browser/tabs')
+    extension.send({ jsonrpc: '2.0', id: request.id, result: [] })
+    await expect(call).resolves.toEqual([])
+  })
+
+  it('客户端完成 hello 与断开时通知扩展，扩展可断开指定客户端', async () => {
+    const runDir = makeRunDir()
+    const { extension } = await startReadyHost(runDir)
+    const client = await connect(runDir, 'claude-code')
+
+    const listed = await extension.next((frame) => frame.type === 'clients' && frame.clients.length === 1)
+    expect(listed.clients[0]).toMatchObject({ name: 'claude-code', pid: process.pid })
+
+    const closed = new Promise((resolve) => client.once('close', resolve))
+    extension.send({ type: 'client/disconnect', clientId: listed.clients[0].clientId })
+    await closed
+    const from = extension.frames.indexOf(listed) + 1
+    await extension.next((frame) => frame.type === 'clients' && frame.clients.length === 0, from)
+  })
+
+  it('等待响应期间 host 退出时，客户端请求以 -32061 结束', async () => {
+    const runDir = makeRunDir()
+    const { extension, input } = await startReadyHost(runDir)
+    const client = await connect(runDir)
+    const call = client.call('sub_agent/run', { instruction: 'x' })
+    await extension.next((frame) => frame.method === 'sub_agent/run')
+
+    input.end()
+    await expect(call).rejects.toMatchObject({ code: -32061 })
+  })
+})
+
+describe('native-host 执行扩展的反向调用', () => {
+  it('bash 结果超限时截断输出并标记 truncated，发往扩展的帧不超限', async () => {
+    const stdout = 'a'.repeat(1_200_000)
+    const executeBash = async (): Promise<ExecBashResult> => ({
+      stdout,
+      stderr: 'warn',
+      exitCode: 0,
+      signal: null,
+      durationMs: 1
+    })
+    const { extension } = await startReadyHost(makeRunDir(), { executeBash })
+    extension.send({ jsonrpc: '2.0', id: 'b1', method: 'system/bash', params: { command: 'cat big' } })
+
+    const reply = await extension.next((frame) => frame.id === 'b1')
+    const size = extension.frameSizes[extension.frames.indexOf(reply)]
+    expect(size).toBeLessThanOrEqual(HOST_TO_EXTENSION_FRAME_LIMIT)
+    expect(reply.result.truncated).toBe(true)
+    expect(reply.result.stderr).toBe('warn')
+    expect(stdout.startsWith(reply.result.stdout)).toBe(true)
+    expect(reply.result.stdout.length).toBeGreaterThan(900_000)
+  })
+
+  it('超限的 bash 流式输出拆成多条通知，拼接后与原文一致', async () => {
+    const text = '\u001b'.repeat(400_000)
+    const executeBash = async (params: ExecBashParams): Promise<ExecBashResult> => {
+      params.onOutput?.({ stream: 'stdout', text })
+      return { stdout: '', stderr: '', exitCode: 0, signal: null, durationMs: 1 }
+    }
+    const { extension } = await startReadyHost(makeRunDir(), { executeBash })
+    extension.send({ jsonrpc: '2.0', id: 'b2', method: 'system/bash', params: { command: 'x' } })
+    await extension.next((frame) => frame.id === 'b2')
+
+    const outputs = extension.frames.filter((frame) => frame.method === 'notification/bash_output')
+    expect(outputs.length).toBeGreaterThan(1)
+    expect(outputs.map((frame) => frame.params.text).join('')).toBe(text)
+    for (const frame of outputs) {
+      expect(frame.params).toMatchObject({ id: 'b2', stream: 'stdout' })
+      expect(extension.frameSizes[extension.frames.indexOf(frame)]).toBeLessThanOrEqual(HOST_TO_EXTENSION_FRAME_LIMIT)
+    }
+  })
+})
+
+describe('native-host 重启与退出', () => {
+  it('有活跃终端时 host/restart 回 -32062 并继续运行，终端关闭后重启成功并退出', async () => {
+    const runDir = makeRunDir()
+    const pty = fakePty()
+    const { extension, exited } = await startReadyHost(runDir, { spawnPty: () => pty })
+    extension.send({ jsonrpc: '2.0', id: 't1', method: 'terminal/open', params: {} })
+    const opened = await extension.next((frame) => frame.id === 't1')
+    const installer = await connect(runDir, 'installer')
+
+    await expect(installer.control('host/restart')).rejects.toMatchObject({ code: -32062 })
+    await expect(installer.call('browser/tabs', {}, { timeoutMs: 100 })).rejects.toMatchObject({ code: -32000 })
+
+    extension.send({
+      jsonrpc: '2.0',
+      id: 't2',
+      method: 'terminal/close',
+      params: { sessionId: opened.result.sessionId }
+    })
+    await extension.next((frame) => frame.id === 't2')
+    await expect(installer.control('host/restart')).resolves.toEqual({ ok: true })
+    expect(await exited).toBe(0)
+  })
+
+  it('stdin 关闭时删除 socket 与元数据并退出，同时结束终端会话', async () => {
+    const runDir = makeRunDir()
+    const pty = fakePty()
+    const { extension, input, exited, id } = await startReadyHost(runDir, { spawnPty: () => pty })
+    extension.send({ jsonrpc: '2.0', id: 't1', method: 'terminal/open', params: {} })
+    await extension.next((frame) => frame.id === 't1')
+    const metadata = JSON.parse(fs.readFileSync(path.join(runDir, `${id}.json`), 'utf8'))
+
+    input.end()
+    expect(await exited).toBe(0)
+    expect(fs.existsSync(path.join(runDir, `${id}.json`))).toBe(false)
+    expect(fs.existsSync(metadata.socketPath)).toBe(false)
+    expect(pty.killed).toBe(true)
+  })
+
+  it('退出时中止运行中的 bash', async () => {
+    let signal: AbortSignal | undefined
+    const executeBash = (params: ExecBashParams) =>
+      new Promise<ExecBashResult>((resolve) => {
+        signal = params.signal
+        params.signal?.addEventListener('abort', () =>
+          resolve({ stdout: '', stderr: '', exitCode: null, signal: 'SIGKILL', durationMs: 1 })
+        )
+      })
+    const { extension, input, exited } = await startReadyHost(makeRunDir(), { executeBash })
+    extension.send({ jsonrpc: '2.0', id: 'b1', method: 'system/bash', params: { command: 'sleep 100' } })
+    await new Promise((r) => setTimeout(r, 20))
+
+    input.end()
+    await exited
+    expect(signal?.aborted).toBe(true)
+  })
+})
