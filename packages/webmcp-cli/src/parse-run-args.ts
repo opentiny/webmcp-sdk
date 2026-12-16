@@ -192,3 +192,20 @@ export function prepareRunArgsJson(args: string[], fileContent: string | undefin
   const expanded = expandFileRefs(raw, baseDir)
   return parseArgsJson(expanded)
 }
+
+/** 拆分 WXT 模式 `run` 的参数：`--tab <id>` 可出现在任意位置，其余按位置取工具名与 JSON */
+export function parseWxtRunArgs(args: string[]): { toolName?: string; argsJson?: string; tabId?: number } {
+  const positional: string[] = []
+  let tabId: number | undefined
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--tab') {
+      const value = args[++i]
+      if (!value || !/^\d+$/.test(value)) throw new Error('--tab 需要数字 Tab ID，例如 --tab 1024')
+      tabId = Number(value)
+    } else if (!args[i].startsWith('-')) {
+      positional.push(args[i])
+    }
+  }
+  const [toolName, argsJson] = positional
+  return { toolName, argsJson, ...(tabId === undefined ? {} : { tabId }) }
+}
