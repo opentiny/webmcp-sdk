@@ -81,25 +81,41 @@ function isSocketTrusted(runDir: string, socketPath: string): boolean {
   }
 }
 
-function probeSocket(socketPath: string): Promise<boolean> {
+type ProbeResult = 'ok' | 'denied' | 'unreachable'
+
+function probeSocket(socketPath: string): Promise<ProbeResult> {
   return new Promise((resolve) => {
     const socket = net.connect(socketPath)
-    const done = (ok: boolean) => {
+    const done = (result: ProbeResult) => {
       clearTimeout(timer)
       socket.destroy()
-      resolve(ok)
+      resolve(result)
     }
-    const timer = setTimeout(() => done(false), PROBE_TIMEOUT_MS)
-    socket.once('connect', () => done(true))
-    socket.once('error', () => done(false))
+    const timer = setTimeout(() => done('unreachable'), PROBE_TIMEOUT_MS)
+    socket.once('connect', () => done('ok'))
+    socket.once('error', (err: NodeJS.ErrnoException) =>
+      done(err.code === 'EPERM' || err.code === 'EACCES' ? 'denied' : 'unreachable')
+    )
   })
 }
 
-/** 列出已发布元数据、PID 存活、socket 可信且可连通的 host；同一 instanceId 只保留最新启动的 */
+function accessDeniedTip(runDir: string): string {
+  return (
+    `检测到浏览器的本机组件，但当前进程无权连接 ${runDir} 中的 socket，通常是 Agent 的沙箱拦截了 Unix socket。` +
+    `Claude Code：在 sandbox.network.allowUnixSockets 中加入 ${runDir}；` +
+    'Codex：设置 sandbox_workspace_write.network_access = true'
+  )
+}
+
+/**
+ * 列出已发布元数据、PID 存活、socket 可信且可连通的 host；同一 instanceId 只保留最新启动的。
+ * 没有可连通的 host、但有 socket 拒绝当前进程连接时报 -32066
+ */
 export async function discoverHosts(options: { runDir?: string } = {}): Promise<HostCandidate[]> {
   const runDir = options.runDir ?? defaultRunDir()
   if (!checkRunDir(runDir)) return []
   const found: HostCandidate[] = []
+  let denied = false
   for (const name of fs.readdirSync(runDir)) {
     if (!name.endsWith('.json')) continue
     let metadata: HostMetadata
@@ -110,9 +126,14 @@ export async function discoverHosts(options: { runDir?: string } = {}): Promise<
     }
     if (typeof metadata?.socketPath !== 'string' || !isProcessAlive(metadata.pid)) continue
     if (!isSocketTrusted(runDir, metadata.socketPath)) continue
-    if (!(await probeSocket(metadata.socketPath))) continue
+    const probe = await probeSocket(metadata.socketPath)
+    if (probe === 'denied') denied = true
+    if (probe !== 'ok') continue
     metadata.extension ??= {}
     found.push({ metadata })
+  }
+  if (found.length === 0 && denied) {
+    throw new BridgeError(BRIDGE_ERROR_CODE.HOST_ACCESS_DENIED, accessDeniedTip(runDir))
   }
   const newest = new Map<string, HostCandidate>()
   const result: HostCandidate[] = []

@@ -2,7 +2,7 @@
 
 - [x] T1：`protocol.ts`、`frame.ts`、`paths.ts`：协议 `2.0.0`、帧编解码、运行与安装路径
 - [x] T2：`native-host.ts` 与 `test/native-host.test.ts`：握手、客户端路由、反向调用、大小检查、`clients`、`host/restart`、退出清理（AC1–AC8）
-- [x] T3：`host-client.ts` 与 `test/host-client.test.ts`：权限校验、发现与选择、断线报错（AC9–AC11）
+- [x] T3：`host-client.ts` 与 `test/host-client.test.ts`：权限校验、发现与选择、断线报错、socket 拒绝连接时报 `-32066`（AC9–AC11、AC14）
 - [x] T4：`WxtBrowserAdapter` 按需连接并固定实例，MCP server 启动时不连接（AC12，`test/wxt-mcp-server.test.ts`）
 - [x] T5：`install`、`--refresh-env`、`doctor` 与 `test/install.test.ts`（AC13）
 - [x] T6：`bin.ts` 路由；宿主终端改用 `-il`；删除守护进程、Token、`ws` 依赖与对应测试

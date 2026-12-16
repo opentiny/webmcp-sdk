@@ -45,7 +45,9 @@ export const BRIDGE_ERROR_CODE = {
   /** 有多个 host 且未指定目标 */
   BROWSER_AMBIGUOUS: -32064,
   /** 指定的目标或已固定的实例不存在 */
-  BROWSER_NOT_FOUND: -32065
+  BROWSER_NOT_FOUND: -32065,
+  /** 找到了 host，但当前进程无权连接其 socket（通常是 Agent 沙箱拦截了 Unix socket） */
+  HOST_ACCESS_DENIED: -32066
 } as const
 
 export type BridgeErrorCode = (typeof BRIDGE_ERROR_CODE)[keyof typeof BRIDGE_ERROR_CODE]

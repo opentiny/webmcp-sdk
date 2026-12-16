@@ -70,6 +70,16 @@ describe('discoverHosts 发现运行中的 host', () => {
     expect(await discoverHosts({ runDir })).toEqual([])
   })
 
+  it('复现：socket 拒绝当前进程连接（Agent 沙箱拦截时为 EPERM/EACCES）时报 -32066 并写明运行目录，而不是 -32063', async () => {
+    const runDir = makeRunDir()
+    await startReadyHost(runDir)
+    const [found] = await discoverHosts({ runDir })
+    fs.chmodSync(found.metadata.socketPath, 0o400)
+    const error = await discoverHosts({ runDir }).catch((err) => err)
+    expect(error.code).toBe(-32066)
+    expect(error.message).toContain(runDir)
+  })
+
   it('跳过元数据仍在但进程已退出的 host', async () => {
     const runDir = makeRunDir()
     const { id } = await startReadyHost(runDir)

@@ -249,6 +249,8 @@ npx -y @opentiny/webmcp-cli@<版本> --mode wxt install --extension-id <扩展 I
 
 > [!TIP]
 > 命令报 `-32063 浏览器未连接` 时：① 确认浏览器已打开、扩展的 CLI 桥接已开启；② 执行 `webmcp-cli --mode wxt doctor`，检查清单是否登记了当前扩展 ID、包装脚本指向的 node 是否还存在；③ 升级或切换 Node 版本后重新执行安装命令。多个浏览器同时连接时命令报 `-32064` 并列出候选，用 `--browser <品牌或 instanceId>` 指定。
+>
+> 命令报 `-32066` 时，浏览器的本机组件在运行，但当前进程无权连接 `~/.robot-wxt/run/` 中的 socket，通常是 Agent 的沙箱拦截了 Unix socket。Claude Code 开启 Bash 沙箱时，在 `sandbox.network.allowUnixSockets` 中加入该目录的绝对路径（或设置 `allowAllUnixSockets: true`）；Codex 在 `workspace-write` 模式下设置 `sandbox_workspace_write.network_access = true`。
 
 > [!NOTE]
 > Windows 暂不支持 `install`。从旧版本升级时，旧的 WebSocket 守护进程不会自动退出，但已不再使用；`doctor` 会提示其 PID，可手动结束。

@@ -116,6 +116,7 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
 | `-32063` | `BROWSER_NOT_CONNECTED` | 客户端     | 没有可用的 host                                  |
 | `-32064` | `BROWSER_AMBIGUOUS`     | 客户端     | 有多个 host 且未指定目标                         |
 | `-32065` | `BROWSER_NOT_FOUND`     | 客户端     | 指定的目标或会话已固定的实例不存在               |
+| `-32066` | `HOST_ACCESS_DENIED`    | 客户端     | 有运行中的 host，但 socket 拒绝当前进程连接      |
 
 `-32050`～`-32053` 由扩展产生，含义不变。原 `-32051 EXTENSION_NOT_CONNECTED`（守护进程产生）随守护进程删除。
 
@@ -132,6 +133,7 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
 - **连接前校验**（macOS、Linux）：运行目录属主是当前用户、是目录、权限不宽于 0700；socket 在运行目录内、属主是当前用户、是 socket、权限不宽于 0600。否则拒绝连接。
 - **发现与选择**：只认 PID 存活、socket 可连通且已写元数据的 host，按 `instanceId` 去重（保留最新启动的）。目标来自 `--browser <值>` 或环境变量 `WEBMCP_BROWSER`，按 `instanceId`（完整或前缀）或浏览器品牌名（不区分大小写的子串，忽略 `Chromium` 与 GREASE 品牌）匹配：
   - 没有任何 host：`-32063`。
+  - 没有可连通的 host，且至少一个 socket 的连接返回 `EPERM` 或 `EACCES`（Agent 沙箱拦截 Unix socket 时的表现）：`-32066`，错误信息写明运行目录，以及 Claude Code（`sandbox.network.allowUnixSockets`）与 Codex（`sandbox_workspace_write.network_access`）的放行设置。
   - 指定了目标：唯一匹配则使用；没有匹配报 `-32065`，多个匹配报 `-32064`，不改选。
   - 未指定、只有一个 host：使用它；有多个：报 `-32064`，错误信息列出各候选的品牌与 `instanceId`。
 - **断线**：连接断开时所有等待中的请求以 `-32061` 结束，客户端不自动重试。
@@ -175,10 +177,11 @@ webmcp-cli --mode wxt install --refresh-env
 11. 当客户端等待响应期间 host 退出时，请求应该以 `-32061` 结束且不自动重试。
 12. 当浏览器在 MCP server 之后启动时，MCP 初始化应该成功，首次工具调用报 `-32063`，host 出现后的调用成功；固定实例消失后报 `-32065`。
 13. `install` 应该合并已有清单的 `allowed_origins`、不隐式降级，保存的 `PATH` 不含 `/_npx/` 与 `node_modules/.bin` 项。
+14. 当 host 在运行而 socket 拒绝当前进程连接时，客户端应该报 `-32066`（不是 `-32063`），错误信息包含运行目录。
 
 ## 完成定义
 
 - [x] `design.md`、`tasks.md` 已齐
-- [x] AC1–AC13 有对应单元测试（见 `tasks.md`）并通过
+- [x] AC1–AC14 有对应单元测试（见 `tasks.md`）并通过
 - [x] 旧 Spec 与 `README.md`、`docs/` 中的 Token、端口、守护进程描述已更新
 - [x] macOS 端到端验证通过（见 `tasks.md` T8）

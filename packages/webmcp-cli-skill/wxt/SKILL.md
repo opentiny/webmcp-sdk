@@ -46,6 +46,7 @@ CLI 不直接连接扩展，而是经浏览器启动的本机组件通信，不�
 | 错误码 | 含义 | 处理 |
 | --- | --- | --- |
 | `-32063` | 浏览器未连接 | 请用户确认浏览器已打开、扩展的 CLI 桥接已开启；仍失败时执行 `webmcp-cli --mode wxt doctor` 并把输出交给用户，或请用户重新执行安装命令 |
+| `-32066` | 本机组件在运行，但当前进程无权连接（通常是 Agent 沙箱拦截了 Unix socket） | 浏览器和安装都正常，不要让用户检查浏览器或重装。告诉用户需要放行：Claude Code 开启 Bash 沙箱时，在 `sandbox.network.allowUnixSockets` 中加入错误信息里的运行目录（或设置 `allowAllUnixSockets: true`）；Codex 设置 `sandbox_workspace_write.network_access = true`。客户端支持时，也可以请用户批准在沙箱外重新执行该命令 |
 | `-32064` | 多个浏览器同时连接 | 错误信息会列出各浏览器的品牌与 instanceId，询问用户要用哪个，再加 `--browser <品牌或 instanceId>` 重试 |
 | `-32065` | 指定的浏览器不存在 | 请用户打开该浏览器，或改用错误信息里列出的其他浏览器 |
 | `-32061` | 等待结果时连接中断 | 操作可能已经执行。先用 `state` 查看页面，再决定是否重试 |
