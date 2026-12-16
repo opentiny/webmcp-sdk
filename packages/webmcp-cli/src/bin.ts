@@ -442,8 +442,10 @@ async function handleWxtMode(argv: string[]): Promise<void> {
 
   const browserOption = takeOption(argv, '--browser')
   const browser = browserOption.values[0] || process.env.WEBMCP_BROWSER || undefined
-  const command = browserOption.rest[0]
-  const commandArgs = browserOption.rest.slice(1)
+  const sessionOption = takeOption(browserOption.rest, '--session')
+  const sessionFlag = sessionOption.values[0]
+  const command = sessionOption.rest[0]
+  const commandArgs = sessionOption.rest.slice(1)
 
   if (command && ['daemon', 'server', 'stop', 'token'].includes(command)) {
     console.error(
@@ -471,14 +473,20 @@ async function handleWxtMode(argv: string[]): Promise<void> {
 
   if (command === 'doctor') {
     const { runDoctor } = await import('./bridge/install.js')
-    console.log(await runDoctor({ userDataDir: takeOption(commandArgs, '--user-data-dir').values[0] }))
+    const { resolveSession } = await import('./bridge/session.js')
+    console.log(
+      await runDoctor({
+        userDataDir: takeOption(commandArgs, '--user-data-dir').values[0],
+        session: resolveSession({ flag: sessionFlag })
+      })
+    )
     return
   }
 
   if (command === 'mcp') {
     const { startMcpServer } = await import('./mcp/server.js')
     const isAgent = commandArgs.includes('--agent') || commandArgs.includes('--mode=agent')
-    await startMcpServer({ mode: 'wxt', agentMode: isAgent ? 'agent' : 'tools', browser })
+    await startMcpServer({ mode: 'wxt', agentMode: isAgent ? 'agent' : 'tools', browser, session: sessionFlag })
     return
   }
 
@@ -488,7 +496,12 @@ async function handleWxtMode(argv: string[]): Promise<void> {
   }
 
   const { WxtBrowserAdapter } = await import('./adapters/wxt-adapter.js')
-  const adapter = new WxtBrowserAdapter({ target: browser, clientName: 'webmcp-cli' })
+  const { resolveSession } = await import('./bridge/session.js')
+  const adapter = new WxtBrowserAdapter({
+    target: browser,
+    clientName: 'webmcp-cli',
+    session: resolveSession({ flag: sessionFlag })
+  })
   await adapter.ensureConnected()
 
   try {
@@ -562,6 +575,8 @@ webmcp-cli --mode wxt — WXT 桥接模式（经浏览器扩展操作页面，�
 选项：
   --browser <品牌或 instanceId>
                           多个浏览器同时连接时指定目标（也可设置 WEBMCP_BROWSER）
+  --session <标识>        指定外部会话（也可设置 WEBMCP_SESSION）；不指定时取 Agent 客户端
+                          注入的会话 ID，不同会话互相看不到对方打开的 Tab
   --json                  输出 JSON 格式
 
 示例：

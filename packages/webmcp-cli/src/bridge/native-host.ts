@@ -20,6 +20,7 @@ import {
   HOST_TO_EXTENSION_FRAME_LIMIT,
   INBOUND_FRAME_LIMIT,
   PROTOCOL_VERSION,
+  SESSION_PATTERN,
   SUB_AGENT_PROGRESS_EVENT,
   TERMINAL_EVENTS,
   isProtocolCompatible,
@@ -95,6 +96,7 @@ interface HostClient {
   helloDone: boolean
   name?: string
   pid?: number
+  session?: string
 }
 
 interface PendingRoute {
@@ -171,6 +173,8 @@ export class NativeHost {
   private readonly pick: (options: { title?: string; defaultPath?: string }) => Promise<string | null>
   private readonly log: (message: string) => void
   private extension: ExtensionInfo | null = null
+  /** 扩展在 hello 中声明了会话能力；host 据此在客户端的 hello_ok 中声明 session */
+  private extensionSupportsSession = false
   private server: net.Server | null = null
   private socketPath: string | null = null
   private metadataPath: string | null = null
@@ -281,6 +285,7 @@ export class NativeHost {
       this.shutdown(1)
       return
     }
+    this.extensionSupportsSession = message.capabilities?.session === true
     this.extension = {
       extensionVersion: typeof message.extensionVersion === 'string' ? message.extensionVersion : undefined,
       instanceId: typeof message.instanceId === 'string' ? message.instanceId : undefined,
@@ -573,12 +578,14 @@ export class NativeHost {
     }
     client.name = typeof message.name === 'string' && message.name ? message.name.slice(0, 100) : 'unknown'
     client.pid = typeof message.pid === 'number' ? message.pid : undefined
+    client.session =
+      typeof message.session === 'string' && SESSION_PATTERN.test(message.session) ? message.session : undefined
     client.helloDone = true
     this.writeToClient(client, {
       type: 'hello_ok',
       protocolVersion: PROTOCOL_VERSION,
       hostVersion: this.options.hostVersion,
-      capabilities: HOST_CAPABILITIES,
+      capabilities: { ...HOST_CAPABILITIES, session: this.extensionSupportsSession },
       extension: this.extension
     })
     this.broadcastClients()
@@ -586,7 +593,13 @@ export class NativeHost {
 
   private forwardToExtension(client: HostClient, message: Record<string, any>, id: JsonRpcId): void {
     const routeId = `${this.routePrefix}:${client.clientId}:${String(id)}`
-    if (!this.writeToExtension({ ...message, id: routeId })) {
+    // client 由 host 写入，覆盖客户端自带的同名字段
+    const caller = {
+      id: client.clientId,
+      name: client.name ?? 'unknown',
+      ...(client.session ? { session: client.session } : {})
+    }
+    if (!this.writeToExtension({ ...message, id: routeId, client: caller })) {
       this.writeToClient(client, {
         jsonrpc: '2.0',
         id,

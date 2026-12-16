@@ -228,7 +228,7 @@ export class HostConnection extends EventEmitter {
     return this.isClosed
   }
 
-  static open(candidate: HostCandidate, options: { name: string }): Promise<HostConnection> {
+  static open(candidate: HostCandidate, options: { name: string; session?: string }): Promise<HostConnection> {
     return new Promise((resolve, reject) => {
       const socket = net.connect(candidate.metadata.socketPath)
       let connection: HostConnection | null = null
@@ -274,7 +274,13 @@ export class HostConnection extends EventEmitter {
       })
       socket.on('connect', () => {
         socket.write(
-          encodeFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, name: options.name, pid: process.pid })
+          encodeFrame({
+            type: 'hello',
+            protocolVersion: PROTOCOL_VERSION,
+            name: options.name,
+            pid: process.pid,
+            ...(options.session ? { session: options.session } : {})
+          })
         )
       })
     })

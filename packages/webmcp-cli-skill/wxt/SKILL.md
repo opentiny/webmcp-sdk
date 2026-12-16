@@ -51,6 +51,9 @@ CLI 不直接连接扩展，而是经浏览器启动的本机组件通信，不�
 | `-32065` | 指定的浏览器不存在 | 请用户打开该浏览器，或改用错误信息里列出的其他浏览器 |
 | `-32061` | 等待结果时连接中断 | 操作可能已经执行。先用 `state` 查看页面，再决定是否重试 |
 | `-32050` | 侧边栏未打开 | 请用户打开扩展侧边栏 |
+| `-32055` | 本会话还没有可操作的 Tab | 先用 `tabs open <URL>` 打开页面，不要去操作用户自己的 Tab |
+| `-32054` | 指定的 Tab 不属于本会话 | 只能操作本会话用 `tabs open` 打开的 Tab，改用 `tabs open` 返回的 tabId |
+| `-32067` | 指定了 `--session` 或 `WEBMCP_SESSION`，但扩展不支持按会话隔离 | 请用户升级扩展；或去掉该参数，按共享会话继续 |
 
 ---
 
@@ -75,15 +78,18 @@ webmcp-cli --mode wxt agent run --tab 1024 "审批当前页面的加班申请，
 
 ### 1. 状态感知与标签页管理
 
-```bash
-# 查询当前活跃标签页与可用工具
-webmcp-cli --mode wxt state
+外部 Agent 只能看到和操作自己用 `tabs open` 打开的 Tab，看不到用户自己打开的 Tab。`tabs open` 返回 `tabId`，之后的 `state`、`run` 一律带上 `--tab <tabId>`。同一个 Agent 会话里的子代理共用这些 Tab，不带 `--tab` 时请求会落到本会话最近打开或切换到的 Tab，并行操作时容易打到别的子代理的页面。
 
-# 查询指定标签页（注意：WXT 模式下 Tab ID 必须为纯数字）
+不同 Agent 会话互相看不到对方的 Tab。CLI 自动读取 Claude Code、Codex 等客户端提供的会话 ID；需要手动区分时用 `--session <标识>` 或环境变量 `WEBMCP_SESSION`，当前会话可用 `doctor` 查看。
+
+```bash
+# 打开页面，返回 tabId
+webmcp-cli --mode wxt tabs open "https://console.cloud.example.com"
+
+# 查询本会话的 Tab 状态与可用工具（WXT 模式下 Tab ID 为纯数字）
 webmcp-cli --mode wxt state --tab 1024
 
-# 标签页操作
-webmcp-cli --mode wxt tabs open "https://console.cloud.example.com"
+# 标签页操作（只作用于本会话的 Tab）
 webmcp-cli --mode wxt tabs switch 1024
 webmcp-cli --mode wxt tabs close 1024
 webmcp-cli --mode wxt tabs back

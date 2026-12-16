@@ -13,6 +13,7 @@ import {
   selectHost,
   type CallOptions
 } from '../bridge/host-client.js'
+import type { ResolvedSession } from '../bridge/session.js'
 import type { BrowserAdapter, BrowserStateResult, TabsOptions } from './interface.js'
 
 const SUB_AGENT_TIMEOUT_MS = 180_000
@@ -23,12 +24,17 @@ export interface WxtAdapterOptions {
   /** 显示在扩展面板「已连接的客户端」中的名称 */
   clientName?: string | (() => string)
   runDir?: string
+  /** 本客户端的会话，见 resolveSession */
+  session?: ResolvedSession
+  /** 会话降级等提示；默认写 stderr，stdout 只输出命令结果 */
+  warn?: (message: string) => void
 }
 
 export class WxtBrowserAdapter implements BrowserAdapter {
   private connection: HostConnection | null = null
   private connecting: Promise<HostConnection> | null = null
   private pinnedInstanceId?: string
+  private warnedSessionUnsupported = false
 
   constructor(private readonly options: WxtAdapterOptions = {}) {}
 
@@ -119,11 +125,33 @@ export class WxtBrowserAdapter implements BrowserAdapter {
       candidate = selectHost(candidates, this.options.target)
     }
     const name = typeof this.options.clientName === 'function' ? this.options.clientName() : this.options.clientName
-    const connection = await HostConnection.open(candidate, { name: name || 'webmcp-cli' })
+    const session = this.options.session
+    const connection = await HostConnection.open(candidate, { name: name || 'webmcp-cli', session: session?.session })
+    if (session?.session && !connection.hello.capabilities?.session) this.handleSessionUnsupported(connection, session)
     this.pinnedInstanceId ??= connection.hello.extension?.instanceId ?? candidate.metadata.extension.instanceId
     this.connection = connection
     return connection
   }
+
+  /** 显式会话：断开并报 -32067；自动取得的会话：提示一次后按共享会话继续 */
+  private handleSessionUnsupported(connection: HostConnection, session: ResolvedSession): void {
+    if (session.explicit) {
+      connection.close()
+      throw new BridgeError(
+        BRIDGE_ERROR_CODE.SESSION_UNSUPPORTED,
+        `浏览器扩展不支持按会话隔离（会话 ${session.session} 来自 ${session.source}）。请升级扩展，或去掉 --session / WEBMCP_SESSION 按共享会话使用`
+      )
+    }
+    if (this.warnedSessionUnsupported) return
+    this.warnedSessionUnsupported = true
+    ;(this.options.warn ?? defaultWarn)(
+      `浏览器扩展不支持按会话隔离，按共享会话执行：与其他未区分会话的外部 Agent 共用 Tab 与授权。升级扩展后自动按 ${session.source} 区分`
+    )
+  }
+}
+
+function defaultWarn(message: string): void {
+  process.stderr.write(`[webmcp-cli] ${message}\n`)
 }
 
 function toTabId(tabId: string | number | undefined): number | undefined {

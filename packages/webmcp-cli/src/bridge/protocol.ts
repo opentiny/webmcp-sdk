@@ -47,7 +47,9 @@ export const BRIDGE_ERROR_CODE = {
   /** 指定的目标或已固定的实例不存在 */
   BROWSER_NOT_FOUND: -32065,
   /** 找到了 host，但当前进程无权连接其 socket（通常是 Agent 沙箱拦截了 Unix socket） */
-  HOST_ACCESS_DENIED: -32066
+  HOST_ACCESS_DENIED: -32066,
+  /** 显式指定了会话，但扩展未声明会话能力 */
+  SESSION_UNSUPPORTED: -32067
 } as const
 
 export type BridgeErrorCode = (typeof BRIDGE_ERROR_CODE)[keyof typeof BRIDGE_ERROR_CODE]
@@ -105,7 +107,12 @@ export interface HostCapabilities {
   fs: boolean
   terminal: { maxSessions: number }
   clientList: boolean
+  /** 只出现在发给客户端的 hello_ok 中：扩展在 hello 里声明了会话能力 */
+  session?: boolean
 }
+
+/** 会话标识的格式；host 与扩展各自再校验一次 */
+export const SESSION_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
 
 /** 扩展 hello 中由 host 转交给客户端与元数据的部分 */
 export interface ExtensionInfo {

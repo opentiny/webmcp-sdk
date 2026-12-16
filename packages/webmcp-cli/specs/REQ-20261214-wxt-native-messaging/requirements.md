@@ -60,34 +60,34 @@ WXT 模式原先由 CLI 在 `127.0.0.1:18999` 拉起守护进程，扩展与 CLI
 
 **扩展 ⇄ host**
 
-| 方向        | 消息                                                                                                    | 字段与处理                                                                                                                                    |
-| ----------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| 扩展 → host | `{ type: 'hello' }`                                                                                     | `protocolVersion`、`extensionVersion`、`instanceId`、`browser.brands`。必须是第一条消息，否则 host 退出                                       |
-| host → 扩展 | `{ type: 'hello_ok' }`                                                                                  | `protocolVersion`、`hostVersion`、`capabilities`                                                                                              |
-| host → 扩展 | `{ type: 'hello_error' }`                                                                               | `reason: 'protocol_mismatch'`、`protocolVersion`、`hostVersion`。发出后 host 退出                                                             |
-| host → 扩展 | `{ type: 'clients' }`                                                                                   | `clients: { clientId, name, pid?, connectedAt }[]`。`hello_ok` 后发一次，之后每次客户端完成 `hello` 或断开时发                                |
-| 扩展 → host | `{ type: 'client/disconnect' }`                                                                         | `clientId`。host 断开该客户端                                                                                                                 |
-| host → 扩展 | JSON-RPC 请求                                                                                           | 客户端的页面请求，`id` 改写为路由 `id`（§6）                                                                                                  |
-| 扩展 → host | JSON-RPC 响应、`notification/sub_agent_progress`                                                        | 按路由 `id`（进度用 `params.requestId`）送回发起的客户端                                                                                      |
-| 扩展 → host | JSON-RPC 请求                                                                                           | 反向调用：`system/bash`、`system/pick_directory`、`terminal/open`、`terminal/input`、`terminal/resize`、`terminal/close`。其他方法回 `-32601` |
-| host → 扩展 | JSON-RPC 响应、`notification/bash_output`、`notification/terminal_output`、`notification/terminal_exit` | 反向调用的结果与流式输出                                                                                                                      |
+| 方向        | 消息                                                                                                    | 字段与处理                                                                                                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 扩展 → host | `{ type: 'hello' }`                                                                                     | `protocolVersion`、`extensionVersion`、`instanceId`、`browser.brands`、可选的 `capabilities`（`session: true` 表示扩展按会话隔离，§13）。必须是第一条消息，否则 host 退出 |
+| host → 扩展 | `{ type: 'hello_ok' }`                                                                                  | `protocolVersion`、`hostVersion`、`capabilities`                                                                                                                          |
+| host → 扩展 | `{ type: 'hello_error' }`                                                                               | `reason: 'protocol_mismatch'`、`protocolVersion`、`hostVersion`。发出后 host 退出                                                                                         |
+| host → 扩展 | `{ type: 'clients' }`                                                                                   | `clients: { clientId, name, pid?, connectedAt }[]`。`hello_ok` 后发一次，之后每次客户端完成 `hello` 或断开时发                                                            |
+| 扩展 → host | `{ type: 'client/disconnect' }`                                                                         | `clientId`。host 断开该客户端                                                                                                                                             |
+| host → 扩展 | JSON-RPC 请求                                                                                           | 客户端的页面请求，`id` 改写为路由 `id`（§6），并写入 `client: { id, name, session? }`（§13）                                                                              |
+| 扩展 → host | JSON-RPC 响应、`notification/sub_agent_progress`                                                        | 按路由 `id`（进度用 `params.requestId`）送回发起的客户端                                                                                                                  |
+| 扩展 → host | JSON-RPC 请求                                                                                           | 反向调用：`system/bash`、`system/pick_directory`、`terminal/open`、`terminal/input`、`terminal/resize`、`terminal/close`。其他方法回 `-32601`                             |
+| host → 扩展 | JSON-RPC 响应、`notification/bash_output`、`notification/terminal_output`、`notification/terminal_exit` | 反向调用的结果与流式输出                                                                                                                                                  |
 
 **客户端 ⇄ host**
 
-| 方向          | 消息                                             | 处理                                                                                                                                                                                                                                                                               |
-| ------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 客户端 → host | `{ type: 'hello' }`                              | `protocolVersion`、`name`、`pid`。host 回 `{ type: 'hello_ok', protocolVersion, hostVersion, capabilities, extension }`，`extension` 是扩展 `hello` 中的 `extensionVersion`、`instanceId`、`browser`。主版本不同时回 `{ type: 'hello_error', reason: 'protocol_mismatch' }` 并断开 |
-| 客户端 → host | JSON-RPC 请求                                    | `hello` 之前，或方法以 `system/`、`terminal/`、`fs/` 开头时回 `-32600`，不执行、不转发；否则改写 `id` 后转给扩展                                                                                                                                                                   |
-| 客户端 → host | `{ type: 'host/restart', id }`                   | 有活跃终端会话或运行中的 `system/bash` 时回 `-32062` 并继续运行；否则回 `{ ok: true }` 后退出                                                                                                                                                                                      |
-| 客户端 → host | 其他带 `id` 的消息                               | 回 `-32600`                                                                                                                                                                                                                                                                        |
-| host → 客户端 | JSON-RPC 响应、`notification/sub_agent_progress` | 只发给发起请求的客户端，`id` 与 `requestId` 还原为客户端的原值                                                                                                                                                                                                                     |
+| 方向          | 消息                                             | 处理                                                                                                                                                                                                                                                                                                        |
+| ------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 客户端 → host | `{ type: 'hello' }`                              | `protocolVersion`、`name`、`pid`、可选的 `session`（§13）。host 回 `{ type: 'hello_ok', protocolVersion, hostVersion, capabilities, extension }`，`extension` 是扩展 `hello` 中的 `extensionVersion`、`instanceId`、`browser`。主版本不同时回 `{ type: 'hello_error', reason: 'protocol_mismatch' }` 并断开 |
+| 客户端 → host | JSON-RPC 请求                                    | `hello` 之前，或方法以 `system/`、`terminal/`、`fs/` 开头时回 `-32600`，不执行、不转发；否则改写 `id` 后转给扩展                                                                                                                                                                                            |
+| 客户端 → host | `{ type: 'host/restart', id }`                   | 有活跃终端会话或运行中的 `system/bash` 时回 `-32062` 并继续运行；否则回 `{ ok: true }` 后退出                                                                                                                                                                                                               |
+| 客户端 → host | 其他带 `id` 的消息                               | 回 `-32600`                                                                                                                                                                                                                                                                                                 |
+| host → 客户端 | JSON-RPC 响应、`notification/sub_agent_progress` | 只发给发起请求的客户端，`id` 与 `requestId` 还原为客户端的原值                                                                                                                                                                                                                                              |
 
 host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', id, result | error }`）。
 
 ### 4. 协议版本与能力
 
 - 协议版本 `2.0.0`。扩展或客户端的主版本不同时 host 回 `hello_error`。
-- `capabilities`：`{ fs: false, terminal: { maxSessions: 12 }, clientList: true }`。
+- `capabilities`：`{ fs: false, terminal: { maxSessions: 12 }, clientList: true }`。发给客户端的 `hello_ok` 另带 `session`：扩展在 `hello` 中声明 `capabilities.session: true` 时为 `true`，否则为 `false`。
 
 ### 5. host → 扩展的大小检查
 
@@ -117,6 +117,7 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
 | `-32064` | `BROWSER_AMBIGUOUS`     | 客户端     | 有多个 host 且未指定目标                         |
 | `-32065` | `BROWSER_NOT_FOUND`     | 客户端     | 指定的目标或会话已固定的实例不存在               |
 | `-32066` | `HOST_ACCESS_DENIED`    | 客户端     | 有运行中的 host，但 socket 拒绝当前进程连接      |
+| `-32067` | `SESSION_UNSUPPORTED`   | 客户端     | 显式指定了会话，但扩展未声明会话能力             |
 
 `-32050`～`-32053` 由扩展产生，含义不变。原 `-32051 EXTENSION_NOT_CONNECTED`（守护进程产生）随守护进程删除。
 
@@ -156,11 +157,21 @@ webmcp-cli --mode wxt install --refresh-env
 
 ### 11. `doctor`
 
-输出：安装的版本与包装脚本指向的 node、入口是否存在；各清单的位置、`path` 与 `allowed_origins`；环境快照的保存时间；运行中的 host 及扩展信息；旧守护进程（`~/.robot-wxt/daemon.pid`）是否仍在运行。不结束旧守护进程。
+输出：安装的版本与包装脚本指向的 node、入口是否存在；各清单的位置、`path` 与 `allowed_origins`；环境快照的保存时间；运行中的 host 及扩展信息；当前会话及其取值来源（§13）；旧守护进程（`~/.robot-wxt/daemon.pid`）是否仍在运行。不结束旧守护进程。
 
 ### 12. 删除
 
 `daemon`、`server`、`stop`、`token` 子命令与 `--token`、`--ws-port` 选项、18999 端口、Token 文件、PID 文件。执行已删除的命令时提示改用 `install`。
+
+### 13. 会话
+
+扩展按会话隔离外部 Agent 打开的 Tab、目标 Tab 与护栏授权，扩展侧契约见 TinyRobot 扩展的外部会话范围 Spec。本节规定客户端与 host 的部分。
+
+- **取值顺序**：`--session <标识>`、环境变量 `WEBMCP_SESSION`（显式）；`CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`DSH_SESSION_ID`（Agent 客户端注入，自动），自动取得的值加前缀 `codex:`、`claude-code:`、`dsh:`；MCP server 都没取到时每个进程生成 `mcp:<UUID>`；CLI 都没取到时不带会话，归入扩展的共享会话。
+- **格式**：1–128 个字符，只含字母、数字与 `.` `_` `:` `-`。显式值不合法时报 `-32602`；自动取得的值不合法时跳过，取下一个来源。host 收到不合法的 `session` 时按未带处理。
+- **host**：记录扩展 `hello` 的 `capabilities.session`，写入发给客户端的 `hello_ok.capabilities.session`；转给扩展的每个页面请求写入 `client: { id, name, session? }`，`id` 为 host 分配的客户端编号，`name`、`session` 取自客户端 `hello`，覆盖请求中的同名字段。
+- **能力缺失**：客户端带了会话而 `hello_ok.capabilities.session` 不为 `true` 时，显式会话报 `-32067`、断开且不发请求；自动取得的会话在 stderr 提示一次，照常发送请求（扩展按共享会话处理）。
+- 嵌套启动时子进程会继承外层客户端的会话变量，按上述顺序取值可能取到外层的标识；会话隔离只防误操作，接受这一偏差，由 `doctor` 显示取值来源。
 
 ## 验收标准（AC）
 
@@ -178,10 +189,16 @@ webmcp-cli --mode wxt install --refresh-env
 12. 当浏览器在 MCP server 之后启动时，MCP 初始化应该成功，首次工具调用报 `-32063`，host 出现后的调用成功；固定实例消失后报 `-32065`。
 13. `install` 应该合并已有清单的 `allowed_origins`、不隐式降级，保存的 `PATH` 不含 `/_npx/` 与 `node_modules/.bin` 项。
 14. 当 host 在运行而 socket 拒绝当前进程连接时，客户端应该报 `-32066`（不是 `-32063`），错误信息包含运行目录。
+15. 客户端应该依次取 `--session`、`WEBMCP_SESSION`、`CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`DSH_SESSION_ID`，自动取得的值加客户端前缀；都没有时 CLI 不带会话，MCP server 每个进程生成不同的随机会话；显式值不合法时报 `-32602`。
+16. 当扩展在 `hello` 中声明 `capabilities.session: true` 时，host 转给扩展的请求应该带 `client`，其中 `name`、`session` 取自客户端 `hello`。
+17. 当客户端请求自带 `client` 字段时，扩展收到的 `client` 应该是 host 写入的值。
+18. 当客户端显式指定了会话而扩展未声明会话能力时，客户端应该报 `-32067` 且不发出请求。
+19. 当客户端的会话是自动取得的而扩展未声明会话能力时，客户端应该在 stderr 提示一次，请求照常发出。
+20. `doctor` 应该显示当前会话与取值来源；没有会话时说明归入共享会话。
 
 ## 完成定义
 
 - [x] `design.md`、`tasks.md` 已齐
-- [x] AC1–AC14 有对应单元测试（见 `tasks.md`）并通过
+- [x] AC1–AC20 有对应单元测试（见 `tasks.md`）并通过
 - [x] 旧 Spec 与 `README.md`、`docs/` 中的 Token、端口、守护进程描述已更新
 - [x] macOS 端到端验证通过（见 `tasks.md` T8）

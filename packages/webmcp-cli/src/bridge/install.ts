@@ -12,6 +12,7 @@ import { envSnapshotPath, hostInstallRoot, robotWxtHome } from './paths.js'
 import { captureEnvSnapshot, loadEnvSnapshot, saveEnvSnapshot } from './host-env.js'
 import { isProcessAlive } from './process-util.js'
 import { BridgeError, HostConnection, describeCandidate, discoverHosts } from './host-client.js'
+import type { ResolvedSession } from './session.js'
 
 const PACKAGE_NAME = '@opentiny/webmcp-cli'
 const EXTENSION_ID_PATTERN = /^[a-p]{32}$/
@@ -290,7 +291,7 @@ export function formatInstallReport(report: InstallReport): string {
 }
 
 /** doctor：只读检查，不结束旧守护进程 */
-export async function runDoctor(options: { userDataDir?: string } = {}): Promise<string> {
+export async function runDoctor(options: { userDataDir?: string; session?: ResolvedSession } = {}): Promise<string> {
   const lines: string[] = [`CLI 版本：${packageJson.version}`]
 
   const state = readInstallState()
@@ -331,6 +332,11 @@ export async function runDoctor(options: { userDataDir?: string } = {}): Promise
     }
   } catch (err) {
     lines.push(`运行中的本机组件：${err instanceof Error ? err.message : String(err)}`)
+  }
+
+  if (options.session) {
+    const { session, source } = options.session
+    lines.push(session ? `当前会话：${session}（来自 ${source}）` : '当前会话：无，归入共享会话（可用 --session 或 WEBMCP_SESSION 指定）')
   }
 
   const legacyPidFile = path.join(robotWxtHome(), 'daemon.pid')

@@ -45,6 +45,8 @@ export interface McpServerOptions {
   browser?: string
   /** WXT 模式的 host 运行目录，默认 ~/.robot-wxt/run */
   runDir?: string
+  /** WXT 模式 --session 参数的值；会话按 resolveSession 的顺序取值 */
+  session?: string
 }
 
 export async function startMcpServer(options: McpServerOptions = {}): Promise<void> {
@@ -97,9 +99,11 @@ export async function registerWxtMcpServer(
   options: McpServerOptions
 ): Promise<{ adapter: WxtBrowserAdapter }> {
   const { WxtBrowserAdapter } = await import('../adapters/wxt-adapter.js')
+  const { resolveSession } = await import('../bridge/session.js')
   const adapter = new WxtBrowserAdapter({
     target: options.browser,
     runDir: options.runDir,
+    session: resolveSession({ flag: options.session, mcp: true }),
     clientName: () => server.server.getClientVersion()?.name || 'webmcp-cli mcp'
   })
 
