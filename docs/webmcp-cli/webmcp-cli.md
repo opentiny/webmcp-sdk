@@ -59,7 +59,7 @@ webmcp-cli ──本机 socket──→ 本机组件（浏览器启动） ──
 | 登录态 / Cookie | CLI 自启实例不复用日常浏览器数据；接管已有实例时继承其登录态 | 完整继承（含内网 SSO） |
 | 前置条件 | 本机有 Chrome 即可 | 需安装并启用 TinyRobot AI 助手扩展，并执行一次安装命令 |
 | Tab ID 格式 | 32 位 UUID 字符串（如 `2EA73ED3...`） | 纯数字（Chrome Tab ID，如 `1024`） |
-| 指定标签页参数 | `-t <tabid>`（`state` / `run`） | `--tab <id>`（仅 `state`；`tabs` 子命令用位置参数传 Tab ID） |
+| 指定标签页参数 | `-t <tabid>`（`state` / `run`） | `--tab <id>`（`state` / `run`；`tabs` 子命令用位置参数传 Tab ID） |
 | 无头 / CI | 支持（`WEBMCP_HEADLESS=1`） | 不适用（依赖真实浏览器） |
 | 子代理委托 `agent run` | 不支持 | 支持 |
 | 扩展 Skills 查询 `skills` | 不支持 | 支持 |
@@ -123,7 +123,7 @@ pnpm link --global
 | `install --extension-id <ID>` | 安装本机组件并授权扩展（可重复 `--extension-id`；`--user-data-dir <目录>` 只写该 profile） |
 | `install --refresh-env` | 重新保存当前终端的 `PATH`、`LANG`，供扩展执行本机命令时使用 |
 | `doctor` | 检查本机组件的安装、清单与运行状态 |
-| `state --tab <id>` | 指定标签页（纯数字 Chrome Tab ID） |
+| `state --tab <id>`、`run <tool> '<json>' --tab <id>` | 指定标签页（纯数字 Chrome Tab ID；`run` 的 `--tab` 写在 JSON 前后均可） |
 | `--browser <品牌或 instanceId>` | 多个浏览器同时连接时指定目标（也可设置环境变量 `WEBMCP_BROWSER`） |
 | `--json` | 输出纯 JSON 格式（便于程序解析） |
 
@@ -257,7 +257,7 @@ npx -y @opentiny/webmcp-cli@<版本> --mode wxt install --extension-id <扩展 I
 
 ### state / run / tabs —— 与 CDP 模式同构
 
-三个核心命令的语义与 CDP 模式一致，主要区别：**加 `--mode wxt`**、**Tab ID 是纯数字**。指定标签页时：`state` 用 `--tab <id>`，`tabs` 子命令用位置参数传 Tab ID；`run` 目前作用于当前活跃标签页（不支持 `--tab`）。另外 WXT 的 `run` **只接受内联 JSON 参数**，不支持 CDP 模式的 `-f <file>` 文件参数与 `@file:` / `@base64file:` 占位符——长参数请自行读取文件内容后拼入内联 JSON：
+三个核心命令的语义与 CDP 模式一致，主要区别：**加 `--mode wxt`**、**Tab ID 是纯数字**。指定标签页时：`state` 与 `run` 用 `--tab <id>`，`tabs` 子命令用位置参数传 Tab ID。另外 WXT 的 `run` **只接受内联 JSON 参数**，不支持 CDP 模式的 `-f <file>` 文件参数与 `@file:` / `@base64file:` 占位符——长参数请自行读取文件内容后拼入内联 JSON：
 
 ```bash
 # 查看当前活跃标签页与可用工具
@@ -273,6 +273,7 @@ webmcp-cli --mode wxt tabs back
 # 调用页面工具（page-agent-tool 动作与 CDP 模式完全相同）
 webmcp-cli --mode wxt run page-agent-tool '{"action": "searchTree", "query": "提交"}'
 webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}' --tab 1024
 ```
 
 ### agent run —— 委托 Tiny Robot 子代理（推荐）
