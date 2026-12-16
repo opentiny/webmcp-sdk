@@ -60,6 +60,7 @@ export const BRIDGE_METHODS = {
   SUB_AGENT_RUN: 'sub_agent/run',
   BROWSER_TABS: 'browser/tabs',
   BROWSER_STATE: 'browser/state',
+  BROWSER_SCREENSHOT: 'browser/screenshot',
   SKILLS_LIST: 'skills/list',
   SKILLS_GET: 'skills/get',
   SKILLS_READ_RESOURCE: 'skills/read_resource',

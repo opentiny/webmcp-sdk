@@ -502,7 +502,8 @@ async function handleWxtMode(argv: string[]): Promise<void> {
     clientName: 'webmcp-cli',
     session: resolveSession({ flag: sessionFlag })
   })
-  await adapter.ensureConnected()
+  // screenshot 先校验参数再连接（调用时由 adapter 建立连接），参数错误不被连接错误掩盖
+  if (command !== 'screenshot') await adapter.ensureConnected()
 
   try {
     switch (command) {
@@ -531,6 +532,14 @@ async function handleWxtMode(argv: string[]): Promise<void> {
           tabId: tabIdVal ? parseInt(tabIdVal, 10) : undefined
         })
         console.log(JSON.stringify(result, null, 2))
+        break
+      }
+      case 'screenshot': {
+        const { screenshotCommand } = await import('./commands/screenshot.js')
+        const { filePath, receipt } = await screenshotCommand(adapter, commandArgs)
+        // stdout 只输出路径；回执（含涂黑说明）写 stderr
+        process.stderr.write(`${JSON.stringify(receipt)}\n`)
+        console.log(filePath)
         break
       }
       case 'agent': {
@@ -563,6 +572,9 @@ webmcp-cli --mode wxt — WXT 桥接模式（经浏览器扩展操作页面，�
   run <tool> [args] [--tab <id>]
                           调用页面 WebMCP 工具（--tab 指定 Tab，位置不限）
   tabs <action> [...]     管理标签页（open/close/switch/back/forward）
+  screenshot [--tab <id>] [--out <file>]
+                          截取本会话 Tab 的可见视口并写成 JPEG（权限 0600，不覆盖已有文件），
+                          stdout 只输出文件绝对路径，回执写 stderr；不传 --out 时写到临时目录
   agent run "<指令>"      委托 Tiny Robot 子代理自主执行高层任务
   skills list             列出已注册的 Skills 技能
   skills get <name>       读取指定技能的详细指令

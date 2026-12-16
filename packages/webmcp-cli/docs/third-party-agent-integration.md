@@ -33,7 +33,7 @@ flowchart TB
         subgraph MCPServer["MCP Server (JSON-RPC over stdio)"]
             direction TB
             ModeRouter{"模式决策与工具收敛<br/>parseMcpServerMode"}
-            ToolsSetFull["全量工具集: 10 Tools<br/>• browser_sub_agent_run<br/>• browser_state<br/>• browser_tool_call<br/>• browser_tabs_*<br/>• browser_skills_*"]
+            ToolsSetFull["全量工具集: 11 Tools<br/>• browser_sub_agent_run<br/>• browser_state<br/>• browser_tool_call<br/>• browser_screenshot<br/>• browser_tabs_*<br/>• browser_skills_*"]
             ToolsSetAgent["收敛工具集: 2 Core Tools<br/>• browser_sub_agent_run<br/>• browser_state"]
             StaticResources["MCP Resources: 静态知识<br/>• skills://index: L1 技能清单索引<br/>• skills://name/detail: L2 SOP 规范"]
         end
@@ -277,6 +277,7 @@ sequenceDiagram
 | **子代理委托** | `browser_sub_agent_run` | 将高层长流程任务委托给扩展内 Tiny Robot 子代理端侧自主规划执行，支持 MCP progressToken 流式通知 | ✅ 暴露 | ✅ 暴露 | Sidepanel PageAgent |
 | **页面状态** | `browser_state` | 快速采集当前标签页 URL、标题、所有打开页签及注入的 WebMCP 工具列表 | ✅ 暴露 | ✅ 暴露 | Background (3s 降级保护) |
 | **原子工具调用** | `browser_tool_call` | 执行网页通过 WebMCP 标准暴露的受控原子工具（如 click、fill 等） | ✅ 暴露 | ❌（收敛） | Sidepanel 运行时 |
+| **页面截图** | `browser_screenshot` | 截取本会话 Tab 的可见视口，返回 JSON 回执与 `image` 内容块（JPEG）；扩展涂黑敏感输入框。CLI 对应 `screenshot [--tab] [--out]`，写文件并输出路径 | ✅ 暴露 | ❌（收敛） | Sidepanel（网页护栏、调试器截取） |
 | **标签页管理** | `browser_tabs_*` | 细粒度控制标签页：`open`、`close`、`switch`、`back`、`forward` | ✅ 暴露 | ❌（收敛） | Background 原生极速处理 |
 | **技能清单索引** | `browser_skills_list` | 检索扩展中已维护的所有 Skills 技能简短清单（极低 Token） | ✅ 暴露 | ❌（收敛） | Background 原生 |
 | **技能详情读取** | `browser_skills_read` | 按需获取特定技能的完整 SOP 执行指令与规范契约 | ✅ 暴露 | ❌（收敛） | Background 原生 |
@@ -289,7 +290,7 @@ sequenceDiagram
 
 本方案已在真实 Chrome 环境与自动化测试中得到全量验证：
 
-1. **双模式自适应切换**：支持默认的 10 工具全控制模式，以及专为减少大模型上下文开销打造的 2 核心工具子 Agent 模式（`--mode agent`）。
+1. **双模式自适应切换**：支持默认的 11 工具全控制模式，以及专为减少大模型上下文开销打造的 2 核心工具子 Agent 模式（`--mode agent`）。
 2. **多实例无缝切换**：在日常 Chrome 与 WXT Dev 浏览器之间点击切换窗口，CLI 请求均 100% 精准路由至当前处于激活状态的浏览器窗口。
 3. **端到端自动化完成**：成功通过标准 MCP Stdio Client 调度子代理自主执行“打开百度填充：我是超人”，端侧自主完成 A11y 树提取、输入框定位、文本填充与结果验证闭环。
 4. **安全与稳定性**：非法 Origin 拦截率 100%；未认证消息丢弃率 100%；Sidepanel 未打开时秒级（0ms）报错返回；全量单元测试（21 项 CLI 测试 + 405 项扩展测试）全部绿灯。

@@ -120,6 +120,7 @@ pnpm link --global
 | :--- | :--- |
 | `agent run "<指令>"` | 委托扩展内 Tiny Robot 子代理自主执行高层任务 |
 | `skills list` / `skills get <name>` | 查询 / 读取扩展中注册的业务技能 |
+| `screenshot [--tab <id>] [--out <file>]` | 截取本会话 Tab 的可见视口并写成 JPEG，stdout 输出文件绝对路径 |
 | `install --extension-id <ID>` | 安装本机组件并授权扩展（可重复 `--extension-id`；`--user-data-dir <目录>` 只写该 profile） |
 | `install --refresh-env` | 重新保存当前终端的 `PATH`、`LANG`，供扩展执行本机命令时使用 |
 | `doctor` | 检查本机组件的安装、清单与运行状态 |
@@ -293,6 +294,23 @@ webmcp-cli --mode wxt agent run --tab 1024 "审批当前页面的加班申请，
 ```
 
 这种方式把多轮"看页面 → 决策 → 操作"的循环收敛在浏览器端侧完成，**大幅节省外部 AI Agent 的上下文 Token**。
+
+### screenshot —— 截取页面画面
+
+页面上的图片、canvas、图表、没有文字的图标从文字快照里读不到时，截取本会话 Tab 的可见视口：
+
+```bash
+# 写到系统临时目录下的 webmcp-cli/，stdout 只输出文件的绝对路径
+webmcp-cli --mode wxt screenshot --tab 1024
+
+# 写到指定文件；文件已存在时报错，不覆盖
+webmcp-cli --mode wxt screenshot --tab 1024 --out ./page.jpg
+```
+
+- 文件权限为 0600。stderr 输出一行 JSON 回执，其中 `redacted_inputs` 是被涂黑的密码、卡号、验证码输入框数量。
+- 截取经过扩展的网页护栏；后台 Tab 截取时浏览器显示「正在调试」提示条。
+- WXT 的 MCP tools 模式下对应工具 `browser_screenshot`，返回回执文本与 `image` 内容块。
+- 扩展版本不支持截图时报 `-32601`，需要升级扩展。
 
 ### skills —— 查询扩展中的业务技能
 

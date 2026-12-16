@@ -18,6 +18,11 @@ import type { BrowserAdapter, BrowserStateResult, TabsOptions } from './interfac
 
 const SUB_AGENT_TIMEOUT_MS = 180_000
 
+/** 扩展 browser/screenshot 的结果，见 specs/REQ-20261215-wxt-screenshot §1 */
+export type ScreenshotResult =
+  | { status: 'captured'; receipt: Record<string, unknown>; image: { mimeType: string; data: string } }
+  | { status: 'failed'; code: string; message: string }
+
 export interface WxtAdapterOptions {
   /** 目标浏览器：品牌名或 instanceId，来自 --browser 或 WEBMCP_BROWSER */
   target?: string
@@ -53,6 +58,21 @@ export class WxtBrowserAdapter implements BrowserAdapter {
 
   async tabs(action: 'open' | 'close' | 'switch' | 'back' | 'forward', options: TabsOptions): Promise<unknown> {
     return this.call(BRIDGE_METHODS.BROWSER_TABS, { tabAction: action, ...options, tabId: toTabId(options.tabId) })
+  }
+
+  /** 截取本会话一个 Tab 的可见视口；扩展返回的截图失败放在结果里，桥接层错误抛 BridgeError */
+  async screenshot(tabId?: number): Promise<ScreenshotResult> {
+    try {
+      return (await this.call(BRIDGE_METHODS.BROWSER_SCREENSHOT, { tabId })) as ScreenshotResult
+    } catch (error) {
+      if (error instanceof BridgeError && error.code === BRIDGE_ERROR_CODE.METHOD_NOT_FOUND) {
+        throw new BridgeError(
+          error.code,
+          '当前 TinyRobot 扩展版本不支持截图（browser/screenshot），请升级扩展后重试'
+        )
+      }
+      throw error
+    }
   }
 
   /** 委托扩展内 Tiny Robot 子代理闭环执行高层任务 */
