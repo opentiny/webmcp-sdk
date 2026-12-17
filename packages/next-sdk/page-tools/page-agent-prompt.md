@@ -122,5 +122,7 @@ Diff 格式示例如下：
 - 返回顶层快照和 batch（status、completedCount、steps、failedStep、remainingStepIds）。批末只发布一次状态，rev +1。partial/timeout 为 isError: true + full 快照；cancelled 为 SESSION_RESET + 轻量 batch，不污染新会话。
 - 新弹窗/校验错误（含旧节点隐藏后重现）、URL 变化、目标失效、expect 不匹配、取消或超时都会停止后续步骤。partial、timeout、cancelled 后先读现场；DOM 已生效步骤不会回滚，不要整批盲目重放。
 - 默认 executionMode: 'fast' 无动画硬等待，simulated 可回退。完整等待为 30ms 登记 + 150ms DOM 静默；可见 aria-busy/progressbar 时在预算内继续等。无加载指示且超过静默窗口才发生的防抖不盲等，after 也不保证捕获任意延迟副作用。
+- 同一请求首次参与等待后最多阻塞 2 秒，超时后仍提示未完成，后续继续等待新请求和可见加载指示。expect 会检查祖先隐藏态和黑名单。禁用控件允许 hover 或 scroll，禁止 click、fill 和 select。
+
 - 单次 wait/settle 最多2000ms，且不能超过整批剩余预算。未落定时步骤及顶层 waitResult 返回说明；单次上限不等于 BATCH_TIMEOUT。首个故障或中断锁定，只有 SESSION_RESET 可覆盖。
 </batch_contract>

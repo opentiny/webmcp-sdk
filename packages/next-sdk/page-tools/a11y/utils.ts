@@ -78,7 +78,7 @@ function collectInteractivePointerSelectors(rules: CSSRuleList, out: Set<string>
  *
  * 每次构建树只调用一次（O(规则数) 扫描 + 一次合并查询），避免逐元素扫描样式表。
  */
-export function collectHoverPointerElements(root: Element): Set<Element> {
+export function collectHoverPointerElements(root: Element, includeRoot = false): Set<Element> {
   const set = new Set<Element>()
   const selectorSet = new Set<string>()
   try {
@@ -100,11 +100,14 @@ export function collectHoverPointerElements(root: Element): Set<Element> {
   const selectors = Array.from(selectorSet)
   // 优先合并为单条选择器一次性查询；若含非法片段导致整体失败，退化为逐条查询保证鲁棒
   try {
-    for (const el of deepQuerySelectorAll(selectors.join(', '), root)) set.add(el)
+    const combined = selectors.join(', ')
+    if (includeRoot && root.matches(combined)) set.add(root)
+    for (const el of deepQuerySelectorAll(combined, root)) set.add(el)
     return set
   } catch {
     for (const sel of selectors) {
       try {
+        if (includeRoot && root.matches(sel)) set.add(root)
         for (const el of deepQuerySelectorAll(sel, root)) set.add(el)
       } catch {
         // 忽略非法选择器

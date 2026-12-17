@@ -288,7 +288,7 @@ export function inspectElementA11ySemantics(
   - `detectValidationErrorElements(): Array<{ el: Element; text: string }>`
 - 既有 `detectPageDialog()` 与 `detectValidationErrors()` 直接映射上述结果，对外签名与行为完全不变。
 - `batch` 维护 `knownDialogEls: Set<Element>`、`knownValidationErrorEls: Set<Element>` 及批次存续期覆盖 **`document.body` 与全部开放 `ShadowRoot`** 的可见态转换监听器（复用单一 `MutationObserver` 实例 + `observedRoots: WeakSet<Node>`，与 `utils/scroll.ts` `dispatchWheel` 的穿透观察模式一致）：
-  - **初始挂载范围**：批次启动时记录初始可见弹窗/校验错误节点集合；对 `document.body` 以及通过 `deepQuerySelectorAll('*', document)` 发现的全部开放 `ShadowRoot` 统一调用 `observer.observe(root, { childList: true, subtree: true, attributes: true })`（**不设 `attributeFilter`**，监听全部属性变更以兼容 `[data-state="closed"]` 等自定义 CSS 显隐机制以及 `a11y/constants.ts` 默认校验错误选择器中的 `[aria-invalid="true"]`、`[role="alert"]` 等属性转换，与 `utils/scroll.ts` `dispatchWheel` 保持一致），并登记进 `observedRoots`（`mode: 'closed'` 的 ShadowRoot 既无法被 `detectPageDialog()`/`detectValidationErrors()` 遍历也无法被观察，属浏览器平台边界）。
+  - **初始挂载范围**：批次启动时记录初始可见弹窗/校验错误节点集合；对 `document.body` 以及通过每个根一次 `TreeWalker` 广度优先收集并在本轮检测中共享的全部开放 `ShadowRoot` 统一调用 `observer.observe(root, { childList: true, subtree: true, attributes: true })`（**不设 `attributeFilter`**，监听全部属性变更以兼容 `[data-state="closed"]` 等自定义 CSS 显隐机制以及 `a11y/constants.ts` 默认校验错误选择器中的 `[aria-invalid="true"]`、`[role="alert"]` 等属性转换，与 `utils/scroll.ts` `dispatchWheel` 保持一致），并登记进 `observedRoots`（`mode: 'closed'` 的 ShadowRoot 既无法被 `detectPageDialog()`/`detectValidationErrors()` 遍历也无法被观察，属浏览器平台边界）。
   - **动态新增开放 `ShadowRoot` 的发现与挂载**：
     1. 每次 `MutationObserver` 回调收到 `addedNodes` 时，遍历新增 `Element` 及其子树（穿透嵌套开放 `ShadowRoot`），将尚未登记的新开放 `ShadowRoot` 立即挂入同一 `observer`；
     2. 每个检查点扫描时同样补挂期间对既有宿主动态 `attachShadow({ mode: 'open' })` 产生的新开放 `ShadowRoot`（其内部出现的弹窗/校验错误节点不在初始 `knownSet` 中，检查点可直接作为新增节点检出）。
@@ -347,7 +347,7 @@ sequenceDiagram
   Batch->>Batch: 4. 记录基线 (startUrl / knownDialogEls / knownErrorEls / 挂载可见态转换监听)
   loop 顺序执行 step i = 0..n-1
     Batch->>Batch: 5a. [检查点1] 复核取消(代次/重注册) & deadline
-    Batch->>Batch: 5b. 实时解析 #ref + isConnected + disabled + 无副作用 expect(role/name)
+    Batch->>Batch: 5b. 实时解析 #ref + isConnected + 写操作 disabled + 无副作用 expect(role/name)
     Batch->>Action: 5c. 执行单步 DOM 动作 (fast 或 simulated)
     Action->>Net: 5d. 按 settlePolicy/step.settle 执行等待（传入绝对 deadlineMs，到期即停）
     Batch->>Batch: 5e. [检查点2] 每次 await 后复核取消 / deadline / URL变更 / 节点级新增或重现弹窗与校验错误
@@ -475,3 +475,9 @@ DOM 静默与批次可见态监听过滤 SDK 自身遮罩/高亮层的 MutationR
 4. 只读语义投影blacklist用deepQuerySelectorAll穿透查询，同时单独匹配source自身；被剪枝来源返回空role/name而不是回退原始语义。
 
 只读投影以serializer实际呈现的精确ref目标为准：来源仍存在但合并后的目标被剪枝时，也返回空role/name，禁止回退原始名称让expect误通过。
+
+### 批内等待和呈现校验边界
+
+- 高频轮询只读取消、时间、URL 和已记录的中断原因。页面发生相关变更或到达步骤边界时检查弹窗与启用的错误检测，共用开放 ShadowRoot 列表。
+- 同一请求从首次参与等待起最多阻塞 2 秒。超时后仍报告未完成请求，后续步骤继续等待新请求和可见加载指示，整批 deadline 仍然生效。
+- expect 从来源向上检查至 document.body 之前（根本身与正式构树一样不参与剪枝），按组合树祖先校验隐藏态与黑名单，复用当前样式规则并限制匹配范围，避免返回已剪枝目标的原始语义。hover、scroll 与单步一致，允许查看禁用控件，click、fill、select 拒绝禁用目标。

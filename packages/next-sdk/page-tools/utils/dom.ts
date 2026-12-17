@@ -104,6 +104,10 @@ export function waitForDomSettled(timeout = 600, settleTime = 150, shouldStop = 
 }
 
 /** 页面级模态弹窗检测结果 */
+function queryCandidates(selector: string, roots?: Array<Document | ShadowRoot>) {
+  return roots ? roots.flatMap((root) => Array.from(root.querySelectorAll(selector))) : deepQuerySelectorAll(selector)
+}
+
 export interface DetectedDialog {
   text: string
   buttons: string[]
@@ -113,7 +117,7 @@ export interface DetectedDialog {
 // 仅检测真正阻塞交互的模态弹窗（确认框、提交对话框等），
 // 不检测顶部通知横幅、站内消息等非模态提示，避免误报导致 AI 循环
 export function detectPageDialogElements(
-  includeWithoutDisplayText = false
+  identityRoots?: Array<Document | ShadowRoot>
 ): Array<{ el: Element; dialog: DetectedDialog }> {
   const seen = new Set<Element>()
   const dialogs: Array<{ el: Element; dialog: DetectedDialog }> = []
@@ -123,7 +127,7 @@ export function detectPageDialogElements(
 
   for (const selector of selectors) {
     try {
-      for (const el of deepQuerySelectorAll(selector)) {
+      for (const el of queryCandidates(selector, identityRoots)) {
         if (seen.has(el)) continue
         // 跳过 SDK 自身遮罩
         if (el.id?.includes('page-agent-runtime')) continue
@@ -147,8 +151,12 @@ export function detectPageDialogElements(
         if (!coversCenter) continue
 
         seen.add(el)
+        if (identityRoots) {
+          dialogs.push({ el, dialog: { text: '', buttons: [] } })
+          continue
+        }
         const text = collectTextExcludingSensitive(el).trim().replace(/\s+/g, ' ')
-        if (includeWithoutDisplayText || text.length > 5) {
+        if (text.length > 5) {
           // 提取弹窗内的可交互按钮，帮助 AI 快速决策
           const btns = el.querySelectorAll('button, [role="button"], a')
           const buttons = Array.from(btns)
@@ -169,7 +177,7 @@ export function detectPageDialogElements(
 // ─── 辅助：检测页面可见的表单校验错误 ──────────────────────────────────
 // 操作后自动扫描页面中的校验错误提示，提取文本并提醒 AI，
 // 避免 AI 卡住时不知道是因为有校验错误未处理
-export function detectValidationErrorElements(includeWithoutDisplayText = false): Array<{ el: Element; text: string }> {
+export function detectValidationErrorElements(identityRoots?: Array<Document | ShadowRoot>): Array<{ el: Element; text: string }> {
   const seen = new Set<Element>()
   const errors: Array<{ el: Element; text: string }> = []
   // 校验错误选择器：ARIA 标准 + 主流 UI 框架（可配置）
@@ -178,18 +186,18 @@ export function detectValidationErrorElements(includeWithoutDisplayText = false)
 
   for (const selector of selectors) {
     try {
-      for (const el of deepQuerySelectorAll(selector)) {
+      for (const el of queryCandidates(selector, identityRoots)) {
         if (seen.has(el)) continue
         // 跳过嵌套在已收集的错误元素内的子元素，避免重复
-        if (!includeWithoutDisplayText && Array.from(seen).some((s) => s.contains(el))) continue
+        if (!identityRoots && Array.from(seen).some((s) => s.contains(el))) continue
 
         const rect = el.getBoundingClientRect()
         if (rect.width < 1 || rect.height < 1) continue
         const style = window.getComputedStyle(el as HTMLElement)
         if (style.display === 'none' || style.visibility === 'hidden') continue
 
-        const text = collectTextExcludingSensitive(el).trim().replace(/\s+/g, ' ')
-        if (includeWithoutDisplayText || (text.length > 2 && text.length < 200)) {
+        const text = identityRoots ? '' : collectTextExcludingSensitive(el).trim().replace(/\s+/g, ' ')
+        if (identityRoots || (text.length > 2 && text.length < 200)) {
           seen.add(el)
           errors.push({ el, text })
         }

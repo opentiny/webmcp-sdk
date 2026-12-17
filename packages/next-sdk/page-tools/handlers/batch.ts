@@ -11,7 +11,6 @@ import { getPageAgentToolConfig } from '../tool-config'
 import { inspectPresentedRefSemantics } from '../a11y/vnode'
 import { buildSensitiveTreeContext } from '../a11y/sensitive'
 import { resolveElementList } from '../a11y/build'
-import { collectHoverPointerElements } from '../a11y/utils'
 import { assertActionable } from '../utils/fast-actions'
 import { beginAction, withSettleNote } from '../utils/network'
 import { observeBatchInterruptions } from '../utils/batch-interruptions'
@@ -59,11 +58,11 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
   const startUrl = location.href
   const monitor = observeBatchInterruptions(args.stopOnValidationError !== false)
   let errorCode: PageAgentToolErrorCode | undefined
-  const checkpoint = (): BatchExecutionSummary['interruptedReason'] => {
+  const checkpoint = (poll = false): BatchExecutionSummary['interruptedReason'] => {
     if (ctx.isStale!()) return 'session_reset'
     if (Date.now() >= deadlineMs) return 'timeout'
     if (location.href !== startUrl) return 'url_changed'
-    return monitor.check()
+    return poll ? monitor.current() : monitor.check()
   }
   const interrupt = (reason: NonNullable<BatchExecutionSummary['interruptedReason']>) => {
     // Preserve the first terminal outcome. Session cancellation always supersedes it,
@@ -77,7 +76,7 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
   const scopeOptions = {
     deadlineMs,
     abandonMs: Math.max(10_000, deadlineMs - Date.now() + 5000),
-    isCancelled: () => Boolean(checkpoint())
+    isCancelled: () => Boolean(checkpoint(true))
   }
   // Root scope spans the entire batch so endOnly never loses earlier requests.
   const rootScope = beginAction(scopeOptions)
@@ -113,7 +112,7 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
           throw new Error('目标失效')
         }
         if (el) {
-          assertActionable(el)
+          if (step.action !== 'hover' && step.action !== 'scroll') assertActionable(el)
           if (step.expect) {
             const config = getPageAgentToolConfig().a11yConfig
             const whitelistSet = resolveElementList(config.whitelist, document.body)
@@ -122,7 +121,6 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
               {
                 config,
                 whitelistSet,
-                hoverPointerSet: collectHoverPointerElements(document.body),
                 sensitiveCtx: buildSensitiveTreeContext(document.documentElement)
               },
               ctx.presentationSources?.get(el)
@@ -158,7 +156,7 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
               async () => undefined,
               deadlineMs,
               () => {
-                const reason = checkpoint()
+                const reason = checkpoint(true)
                 if (reason) {
                   interrupt(reason)
                   throw new Error('批次中断')

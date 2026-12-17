@@ -15,6 +15,7 @@ import {
   isNonContentElement,
   collectDescendantText,
   collectTitleLabel,
+  collectHoverPointerElements,
   getComposedChildren,
   isInExcludedSubtree,
   hasOwnPointerCursor,
@@ -24,7 +25,7 @@ import {
 } from './utils'
 import { scrollContainerToken } from '../utils/scroll'
 import { getFrameDocument, frameSourceToken } from './frame'
-import { deepQuerySelectorAll } from '../utils/dom'
+import { composedParent, deepQuerySelectorAll } from '../utils/dom'
 import {
   buildSensitiveTreeContext,
   getComposedParent,
@@ -976,7 +977,7 @@ export function inspectPresentedRefSemantics(
   for (
     let cur: Element | null = el;
     cur;
-    cur = cur.assignedSlot ?? cur.parentElement ?? (cur.getRootNode() as ShadowRoot).host ?? null
+    cur = composedParent(cur)
   ) {
     if (cur === source) {
       contained = true
@@ -997,6 +998,11 @@ export function inspectPresentedRefSemantics(
       /* Invalid selectors are ignored like tree construction. */
     }
   }
+  const absent = { role: '', name: '' }
+  // buildTree starts at the children of body, so the root itself is never pruned.
+  for (let ancestor = composedParent(source); ancestor && ancestor !== document.body; ancestor = composedParent(ancestor)) {
+    if (isHidden(ancestor) || blacklistSet.has(ancestor)) return absent
+  }
   const markerOnly = { allocate: () => -1, reset: () => {} }
   const vnode = buildVNode(
     source,
@@ -1005,12 +1011,12 @@ export function inspectPresentedRefSemantics(
     blacklistSet,
     ctx.whitelistSet,
     ctx.config,
-    ctx.hoverPointerSet,
+    ctx.hoverPointerSet ?? collectHoverPointerElements(source, true),
     ctx.sensitiveCtx
   )
   // Only serializer output for this exact ref target counts as presented semantics.
   // Its enclosing source can survive even when the target itself has been pruned.
-  let result = { ...inspectElementA11ySemantics(el, ctx), role: '', name: '' }
+  let result = absent
   if (!vnode) return result
   serializeVNode(
     vnode,
@@ -1020,7 +1026,7 @@ export function inspectPresentedRefSemantics(
     ctx.sensitiveCtx,
     blacklistSet,
     (target, role, name) => {
-      if (target === el) result = { ...result, role, name }
+      if (target === el) result = { role, name }
     }
   )
   return result

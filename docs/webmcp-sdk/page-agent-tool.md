@@ -114,7 +114,9 @@ registerPageAgentTool({
 
 smart 对 fill 仅让出微任务及一轮宏任务，其余动作等待 60ms 静默窗口；each 每步完整等待；endOnly 各步仅让出事件循环。批末执行一次完整等待（最后一步已完整等待则省略）。整批请求由同一个作用域追踪，之前步骤的延迟请求不会因跳过等待丢失。单次等待受 2000ms 与整批剩余预算双重约束，先到者结束；完整等待包含 30ms 登记、150ms DOM 静默（单次 DOM 阶段最多 600ms）；页面有可见 `[aria-busy="true"]` 或 `[role="progressbar"]` 时，在剩余预算内等待加载结束，包括延迟 300ms 后发出的请求。无指示且超过静默窗口才发生的防抖副作用需要后续检查；`settle: 'after'` 也不会无限延长静默窗口。
 
-同页除 clipboard 外的工具调用均串行（含 browserState/searchTree/executeJavascript），重注册共用队列并立即使旧调用失效。每步使用原编号实时解析目标，检查连接/禁用状态与 expect；新增弹窗、校验错误、原节点消失后重现（覆盖开放 ShadowRoot）或 URL 变化均会停止后续步骤。旧节点持续可见时只改文字不触发中断。closed ShadowRoot 无法观测。无自动 DOM 回滚。
+- 同一请求首次参与等待后最多阻塞 2 秒，超时后仍提示未完成，后续继续等待新请求和可见加载指示。expect 会检查祖先隐藏态和黑名单。禁用控件允许 hover 或 scroll，禁止 click、fill 和 select。
+
+同页除 clipboard 外的工具调用均串行（含 browserState/searchTree/executeJavascript），重注册共用队列并立即使旧调用失效。每步使用原编号实时解析目标，检查连接、写操作禁用状态与 expect；新增弹窗、校验错误、原节点消失后重现（覆盖开放 ShadowRoot）或 URL 变化均会停止后续步骤。旧节点持续可见时只改文字不触发中断。closed ShadowRoot 无法观测。无自动 DOM 回滚。
 
 批处理在整批结束时统一收集动作反馈，提示和写请求说明与单步共用 `announcements`、`announcementsMore` 和 `actionNote`，不会逐步重复附加。
 

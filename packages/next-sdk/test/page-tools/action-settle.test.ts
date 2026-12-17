@@ -873,3 +873,31 @@ it.each(['self', 'ancestor'])('复现：opacity:0 的 %s 加载指示不应该�
   await scope.settle()
   expect(Date.now() - start).toBeLessThan(350)
 })
+
+it('复现：旧请求超时只保留提示，新请求仍有独立的两秒等待预算', async () => {
+  vi.useFakeTimers()
+  const scope = beginAction()
+  try {
+    fetchImpl = slowFetch(10000, {})
+    void window.fetch('/old')
+    const first = scope.wait()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await first).toContain('/old')
+    const second = scope.wait()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(await second).toContain('/old')
+    void window.fetch('/new')
+    let finished = false
+    const last = scope.settle().then((note) => {
+      finished = true
+      return note
+    })
+    await vi.advanceTimersByTimeAsync(1900)
+    expect(finished).toBe(false)
+    await vi.advanceTimersByTimeAsync(100)
+    expect((await last).waitResult).toContain('/new')
+  } finally {
+    scope.dispose()
+    vi.useRealTimers()
+  }
+})

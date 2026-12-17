@@ -66,7 +66,7 @@
 - **公共入口统一前置零副作用校验**：`registerTool.execute` 与 `PAGE_AGENT_TOOL_CALL_EVENT` 两条入口均经过同一运行时校验函数——入队前先做无状态结构 Schema 校验；**获取页面共享互斥锁之后、执行任何页面副作用之前**再在锁内校验运行期动态 `maxStepsPerBatch` 限额、`sessionId` / `expectedRev` 一致性及剩余 `deadline`，不通过时不触碰 DOM、不推进 `rev`。
 - **页面共享（`window` 级）执行互斥与重注册失效**：同一页面内并发到达的 DOM 读写与脚本操作（含单步 `click`/`fill`/`select`/`scroll`/`hover`、`batch`、`browserState`、`searchTree` 与独立 `executeJavascript`）通过页面共享协调器串行排队；重新调用 `registerPageAgentTool()` 立即使旧实例在途/排队调用失效并与新实例共享互斥边界。
 - `BrowserStateSnapshot` 新增可选 `sessionId` 字段（由页面共享协调器生成，同毫秒重注册与多份 SDK 副本不重复）。
-- 批内多检查点遇阻即停：在每步副作用前、每次 `await` 返回后及批末统一 `settle()` 后、发布快照前均复核取消/代次/剩余 `deadline`；逐步骤校验 `el.isConnected`、禁用态及无 ref 分配副作用的单节点 `expect: { role?, name? }` 语义校验；基于 **DOM 节点身份 + 覆盖 `document.body` 与开放 `ShadowRoot` 的批次存续期可见态转换监听** 检测新增或消失后重新出现的模态弹窗与表单校验错误（含 light DOM 与开放 Shadow DOM 内单次 `settle` 等待期内先隐藏后重现）；检测 URL 变化。
+- 批内多检查点遇阻即停：在每步副作用前、每次 `await` 返回后及批末统一 `settle()` 后、发布快照前均复核取消/代次/剩余 `deadline`；逐步骤校验 `el.isConnected`、写操作（click/fill/select）的禁用态及无 ref 分配副作用的单节点 `expect: { role?, name? }` 语义校验；基于 **DOM 节点身份 + 覆盖 `document.body` 与开放 `ShadowRoot` 的批次存续期可见态转换监听** 检测新增或消失后重新出现的模态弹窗与表单校验错误（含 light DOM 与开放 Shadow DOM 内单次 `settle` 等待期内先隐藏后重现）；检测 URL 变化。
 - 分级等待策略 `settlePolicy`（`'smart'` 默认 / `'endOnly'` / `'each'`）及单步覆盖 `settle?: 'after' | 'none'`；将同一个绝对 `deadlineMs` 贯穿传入每次等待的全部阶段（登记等待、网络/加载指示轮询与 DOM 静默等待均实时扣减剩余预算，到期即停）；重构 `utils/network.ts` 请求追踪作用域，解除 10 秒 `ABANDONED_ACTION_MS` 对合法长批次的误清理，并增强对页面可见加载指示（`[aria-busy="true"]` / `[role="progressbar"]`）的等待感知。
 - 批末单次状态发布与完整错误外壳协议：批内不调用 `stateCache.update()`，仅在批次结束或遇阻中断时发布一次快照，保持 `rev` / `baseRev` 增量链严格连续；明确规定 `completed` / `partial` / `cancelled` / `timeout` / 前置校验失败到 MCP 外层 `isError` / `error` / `errorCode` 及事件桥 `success` 的映射，失败与部分成功均完整保留快照与 `batch` 摘要；严格禁止在 `batch` 结果、错误文案与日志中回显步骤输入 `text` 原文或敏感控件实测名称。
 - 工具说明（`page-agent-prompt.md`）补充 `batch` 使用契约：何时适合合并、按依赖分段、禁止猜测尚未渲染的 `#N`、不可逆提交按钮不与前置步骤混批。
@@ -149,3 +149,9 @@
 - expect只读投影的blacklist解析覆盖来源自身与开放ShadowRoot；来源已剪枝时无可呈现语义，不回退其原始role/name。
 
 只读投影以serializer实际呈现的精确ref目标为准：来源仍存在但合并后的目标被剪枝时，也返回空role/name，禁止回退原始名称让expect误通过。
+
+### 批内等待和呈现校验边界
+
+- 高频轮询只读取消、时间、URL 和已记录的中断原因。页面发生相关变更或到达步骤边界时检查弹窗与启用的错误检测，共用开放 ShadowRoot 列表。
+- 同一请求从首次参与等待起最多阻塞 2 秒。超时后仍报告未完成请求，后续步骤继续等待新请求和可见加载指示，整批 deadline 仍然生效。
+- expect 从来源向上检查至 document.body 之前（根本身与正式构树一样不参与剪枝），按组合树祖先校验隐藏态与黑名单，复用当前样式规则并限制匹配范围，避免返回已剪枝目标的原始语义。hover、scroll 与单步一致，允许查看禁用控件，click、fill、select 拒绝禁用目标。

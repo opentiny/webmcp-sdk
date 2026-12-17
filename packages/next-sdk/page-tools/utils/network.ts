@@ -362,13 +362,25 @@ async function sleepCancellable(ms: number, shouldStop: () => boolean) {
   while (!shouldStop() && Date.now() < until) await sleep(Math.min(10, until - Date.now()))
 }
 
-async function waitForRequests(firstId: number, options: BeginActionOptions): Promise<string | undefined> {
+async function waitForRequests(firstId: number, options: BeginActionOptions, waitStarts: WeakMap<TrackedRequest, number>): Promise<string | undefined> {
   const started = Date.now()
   const deadline = Math.min(started + (options.maxWaitMs ?? 2000), options.deadlineMs ?? Infinity)
   const shouldStop = () => Boolean(options.isCancelled?.()) || Date.now() >= deadline
   const remaining = () => Math.max(0, deadline - Date.now())
   await sleepCancellable(Math.min(30, remaining()), shouldStop)
-  const hasPending = () => [...inflight.keys()].some((id) => id >= firstId)
+  // Requests predating the first wait (endOnly) still get a full wait budget.
+  // Later arrivals get their own budget, even if the current wait ends sooner.
+  const hasPending = () => {
+    const now = Date.now()
+    let pending = false
+    for (const [id, request] of inflight) {
+      if (id < firstId) continue
+      const since = waitStarts.get(request) ?? Math.max(started, request.startedAt)
+      waitStarts.set(request, since)
+      if (now - since < (options.maxWaitMs ?? 2000)) pending = true
+    }
+    return pending
+  }
   do {
     while (!shouldStop() && (hasPending() || visibleLoadingIndicators().length > 0))
       await sleepCancellable(Math.min(50, remaining()), shouldStop)
@@ -433,8 +445,9 @@ export function beginAction(optionsOrMaxWait: number | BeginActionOptions = 2000
     abandonTimer = setTimeout(end, options.abandonMs ?? ABANDONED_ACTION_MS)
   }
   touch()
+  const waitStarts = new WeakMap<TrackedRequest, number>()
   const wait = (patch: BeginActionOptions = {}) =>
-    waitForRequests(firstId, { ...options, ...patch })
+    waitForRequests(firstId, { ...options, ...patch }, waitStarts)
   const feedback = (waitResult?: string): ActionSettleResult => {
     const { texts, more } = stopObserving()
     return { waitResult, announcements: texts, announcementsMore: more, writeRequests: describeWrites(firstId) }

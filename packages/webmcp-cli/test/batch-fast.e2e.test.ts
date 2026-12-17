@@ -302,11 +302,14 @@ it('复现：整批3秒预算内慢HTTP请求只等待单次2秒并保留waitRes
     action: 'batch',
     timeoutMs: 3000,
     settlePolicy: 'each',
-    steps: [{ action: 'fill', index: index(state, '字段0'), text: 'slow-request' }]
+    steps: [
+      { action: 'fill', index: index(state, '字段0'), text: 'slow-request' },
+      { action: 'fill', index: index(state, '字段1'), text: 'next' }
+    ]
   })
   expect(Date.now() - start).toBeLessThan(2700)
   expect(result.isError).toBeUndefined()
-  expect(result.snapshot.batch).toMatchObject({ status: 'completed', completedCount: 1 })
+  expect(result.snapshot.batch).toMatchObject({ status: 'completed', completedCount: 2 })
   expect(result.snapshot.batch.steps[0].waitResult).toContain('/slow')
   expect(result.snapshot.waitResult).toContain('/slow')
 })

@@ -306,3 +306,109 @@ it.each(['browserState', 'searchTree'])('复现：业务独立构树不能覆盖
   })
   expect(result.isError).toBeUndefined()
 })
+
+it.each(['hidden', 'aria-hidden', 'blacklist'])('复现：祖先 %s 后仍连接的 ref 不得通过 expect', async (mode) => {
+  document.body.innerHTML = '<div><input aria-label="姓名"></div>'
+  const { execute } = captureTool({ a11yConfig: { blacklist: ['.blocked'] } })
+  const state = read(await execute({ action: 'browserState' }))
+  const parent = document.querySelector('div')!
+  if (mode === 'blacklist') parent.className = 'blocked'
+  else parent.setAttribute(mode, 'true')
+  const result = await execute({
+    action: 'batch',
+    steps: [{ action: 'fill', index: ref(state, '姓名'), text: 'wrong', expect: { role: 'textbox' } }]
+  })
+  expect(result.errorCode).toBe('STEP_EXPECTATION_MISMATCH')
+  expect(document.querySelector('input')!.value).toBe('')
+})
+
+it('复现：禁用按钮可 hover 查看提示，但不可 click', async () => {
+  document.body.innerHTML = '<button title="说明">保存</button>'
+  const { execute } = captureTool()
+  const state = read(await execute({ action: 'browserState' }))
+  const index = ref(state, '保存')
+  const button = document.querySelector('button')!
+  button.disabled = true
+  const hover = vi.fn()
+  button.addEventListener('pointerover', hover)
+  const result = await execute({ action: 'batch', steps: [{ action: 'hover', index }, { action: 'click', index }] })
+  expect(hover).toHaveBeenCalledOnce()
+  expect(read(result).batch).toMatchObject({ completedCount: 1, failedStep: { action: 'click' } })
+})
+
+it('复现：静态页面等待期间不应每 10ms 重新扫描弹窗', async () => {
+  const { execute } = captureTool()
+  const state = read(await execute({ action: 'browserState' }))
+  document.body.insertAdjacentHTML('beforeend', '<div role="progressbar"></div>')
+  const query = vi.spyOn(document, 'querySelectorAll')
+  const pending = execute({ action: 'batch', timeoutMs: 600, steps: [{ action: 'fill', index: ref(state, '甲'), text: 'x' }] })
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  const count = () => query.mock.calls.filter(([selector]) => String(selector).includes('dialog')).length
+  const initial = count()
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  const extra = count() - initial
+  await pending
+  expect(initial).toBeGreaterThan(0)
+  expect(extra).toBe(0)
+})
+
+it('复现：全屏应用 body 高度为零时，expect 与从 body 子节点开始的快照一致', async () => {
+  document.body.style.cssText = 'height:0px;overflow-y:hidden'
+  document.body.innerHTML = '<main style="position:fixed;inset:0"><input aria-label="姓名"></main>'
+  try {
+    const { execute } = captureTool()
+    const state = read(await execute({ action: 'browserState' }))
+    const result = await execute({
+      action: 'batch',
+      steps: [{ action: 'fill', index: ref(state, '姓名'), text: 'ok', expect: { role: 'textbox' } }]
+    })
+    expect(result.errorCode).toBeUndefined()
+    expect(document.querySelector('input')!.value).toBe('ok')
+  } finally {
+    document.body.removeAttribute('style')
+  }
+})
+
+it('复现：最后一步已完整等待时仍应返回整批的动作提示', async () => {
+  const { execute, steps } = await form()
+  document.querySelector('input')!.addEventListener('input', () => {
+    document.body.insertAdjacentHTML('beforeend', '<div role="status">保存成功</div>')
+  })
+  const result = read(await execute({ action: 'batch', steps: steps.slice(0, 2), settlePolicy: 'each' }))
+  expect(result.batch.status).toBe('completed')
+  expect(result.announcements).toContain('保存成功')
+})
+
+it('复现：fast 批处理按选项文字优先匹配，保留多选框已选项', async () => {
+  document.body.innerHTML = `<select multiple aria-label="地区"><option selected value="杭州">上海</option>
+    <option value="hz">杭州</option></select>`
+  const { execute } = captureTool()
+  const index = ref(read(await execute({ action: 'browserState' })), '地区')
+  const steps = [{ action: 'select', index, text: '杭州' }]
+  const result = read(await execute({ action: 'batch', steps }))
+  expect(result.batch.status).toBe('completed')
+  expect(Array.from(document.querySelector('select')!.selectedOptions, o => o.value)).toEqual(['杭州', 'hz'])
+})
+
+it('复现：batch expect 与快照一样排除外部 label 内的黑名单文字', async () => {
+  document.body.innerHTML = '<label for="name">姓名<span class="blocked">忽略</span></label><input id="name">'
+  const { execute } = captureTool({ a11yConfig: { blacklist: ['.blocked'] } })
+  const state = read(await execute({ action: 'browserState' }))
+  const result = await execute({
+    action: 'batch',
+    steps: [{ action: 'fill', index: Number(state.content.match(/textbox #(\d+)/)[1]), text: 'wrong', expect: { name: '忽略' } }]
+  })
+  expect(result.errorCode).toBe('STEP_EXPECTATION_MISMATCH')
+  expect(document.querySelector('input')!.value).toBe('')
+})
+
+it('复现：iframe 移除后旧文档的 ref 不能继续在批处理中执行', async () => {
+  document.body.innerHTML = '<iframe></iframe>'
+  const frame = document.querySelector('iframe')!
+  frame.contentDocument!.body.innerHTML = '<input aria-label="收件人">'
+  const { execute } = captureTool()
+  const state = read(await execute({ action: 'browserState' }))
+  frame.remove()
+  const result = await execute({ action: 'batch', steps: [{ action: 'fill', index: ref(state, '收件人'), text: 'wrong' }] })
+  expect(result.errorCode).toBe('REF_NOT_PRESENTED')
+})
