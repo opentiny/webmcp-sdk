@@ -112,11 +112,6 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
 
   initializeBuiltinWebMCP()
 
-  // 完整工具配置（顶层选项 enableHighlight + 统一无障碍配置 a11yConfig）：与默认配置合并后
-  // 得到运行期唯一生效的配置（存于 window.__webmcpcli_toolConfig），后续可通过
-  // setPageAgentToolConfig 在运行期继续修改（追加式合并/函数式过滤/整体替换）
-  setPageAgentToolConfig(options, { mode: 'replace' })
-
   window.__webmcpcli_beforeGetBrowserState = window.__webmcpcli_beforeGetBrowserState || null // 指定网站覆盖该函数，可在其中调用 setPageAgentToolConfig 动态调整当前页面的配置
 
   // 保留 PageController ，先关闭内置mask, 再手工绑定当前项目的mask类
@@ -467,8 +462,10 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
       getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
       throw error
     } finally {
-      simulatorMask.removeBorderElement()
-      hideCursorKeepMask()
+      if (args.action !== 'clipboard') {
+        simulatorMask.removeBorderElement()
+        hideCursorKeepMask()
+      }
     }
   }
 
@@ -485,6 +482,11 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
     console.warn('[next-sdk] page-agent-tool 跳过原生 modelContext.registerTool（Chrome 146+ 可能抛出 DOMException）')
     return createHandle()
   }
+  // 完整工具配置（顶层选项 enableHighlight + 统一无障碍配置 a11yConfig）：与默认配置合并后
+  // 得到运行期唯一生效的配置（存于 window.__webmcpcli_toolConfig），后续可通过
+  // setPageAgentToolConfig 在运行期继续修改（追加式合并/函数式过滤/整体替换）
+  setPageAgentToolConfig(options, { mode: 'replace' })
+
   // Failed/skipped registration must not invalidate the tool which is still serving calls.
   const registrationId = ++coordinator.activeRegistrationId
   try {

@@ -169,11 +169,56 @@ it('复现：跳过非polyfill注册不能推进全局注册代次，原工具�
   const reset = window.__pageAgentResetSession
   vi.spyOn(webmcp, 'isBuiltinWebMCPPolyfill').mockReturnValueOnce(false)
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  registerPageAgentTool()
+  const config = window.__webmcpcli_toolConfig
+  registerPageAgentTool({ maxStepsPerBatch: 1 })
+  expect(window.__webmcpcli_toolConfig).toBe(config)
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('跳过原生'))
   expect(coordinator.activeRegistrationId).toBe(originalId)
   expect(window.__pageAgentResetSession).toBe(reset)
   expect((await execute({ action: 'browserState' })).errorCode).toBeUndefined()
   handle.resetSession()
   expect(read(await execute({ action: 'browserState' })).rev).toBe(1)
+})
+
+it('复现：脚本挂起 30 秒后返回错误，排队的页面状态继续执行', async () => {
+  const { execute } = captureTool()
+  vi.useFakeTimers()
+  try {
+    const script = execute({ action: 'executeJavascript', script: 'return new Promise(() => {})' })
+    const state = execute({ action: 'browserState' })
+    const done = vi.fn()
+    void state.then(done)
+    await vi.advanceTimersByTimeAsync(29999)
+    expect(done).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await script).toMatchObject({ isError: true })
+    expect(read(await state).rev).toBe(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('复现：clipboard 不清理其他动作的指针边框', async () => {
+  const { execute } = captureTool()
+  const mask = window.__pageAgentSimulatorMask!
+  const clear = vi.spyOn(mask, 'removeBorderElement')
+  await execute({ action: 'clipboard' })
+  expect(clear).not.toHaveBeenCalled()
+})
+
+it('复现：脚本超时在事件入口也必须为失败并透传完整结果', async () => {
+  captureTool()
+  vi.useFakeTimers()
+  try {
+    const response = eventCall({ action: 'executeJavascript', script: 'return new Promise(() => {})' })
+    await vi.advanceTimersByTimeAsync(30000)
+    const data = await response
+    expect(data).toMatchObject({
+      success: false,
+      error: expect.stringContaining('超时'),
+      result: { isError: true, error: data.error, content: [{ type: 'text', text: data.error }] }
+    })
+  } finally {
+    vi.useRealTimers()
+  }
 })

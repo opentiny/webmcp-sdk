@@ -7,7 +7,7 @@
 - [x] Task 1：运行期配置全路径扩展、包导出与高速执行通道（P2 基础）
   - 输入：`packages/next-sdk/page-tools/tool-config.ts`、`packages/next-sdk/page-tools/utils/dom.ts`、`packages/next-sdk/page-tools/handlers/{click,fill,select}.ts`、`packages/next-sdk/{index,runtime}.ts`、`packages/next-sdk/page-tools/constants.ts`
   - 产物：
-    - `tool-config.ts` 逐项更新 `PageAgentToolConfig`、`PageAgentToolConfigPatch`、`DEFAULT_PAGE_AGENT_TOOL_CONFIG`、`getPageAgentToolConfig`、`resolvePatch`、`resolveFunctionPatch`，新增并校验 `executionMode`（`'fast' | 'simulated'`，默认 `'fast'`）与 `maxStepsPerBatch`（默认 `20`，硬上限 `50`，非法值抛 `TypeError` / `RangeError`）
+    - `tool-config.ts` 逐项更新 `PageAgentToolConfig`、`PageAgentToolConfigPatch`、`DEFAULT_PAGE_AGENT_TOOL_CONFIG`、`getPageAgentToolConfig`、`resolvePatch`、`resolveFunctionPatch`，新增并校验 `executionMode`（`'fast' | 'simulated'`，默认 `'simulated'`）与 `maxStepsPerBatch`（默认 `20`，硬上限 `50`，非法值抛 `TypeError` / `RangeError`）
     - `packages/next-sdk/index.ts` 导出 `PageAgentExecutionMode`（`runtime.ts` 与 `page-tools/constants.ts` 经核对保持既有导出集合，不新增顶层符号）
     - 新增 `packages/next-sdk/page-tools/utils/fast-actions.ts`（`fastClickElement` / `fastFillElement` / `fastSelectOptionElement`）：`fastClickElement` 区分点击落点 `hitTarget`、进入事件路径 `enterPath` 与聚焦目标 `focusTarget`（沿 `composedParent` 补齐 `pointerenter`/`mouseenter`、聚焦最近适用可聚焦控件、保持原生 `hitTarget.click()` 冒泡，并校验连接态与禁用态），零动画硬等待；`fastFillElement`/`fastSelectOptionElement` 保留完整框架事件顺序（`input → change → blur`、`composed: true`、Shadow DOM、原生 value setter、`contenteditable`、`readOnly`、`disabled`）与非阻塞视觉事件
     - 抽离 `handlers/{click,fill,select,scroll,hover}.ts` 纯动作原语 `perform*`，按 `executionMode` 分发到 `fast` 或 `simulated`
@@ -119,3 +119,9 @@ node .github/scripts/pr-gate.mjs \
 F002为受控deadline/调度边界复现，不宣称已自然真实时钟复现。修复约定首个故障锁定且取消最高优先。F006文案/注释修正豁免独立新Spec；所有行为修复均附中文复现测试并回写本Spec。
 
 - [x] 复验架构检视中的空闲轮询、慢请求跨步骤等待、祖先剪枝、禁用控件与局部语义查询。
+
+- [x] 验证静态与动态进度条、增量 ShadowRoot、脚本超时释放锁、默认模式和指针兼容、跳过注册与剪贴板隔离。
+
+### 合并 dev 后的兼容性验证
+
+- [x] 验证批末复用完整等待时的提示、多选下拉框文字优先、外部标签黑名单、同源 iframe 移除及 fast 坐标与输入框原型。用例位于 `test/page-tools/batch.test.ts` 和 `test/page-tools/fast-actions.test.ts`。

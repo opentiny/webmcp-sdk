@@ -99,3 +99,43 @@ it('复现：shadow 内部 span 的 enter 不应在 host 重复触发，显式�
   expect(mouse).toHaveBeenCalledOnce()
   expect(pointer.mock.calls[0][0].composed).toBe(false)
 })
+
+it('复现：fast 点击与 hover 提供主鼠标指针属性', async () => {
+  const { performHover } = await import('../../page-tools/handlers/hover')
+  document.body.innerHTML = '<button>保存</button>'
+  const button = document.querySelector('button')!
+  document.elementsFromPoint = () => [button]
+  const events: PointerEvent[] = []
+  button.onpointerover = (event) => events.push(event)
+  fastClickElement(button)
+  await performHover(button)
+  expect(events).toHaveLength(2)
+  for (const event of events) expect(event).toMatchObject({ pointerId: 1, pointerType: 'mouse', isPrimary: true })
+})
+
+it('复现：fast 在同源 iframe 内使用局部命中坐标、外层光标坐标和所属文档的输入框原型', () => {
+  const frame = document.createElement('iframe')
+  document.body.append(frame)
+  try {
+    frame.getBoundingClientRect = () => new DOMRect(50, 80, 300, 200)
+    const doc = frame.contentDocument!
+    doc.body.innerHTML = '<button><span>确认</span></button><input>'
+    const button = doc.querySelector('button')!
+    button.getBoundingClientRect = () => new DOMRect(10, 20, 20, 20)
+    const label = doc.querySelector('span')!
+    doc.elementFromPoint = vi.fn(() => label)
+    const clicked = vi.fn()
+    label.onclick = clicked
+    const pointer = vi.fn()
+    window.addEventListener('PageAgent::MovePointerTo', pointer, { once: true })
+    fastClickElement(button)
+    expect(doc.elementFromPoint).toHaveBeenCalledWith(20, 30)
+    expect(clicked).toHaveBeenCalledOnce()
+    expect(pointer.mock.calls[0][0].detail).toEqual({ x: 70 + frame.clientLeft, y: 110 + frame.clientTop })
+    const input = doc.querySelector('input')!
+    fastFillElement(input, '新值')
+    expect(input.value).toBe('新值')
+  } finally {
+    frame.remove()
+  }
+})

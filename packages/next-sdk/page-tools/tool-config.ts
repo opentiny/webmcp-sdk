@@ -10,7 +10,7 @@ import type { A11yConfig, ResolvedA11yConfig } from './a11y/config'
 import { DEFAULT_A11Y_CONFIG, mergeA11yConfig, mergeA11yConfigs } from './a11y/config'
 import type { PageAgentToolDescriptionOptions } from './tool-description'
 
-/** DOM 执行通道：fast（默认，无动画硬等待） / simulated（拟人延时） */
+/** DOM 执行通道：fast（无动画硬等待） / simulated（默认，拟人延时） */
 export type PageAgentExecutionMode = 'fast' | 'simulated'
 export const DEFAULT_MAX_STEPS_PER_BATCH = 20
 export const HARD_MAX_STEPS_PER_BATCH = 50
@@ -25,7 +25,7 @@ export interface PageAgentToolConfig {
   removeMaskAfterToolCall?: boolean
   /** 是否启用执行 JavaScript 工具 */
   enableExecuteJavascript?: boolean
-  /** DOM 执行通道，默认 fast */
+  /** DOM 执行通道，默认 simulated */
   executionMode: PageAgentExecutionMode
   /** 单批最大步骤数，默认20，合法整数1–50 */
   maxStepsPerBatch: number
@@ -54,7 +54,7 @@ export interface PageAgentToolConfigPatch {
   removeMaskAfterToolCall?: boolean
   /** 是否启用执行 JavaScript 工具 */
   enableExecuteJavascript?: boolean
-  /** DOM 执行通道，默认 fast */
+  /** DOM 执行通道，默认 simulated */
   executionMode?: PageAgentExecutionMode
   /** 单批最大步骤数，合法整数1–50 */
   maxStepsPerBatch?: number
@@ -73,7 +73,7 @@ export const DEFAULT_PAGE_AGENT_TOOL_CONFIG: PageAgentToolConfig = {
   removeMaskAfterToolCall: true,
   enableExecuteJavascript: true,
   cursorMode: 'actionOnly',
-  executionMode: 'fast',
+  executionMode: 'simulated',
   maxStepsPerBatch: DEFAULT_MAX_STEPS_PER_BATCH,
   a11yConfig: DEFAULT_A11Y_CONFIG
 }

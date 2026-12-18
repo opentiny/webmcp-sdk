@@ -327,7 +327,12 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     fetchImpl = slowFetch(5_000, {})
     document.body.innerHTML = '<button>导出</button><div role="progressbar" aria-label="导出进度"></div>'
     const button = document.querySelector('button')!
-    button.addEventListener('click', () => void window.fetch('/api/export?id=7'))
+    const progress = document.querySelector('[role="progressbar"]')!
+    progress.remove()
+    button.addEventListener('click', () => {
+      document.body.append(progress)
+      void window.fetch('/api/export?id=7')
+    })
     const started = Date.now()
 
     const res = await handleClick({ index: 0 }, contextFor(button, []))
@@ -896,6 +901,28 @@ it('复现：旧请求超时只保留提示，新请求仍有独立的两秒等�
     expect(finished).toBe(false)
     await vi.advanceTimersByTimeAsync(100)
     expect((await last).waitResult).toContain('/new')
+  } finally {
+    scope.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('复现：常驻加载和新增确定进度条不阻塞，新增不定进度条只消耗一次预算', async () => {
+  vi.useFakeTimers()
+  document.body.innerHTML = '<div aria-busy="true"></div><div role="progressbar"></div>'
+  const scope = beginAction()
+  try {
+    document.body.insertAdjacentHTML('beforeend', '<div role="progressbar" aria-valuenow="50"></div>')
+    const first = scope.wait()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(await first).toBeUndefined()
+    document.querySelector('[aria-valuenow]')!.removeAttribute('aria-valuenow')
+    const second = scope.wait()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await second).toContain('progressbar')
+    const last = scope.settle()
+    await vi.advanceTimersByTimeAsync(250)
+    expect((await last).waitResult).toContain('progressbar')
   } finally {
     scope.dispose()
     vi.useRealTimers()

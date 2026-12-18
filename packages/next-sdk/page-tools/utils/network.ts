@@ -279,9 +279,11 @@ function installRequestTracker() {
 
 const LOADING_INDICATOR_SELECTOR = '[aria-busy="true"], [role="progressbar"]'
 
-function visibleLoadingIndicators(): string[] {
-  const found = new Set<string>()
+function visibleLoadingIndicators() {
+  const found = new Map<Element, string>()
   deepQuerySelectorAll(LOADING_INDICATOR_SELECTOR).forEach((el) => {
+    const busy = el.getAttribute('aria-busy') === 'true'
+    if (!busy && el.hasAttribute('aria-valuenow')) return
     for (let cur: Element | null = el; cur; cur = composedParent(cur)) {
       const style = window.getComputedStyle(cur)
       if (
@@ -292,18 +294,38 @@ function visibleLoadingIndicators(): string[] {
       )
         return
     }
-    const style = window.getComputedStyle(el)
-    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return
-    found.add(el.getAttribute('role') === 'progressbar' ? 'progressbar' : 'aria-busy')
+    found.set(el, busy ? 'aria-busy' : 'progressbar')
   })
-  return [...found]
+  return found
+}
+
+function trackLoadingIndicators() {
+  const baseline = visibleLoadingIndicators()
+  const firstWait = new WeakMap<Element, number>()
+  return (started: number, maxWait: number) => {
+    const visible = visibleLoadingIndicators()
+    // Once a baseline indicator disappears or changes mode it can participate again.
+    for (const [el, kind] of baseline) {
+      if (visible.get(el) !== kind) baseline.delete(el)
+    }
+    const names = new Set<string>()
+    let blocking = false
+    const now = Date.now()
+    for (const [el, kind] of visible) {
+      if (baseline.has(el)) continue
+      names.add(kind)
+      const since = firstWait.get(el) ?? started
+      firstWait.set(el, since)
+      if (now - since < maxWait) blocking = true
+    }
+    return { blocking, names: [...names] }
+  }
 }
 
 /** 等待结束时如果仍有动作期间发起的请求未完成，生成返回给模型的说明；全部完成则返回 undefined */
-function describePending(firstId: number, waitedMs: number): string | undefined {
+function describePending(firstId: number, waitedMs: number, indicators: string[]): string | undefined {
   const now = Date.now()
   const pending = [...inflight].filter(([id]) => id >= firstId).map(([, req]) => req)
-  const indicators = visibleLoadingIndicators()
   if (pending.length === 0) {
     return indicators.length === 0
       ? undefined
@@ -362,7 +384,12 @@ async function sleepCancellable(ms: number, shouldStop: () => boolean) {
   while (!shouldStop() && Date.now() < until) await sleep(Math.min(10, until - Date.now()))
 }
 
-async function waitForRequests(firstId: number, options: BeginActionOptions, waitStarts: WeakMap<TrackedRequest, number>): Promise<string | undefined> {
+async function waitForRequests(
+  firstId: number,
+  options: BeginActionOptions,
+  waitStarts: WeakMap<TrackedRequest, number>,
+  indicators: ReturnType<typeof trackLoadingIndicators>
+): Promise<string | undefined> {
   const started = Date.now()
   const deadline = Math.min(started + (options.maxWaitMs ?? 2000), options.deadlineMs ?? Infinity)
   const shouldStop = () => Boolean(options.isCancelled?.()) || Date.now() >= deadline
@@ -372,7 +399,7 @@ async function waitForRequests(firstId: number, options: BeginActionOptions, wai
   // Later arrivals get their own budget, even if the current wait ends sooner.
   const hasPending = () => {
     const now = Date.now()
-    let pending = false
+    let pending = indicators(started, options.maxWaitMs ?? 2000).blocking
     for (const [id, request] of inflight) {
       if (id < firstId) continue
       const since = waitStarts.get(request) ?? Math.max(started, request.startedAt)
@@ -382,7 +409,7 @@ async function waitForRequests(firstId: number, options: BeginActionOptions, wai
     return pending
   }
   do {
-    while (!shouldStop() && (hasPending() || visibleLoadingIndicators().length > 0))
+    while (!shouldStop() && hasPending())
       await sleepCancellable(Math.min(50, remaining()), shouldStop)
     if (shouldStop()) break
     await waitForDomSettled(
@@ -390,8 +417,8 @@ async function waitForRequests(firstId: number, options: BeginActionOptions, wai
       Math.min(options.settleTime ?? 150, remaining()),
       shouldStop
     )
-  } while (!shouldStop() && (hasPending() || visibleLoadingIndicators().length > 0))
-  return describePending(firstId, Date.now() - started)
+  } while (!shouldStop() && hasPending())
+  return describePending(firstId, Date.now() - started, indicators(started, options.maxWaitMs ?? 2000).names)
 }
 
 export interface ActionSettleResult {
@@ -445,9 +472,10 @@ export function beginAction(optionsOrMaxWait: number | BeginActionOptions = 2000
     abandonTimer = setTimeout(end, options.abandonMs ?? ABANDONED_ACTION_MS)
   }
   touch()
+  const indicators = trackLoadingIndicators()
   const waitStarts = new WeakMap<TrackedRequest, number>()
   const wait = (patch: BeginActionOptions = {}) =>
-    waitForRequests(firstId, { ...options, ...patch }, waitStarts)
+    waitForRequests(firstId, { ...options, ...patch }, waitStarts, indicators)
   const feedback = (waitResult?: string): ActionSettleResult => {
     const { texts, more } = stopObserving()
     return { waitResult, announcements: texts, announcementsMore: more, writeRequests: describeWrites(firstId) }

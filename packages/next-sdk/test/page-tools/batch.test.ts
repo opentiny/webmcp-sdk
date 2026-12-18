@@ -339,7 +339,9 @@ it('复现：禁用按钮可 hover 查看提示，但不可 click', async () => 
 it('复现：静态页面等待期间不应每 10ms 重新扫描弹窗', async () => {
   const { execute } = captureTool()
   const state = read(await execute({ action: 'browserState' }))
-  document.body.insertAdjacentHTML('beforeend', '<div role="progressbar"></div>')
+  document.querySelector('input')!.onchange = () => {
+    document.body.insertAdjacentHTML('beforeend', '<div role="progressbar"></div>')
+  }
   const query = vi.spyOn(document, 'querySelectorAll')
   const pending = execute({ action: 'batch', timeoutMs: 600, steps: [{ action: 'fill', index: ref(state, '甲'), text: 'x' }] })
   await new Promise((resolve) => setTimeout(resolve, 250))

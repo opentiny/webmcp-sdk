@@ -24,7 +24,7 @@ async function register(mode = 'fast') {
       ;(window as any).runTool = tool.execute
       return original(tool, options)
     }
-    ;(window as any).toolHandle = sdk.registerPageAgentTool({ executionMode: mode })
+    ;(window as any).toolHandle = sdk.registerPageAgentTool(mode ? { executionMode: mode } : {})
     ctx.registerTool = original
   }, mode)
 }
@@ -313,3 +313,43 @@ it('复现：整批3秒预算内慢HTTP请求只等待单次2秒并保留waitRes
   expect(result.snapshot.batch.steps[0].waitResult).toContain('/slow')
   expect(result.snapshot.waitResult).toContain('/slow')
 })
+
+it('复现：静态配额和常驻 busy 不阻塞批次，fast 点击和 hover 均报告主鼠标', async () => {
+  await page.goto(origin)
+  await page.addScriptTag({ path: resolve('../next-sdk/dist/runtime.js') })
+  await register()
+  await page.evaluate(() => {
+    document.body.innerHTML = '<div aria-busy="true"></div><div role="progressbar" aria-valuenow="30"></div><button>检查</button>'
+    const button = document.querySelector('button')!
+    button.onpointerover = (event) => {
+      if (event.isPrimary && event.pointerId === 1 && event.pointerType === 'mouse') {
+        button.dataset.count = String(Number(button.dataset.count ?? 0) + 1)
+      }
+    }
+  })
+  const state = (await call({ action: 'browserState' })).snapshot
+  const target = index(state, '检查')
+  const result = await call({
+    action: 'batch', timeoutMs: 1500, settlePolicy: 'each',
+    steps: [{ action: 'hover', index: target }, { action: 'click', index: target }]
+  })
+  expect(result.snapshot.batch.status).toBe('completed')
+  expect(result.snapshot.waitResult).toBeUndefined()
+  expect(await page.evaluate(() => document.querySelector('button')!.dataset.count)).toBe('2')
+})
+
+it('复现：默认保留 simulated，挂起脚本 30 秒后释放同页队列', async () => {
+  await page.goto(origin)
+  await page.addScriptTag({ path: resolve('../next-sdk/dist/runtime.js') })
+  await register('')
+  const started = Date.now()
+  const result = await page.evaluate(async () => {
+    const sdk = (window as any).WebMCPSDK
+    const run = (window as any).runTool
+    const script = run({ action: 'executeJavascript', script: 'return new Promise(() => {})' })
+    const state = run({ action: 'browserState' })
+    return { mode: sdk.getPageAgentToolConfig().executionMode, error: (await script).isError, rev: JSON.parse((await state).content[0].text).rev }
+  })
+  expect(result).toEqual({ mode: 'simulated', error: true, rev: 1 })
+  expect(Date.now() - started).toBeGreaterThanOrEqual(29900)
+}, 40000)

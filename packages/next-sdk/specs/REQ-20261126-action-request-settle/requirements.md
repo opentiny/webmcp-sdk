@@ -89,10 +89,12 @@
 
 ## 后续扩展（2026-12-04）
 
-默认执行改为 fast，原 300ms 无加载指示延迟场景在 simulated 下保留验证；fast 对静默窗内请求和可见 aria-busy/progressbar 期间延迟请求等待。登记/网络/DOM 阶段共用绝对预算，网络耗尽后不叠加 DOM 等待。batch 长作用域、取消和分级等待见 [batch / fast Spec](../REQ-20261204-batch-steps-fast-exec/requirements.md)。
+默认使用 simulated，原 300ms 无加载指示延迟场景在 simulated 下保留验证；fast 对静默窗内请求和新出现或激活的可见 aria-busy/progressbar 期间延迟请求等待。登记/网络/DOM 阶段共用绝对预算，网络耗尽后不叠加 DOM 等待。batch 长作用域、取消和分级等待见 [batch / fast Spec](../REQ-20261204-batch-steps-fast-exec/requirements.md)。
 
 ### 等待说明补充
 
 到单次等待上限时，存在未完成请求或仍有可见加载指示都会返回waitResult。batch每次wait/settle同样保留默认2000ms上限，并与整批deadline取较小值；步骤和顶层快照分别保留历史/最近等待说明。
 
 批处理复用请求作用域时，同一请求从首次参与等待起最多阻塞 2 秒，后续等待保留未完成说明并继续追踪新请求及可见加载指示。详见 REQ-20261204-batch-steps-fast-exec。
+
+动作前已常驻的加载指示和带 aria-valuenow 的确定进度条不阻塞。仅新出现或激活的可见指示参与等待，同一节点在单批内最多阻塞 2 秒。

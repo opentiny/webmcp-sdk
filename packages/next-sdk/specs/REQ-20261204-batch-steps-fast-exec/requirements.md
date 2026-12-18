@@ -22,7 +22,7 @@
 
 第一期（P1 + P2）聚焦两个高 ROI 基础能力：
 - **P1（顺序批处理）**：为 `page-agent-tool` 新增 `action: 'batch'`，在单次工具调用内按顺序执行多步已知操作，支持统一前置校验、同页全局互斥、分级等待、遇阻即停、结构化部分结果回传（含明确的 MCP 外层错误协议映射）与批末单次快照发布。
-- **P2（高速执行通道）**：将 DOM 交互执行与拟人化光标动画等待解耦，新增 `executionMode: 'fast' | 'simulated'` 运行期配置，默认走 `'fast'` 高速执行路径，保留完整的框架与指针进入事件兼容（React / Vue / Angular / Knockout / Shadow DOM / 中心点子节点命中）与安全检查，显著压缩单步与批量执行的浏览器侧耗时。
+- **P2（高速执行通道）**：将 DOM 交互执行与拟人化光标动画等待解耦，新增 `executionMode: 'fast' | 'simulated'` 运行期配置，默认沿用 `'simulated'`，显式设置 `'fast'` 才启用高速执行路径，保留完整的框架与指针进入事件兼容（React / Vue / Angular / Knockout / Shadow DOM / 中心点子节点命中）与安全检查，显著压缩单步与批量执行的浏览器侧耗时。
 
 ## 领域术语表
 
@@ -36,7 +36,7 @@
 ## 目标用户 / 场景
 
 - **复杂控制台表单填写（如 ECS 购买、安全组配置、工单录入）**：Agent 将同屏无级联依赖的多个填写/点击步骤打包进一个 `batch` 调用，按依赖边界分 3~5 批完成，大幅减少 LLM 往返次数。
-- **对响应速度要求极高的交互式 AI 助手**：启用默认 `'fast'` 模式后，单步与批内每个动作在浏览器侧数十毫秒级完成，结合 `batch` 使整体填写速度达到或超越熟练用户。
+- **对响应速度要求极高的交互式 AI 助手**：显式启用 `'fast'` 模式后，单步与批内每个动作在浏览器侧数十毫秒级完成，结合 `batch` 使整体填写速度达到或超越熟练用户。
 - **需要慢速可视化演示或兼容旧行为的宿主**：可通过 `registerPageAgentTool({ executionMode: 'simulated' })` 或 `setPageAgentToolConfig({ executionMode: 'simulated' })` 显式切回原有拟人延时路径。
 
 ## 参考资料 / 上下文
@@ -75,7 +75,7 @@
   - `packages/webmcp-cli/src/adapters/cdp-adapter.ts` 对 `action === 'batch'` 中途因导航销毁上下文的情况返回明确的导航中断结果（不误报全部步骤成功）。
 
 **P2：高速执行通道（`executionMode: 'fast' | 'simulated'`）**
-- `PageAgentToolConfig` / `PageAgentToolConfigPatch` / `PageAgentToolOptions`（含 `DEFAULT_PAGE_AGENT_TOOL_CONFIG`、`getPageAgentToolConfig`、`resolvePatch`、`resolveFunctionPatch` 与包根 `index.ts` 类型导出）新增运行期配置项 `executionMode`（`'fast' | 'simulated'`，默认 `'fast'`）及批量配置项 `maxStepsPerBatch`（默认 `20`，硬上限 `50`）。
+- `PageAgentToolConfig` / `PageAgentToolConfigPatch` / `PageAgentToolOptions`（含 `DEFAULT_PAGE_AGENT_TOOL_CONFIG`、`getPageAgentToolConfig`、`resolvePatch`、`resolveFunctionPatch` 与包根 `index.ts` 类型导出）新增运行期配置项 `executionMode`（`'fast' | 'simulated'`，默认 `'simulated'`）及批量配置项 `maxStepsPerBatch`（默认 `20`，硬上限 `50`）。
 - 新增独立高速动作执行模块（`fastClickElement` / `fastFillElement` / `fastSelectOptionElement`），去除 `@page-agent/page-controller` 的固定光标/点击动画延时，同时完整保留：
   - `fastClickElement` 区分点击落点、进入事件路径与聚焦目标：保留中心点内部子节点点击落点、沿 `composed` 祖先路径补齐 `pointerenter`/`mouseenter`、聚焦最近的适用可聚焦控件、并对目标执行连接态与禁用态检查，以及 `pointerdown` → `mousedown` → `focus` → `pointerup` → `mouseup` → 原生 `click()`；
   - Shadow DOM 内部目标解析与指针/表单事件的 `composed: true` 穿透（不冒泡 enter 按原生 `composed: false` 并沿组合祖先路径显式派发各一次）；
@@ -112,9 +112,9 @@
      - 同一页面并发发起写操作、读状态或独立 `executeJavascript` 时，均经页面共享协调器串行排队，互不交错改写 DOM 或污染请求追踪。
 4. **作为安全与隐私守护者，我希望批量执行结果、语义校验报错与错误信息绝不泄露密码或敏感输入原文。**
    - 验收：批次中包含向 `type="password"` 或敏感 `autocomplete` 输入框的 `fill` 步骤或指向敏感控件（含敏感名称引用链）的 `expect` 校验，无论正常完成、校验不匹配还是中途报错，返回 JSON 的 `batch.steps`、`failedStep.message`、顶层 `error` 与 `content` 均不包含输入密码原文或敏感控件原始值。
-5. **作为最终用户，我希望默认 `executionMode: 'fast'` 下页面操作极快且完整兼容主流框架与事件模型，同时保留 `simulated` 回退。**
+5. **作为最终用户，我希望显式开启 `executionMode: 'fast'` 后页面操作极快且完整兼容主流框架与事件模型，同时保留 `simulated` 回退。**
    - 验收：
-     - `executionMode: 'fast'`（默认）下，`click` 派发完整进入/按下/抬起/点击序列并解析中心点内部子节点；`fill`（含 `input` / `textarea` / `contenteditable` / `readOnly` / Shadow DOM）与 `select` 不引入 400~700ms 的光标/点击硬编码等待；纯 DOM 派发耗时 `< 50ms`；既有 `fill.test.ts`、`select.test.ts`、`tool-config.test.ts` 用例 100% 通过。
+     - `executionMode: 'fast'`（显式开启）下，`click` 派发完整进入/按下/抬起/点击序列并解析中心点内部子节点；`fill`（含 `input` / `textarea` / `contenteditable` / `readOnly` / Shadow DOM）与 `select` 不引入 400~700ms 的光标/点击硬编码等待；纯 DOM 派发耗时 `< 50ms`；既有 `fill.test.ts`、`select.test.ts`、`tool-config.test.ts` 用例 100% 通过。
      - `fast` 模式下：点击后在 DOM 静默窗口内发起的请求、以及展示 `[aria-busy="true"]` / `[role="progressbar"]` 加载指示期间延迟 300ms 才发起的请求均被 `settle()` 捕获；`executionMode: 'simulated'` 下保留原有 `@page-agent/page-controller` 路径与历史 `action-settle.test.ts` 300ms 用例回归。
      - `getPageAgentToolConfig` / `setPageAgentToolConfig`（对象 `merge`、`replace` 与函数式 patch）均正确读写并校验 `executionMode` 与 `maxStepsPerBatch`。
 6. **作为长批次调用方，我希望请求追踪、超时预算与跨包导航边界可靠，不会中途静默丢追踪、突破超时预算或把导航误报为全部成功。**
@@ -155,3 +155,11 @@
 - 高频轮询只读取消、时间、URL 和已记录的中断原因。页面发生相关变更或到达步骤边界时检查弹窗与启用的错误检测，共用开放 ShadowRoot 列表。
 - 同一请求从首次参与等待起最多阻塞 2 秒。超时后仍报告未完成请求，后续步骤继续等待新请求和可见加载指示，整批 deadline 仍然生效。
 - expect 从来源向上检查至 document.body 之前（根本身与正式构树一样不参与剪枝），按组合树祖先校验隐藏态与黑名单，复用当前样式规则并限制匹配范围，避免返回已剪枝目标的原始语义。hover、scroll 与单步一致，允许查看禁用控件，click、fill、select 拒绝禁用目标。
+
+### 架构评审后的兼容约定
+
+单步和批处理都默认 simulated，显式指定 fast 才启用高速路径。fast 点击及 hover 的指针事件模拟主鼠标，pointerId 为 1。executeJavascript 按语法选择表达式或函数体，只执行一次。从实际执行起限时 30 秒，超时返回 isError 和 error，事件桥返回 success=false 并保留完整 result，随后释放队列。计时器不能抢占同步死循环或撤销脚本已启动的异步副作用。跳过注册不覆盖配置，clipboard 不清理其他动作的高亮。
+
+加载指示仅跟踪动作后新出现或状态变化的可见 aria-busy 与不定进度条。初始常驻指示和带 aria-valuenow 的确定进度条不阻塞。同一节点在批内最多阻塞 2 秒，超时仍提示。弹窗监听初始化收集开放根，变更时仅对新增子树补挂，合并高频刷新，步骤边界同步检查。
+
+批处理复用单步动作反馈，整批汇总页面提示与写请求。目标来自同源 iframe 时检查文档是否仍有效，fast 光标使用外层坐标。expect 的名称过滤范围与快照一致，包括外部 label 内的黑名单节点。

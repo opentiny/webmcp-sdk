@@ -104,8 +104,12 @@ export function waitForDomSettled(timeout = 600, settleTime = 150, shouldStop = 
 }
 
 /** 页面级模态弹窗检测结果 */
-function queryCandidates(selector: string, roots?: Array<Document | ShadowRoot>) {
-  return roots ? roots.flatMap((root) => Array.from(root.querySelectorAll(selector))) : deepQuerySelectorAll(selector)
+function queryCandidates(selector: string, roots?: Array<Document | ShadowRoot | Element>) {
+  if (!roots) return deepQuerySelectorAll(selector)
+  return roots.flatMap((root) => {
+    if (root instanceof Element) return root.isConnected && root.matches(selector) ? [root] : []
+    return Array.from(root.querySelectorAll(selector))
+  })
 }
 
 export interface DetectedDialog {
@@ -117,7 +121,7 @@ export interface DetectedDialog {
 // 仅检测真正阻塞交互的模态弹窗（确认框、提交对话框等），
 // 不检测顶部通知横幅、站内消息等非模态提示，避免误报导致 AI 循环
 export function detectPageDialogElements(
-  identityRoots?: Array<Document | ShadowRoot>
+  identityRoots?: Array<Document | ShadowRoot | Element>
 ): Array<{ el: Element; dialog: DetectedDialog }> {
   const seen = new Set<Element>()
   const dialogs: Array<{ el: Element; dialog: DetectedDialog }> = []
@@ -177,7 +181,7 @@ export function detectPageDialogElements(
 // ─── 辅助：检测页面可见的表单校验错误 ──────────────────────────────────
 // 操作后自动扫描页面中的校验错误提示，提取文本并提醒 AI，
 // 避免 AI 卡住时不知道是因为有校验错误未处理
-export function detectValidationErrorElements(identityRoots?: Array<Document | ShadowRoot>): Array<{ el: Element; text: string }> {
+export function detectValidationErrorElements(identityRoots?: Array<Document | ShadowRoot | Element>): Array<{ el: Element; text: string }> {
   const seen = new Set<Element>()
   const errors: Array<{ el: Element; text: string }> = []
   // 校验错误选择器：ARIA 标准 + 主流 UI 框架（可配置）

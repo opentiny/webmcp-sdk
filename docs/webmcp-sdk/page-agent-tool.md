@@ -19,7 +19,7 @@ export function registerPageAgentTool(options?: PageAgentToolOptions): Registere
 | `enableHighlight`         | `boolean`                             | `false`        | 是否在页面中高亮标注可交互的元素。                                         |
 | `removeMaskAfterToolCall` | `boolean`                             | `true`         | 是否在每次工具调用后移除遮罩。宿主接管 Tab 期间通常设为 `false`。          |
 | `cursorMode`              | `'actionOnly' \| 'always' \| 'never'` | `'actionOnly'` | 鼠标光标展示策略，见下文「遮罩与光标」。                                   |
-| `executionMode` | `'fast' \| 'simulated'` | `'fast'` | DOM 执行通道；fast 去除光标动画硬等待，simulated 保留原拟人交互。 |
+| `executionMode` | `'fast' \| 'simulated'` | `'simulated'` | DOM 执行通道；fast 去除光标动画硬等待，simulated 保留原拟人交互。 |
 | `maxStepsPerBatch` | `number` | `20` | 每批最大步骤数，整数 1–50；越界抛 `RangeError`。 |
 | `a11yConfig`              | `A11yConfig`                          | -              | 统一无障碍配置，见下文「统一无障碍配置 `a11yConfig`」。                    |
 | `enableExecuteJavascript` | `boolean`                             | `true`         | 是否允许 `executeJavascript` 动作；为 `false` 时工具说明末尾追加禁用提示。 |
@@ -81,7 +81,7 @@ registerPageAgentTool({
 
 ## 顺序批处理与高速执行
 
-`executionMode` 默认 `'fast'`，去除 click/fill 的拟人动画等待；事件仍为合成事件（`isTrusted: false`）。需要旧版演示节奏时使用 `setPageAgentToolConfig({ executionMode: 'simulated' })`。两种通道都保留动作后的请求/DOM 等待，fast 不承诺业务接口耗时。`executionMode` 非法值抛 `TypeError`；这两项配置支持对象 merge、replace 与函数式 patch，未返回的字段保持当前值。
+单步与批处理的 `executionMode` 默认均为 `'simulated'`，保留原有交互节奏；事件仍为合成事件（`isTrusted: false`）。两种模式的 select 都按选项文字优先匹配并直接设置选中项。要去除 click/fill 的动画等待，可在注册时传入 `{ executionMode: 'fast' }`，或运行时调用 `setPageAgentToolConfig({ executionMode: 'fast' })`。两种通道都保留动作后的请求/DOM 等待，fast 不承诺业务接口耗时。`executionMode` 非法值抛 `TypeError`；这两项配置支持对象 merge、replace 与函数式 patch，未返回的字段保持当前值。
 
 先用 `browserState` 或 `searchTree` 获取真实编号，再将同屏已知步骤按顺序合并：
 
@@ -112,7 +112,10 @@ registerPageAgentTool({
 | `stopOnValidationError` | 默认 true；false 只关闭校验错误中断，不关闭弹窗/导航/取消/超时检查 |
 | `responseMode` | full / diff（默认）/ both；部分失败与超时强制 full |
 
-smart 对 fill 仅让出微任务及一轮宏任务，其余动作等待 60ms 静默窗口；each 每步完整等待；endOnly 各步仅让出事件循环。批末执行一次完整等待（最后一步已完整等待则省略）。整批请求由同一个作用域追踪，之前步骤的延迟请求不会因跳过等待丢失。单次等待受 2000ms 与整批剩余预算双重约束，先到者结束；完整等待包含 30ms 登记、150ms DOM 静默（单次 DOM 阶段最多 600ms）；页面有可见 `[aria-busy="true"]` 或 `[role="progressbar"]` 时，在剩余预算内等待加载结束，包括延迟 300ms 后发出的请求。无指示且超过静默窗口才发生的防抖副作用需要后续检查；`settle: 'after'` 也不会无限延长静默窗口。
+smart 对 fill 仅让出微任务及一轮宏任务，其余动作等待 60ms 静默窗口；each 每步完整等待；endOnly 各步仅让出事件循环。批末执行一次完整等待（最后一步已完整等待则省略）。整批请求由同一个作用域追踪，之前步骤的延迟请求不会因跳过等待丢失。单次等待受 2000ms 与整批剩余预算双重约束，先到者结束；完整等待包含 30ms 登记、150ms DOM 静默（单次 DOM 阶段最多 600ms）；页面新增或激活可见 `[aria-busy="true"]` 或 `[role="progressbar"]` 时，在剩余预算内等待加载结束，包括延迟 300ms 后发出的请求。无指示且超过静默窗口才发生的防抖副作用需要后续检查；`settle: 'after'` 也不会无限延长静默窗口。
+
+- 动作前已常驻的加载指示和带 `aria-valuenow` 的确定进度条不会阻塞。新增或激活的可见加载指示在同一批内每个节点最多阻塞 2 秒。
+- `executeJavascript` 从开始执行起限时 30 秒，超时返回 `isError: true` 和错误说明，事件桥返回 `success: false` 并透传完整结果，随后释放队列。同步死循环无法由计时器打断，已经启动的异步操作可能继续执行。
 
 - 同一请求首次参与等待后最多阻塞 2 秒，超时后仍提示未完成，后续继续等待新请求和可见加载指示。expect 会检查祖先隐藏态和黑名单。禁用控件允许 hover 或 scroll，禁止 click、fill 和 select。
 

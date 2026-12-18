@@ -31,8 +31,9 @@ export async function performHover(el: HTMLElement) {
   ]
 
   for (const { type, bubbles, usePointer } of eventSequence) {
-    const EventClass = usePointer ? PointerEvent : MouseEvent
+    const EventClass = usePointer && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent
     targetEl.dispatchEvent(new EventClass(type, {
+      ...(usePointer ? { pointerId: 1, pointerType: 'mouse', isPrimary: true } : {}),
       bubbles,
       composed: true,
       cancelable: true,

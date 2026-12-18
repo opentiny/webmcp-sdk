@@ -12,7 +12,7 @@ export function captureTool(options: PageAgentToolOptions = {}) {
     execute = tool.execute
     return original(tool, options)
   })
-  const handle = registerPageAgentTool(options)
+  const handle = registerPageAgentTool({ executionMode: 'fast', ...options })
   spy.mockRestore()
   return { execute: (args: any) => execute(args), handle }
 }

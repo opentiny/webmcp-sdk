@@ -8,7 +8,7 @@
 
 1. **执行层解耦（P2）**：
    - 将基础交互 handler（`click` / `fill` / `select` / `hover` / `scroll`）拆分为**纯动作原语（`performClick` / `performFill` / `performSelect` / `performHover` / `performScroll`）**与**工具外层封装（`settle` + `buildBrowserStateResponse`）**。
-   - 新增 `utils/fast-actions.ts`，在 `executionMode === 'fast'`（默认）下直接派发标准无延时 DOM 与框架兼容事件序列（完整保留指针进入事件、中心点子节点命中、Shadow DOM 穿透与原生 setter 写值），同时通过非阻塞方式更新 `SimulatorMask` 指针位置与元素边框；`executionMode === 'simulated'` 时仍委托 `@page-agent/page-controller` 保持向后兼容。
+   - 新增 `utils/fast-actions.ts`，在 `executionMode === 'fast'`（显式开启）下直接派发标准无延时 DOM 与框架兼容事件序列（完整保留指针进入事件、中心点子节点命中、Shadow DOM 穿透与原生 setter 写值），同时通过非阻塞方式更新 `SimulatorMask` 指针位置与元素边框；`executionMode === 'simulated'` 时仍委托 `@page-agent/page-controller` 保持向后兼容。
 2. **批处理编排层（P1）**：
    - 新增 `handlers/batch.ts`，编排白名单子动作（`click` / `fill` / `select` / `scroll` / `hover`）的顺序执行、公共入口统一零副作用校验、逐步骤实时目标解析与无副作用单节点 `expect` 语义校验、分级 `settlePolicy`（消费剩余 `deadline` 预算）、基于 **DOM 节点身份 + 可见态** 的中断检测、**批末 `settle` 后复核**，以及批末单次 `buildBrowserStateResponse()` 发布（绝不在批内调用 `stateCache.update()`）。
    - 定义清晰的状态到 MCP 外壳（`isError` / `error` / `errorCode`）与事件桥 `success` 映射协议，确保部分成功/超时/取消均同时给出正确错误信号与完整现场回执。
@@ -25,7 +25,7 @@
 | 路径 | 变更类型 | 职责 |
 |---|---|---|
 | `packages/next-sdk/page-tools/schema.ts` | 修改 | 新增可序列化判别联合 `batchStepSchema`、`action: 'batch'`、批量参数及统一运行时校验 `validateBatchInputStructure` |
-| `packages/next-sdk/page-tools/tool-config.ts` | 修改 | `PageAgentToolConfig` / `Patch` / `DEFAULT_PAGE_AGENT_TOOL_CONFIG` / `getPageAgentToolConfig` / `resolvePatch` / `resolveFunctionPatch` 新增并校验 `executionMode`（默认 `'fast'`）与 `maxStepsPerBatch`（默认 `20`，硬上限 `50`） |
+| `packages/next-sdk/page-tools/tool-config.ts` | 修改 | `PageAgentToolConfig` / `Patch` / `DEFAULT_PAGE_AGENT_TOOL_CONFIG` / `getPageAgentToolConfig` / `resolvePatch` / `resolveFunctionPatch` 新增并校验 `executionMode`（默认 `'simulated'`）与 `maxStepsPerBatch`（默认 `20`，硬上限 `50`） |
 | `packages/next-sdk/page-tools/context.ts` | 修改 | 新增错误码（`INVALID_BATCH_INPUT`、`STALE_BATCH_CONTEXT`、`STEP_EXPECTATION_MISMATCH`、`BATCH_INTERRUPTED`、`BATCH_TIMEOUT`）、`sessionId`、`BatchExecutionSummary` 与 `createBatchOutcomeResult` 外壳映射辅助 |
 | `packages/next-sdk/page-tools/utils/fast-actions.ts` | 新增 | `fastClickElement`、`fastFillElement`、`fastSelectOptionElement` 无延时高兼容 DOM 执行原语 |
 | `packages/next-sdk/page-tools/utils/execution-coordinator.ts` | 新增 | 挂在 `window.__pageAgentExecutionCoordinator` 的页面共享互斥队列、全局注册代次与防撞 `sessionId` 分配器 |
@@ -46,7 +46,7 @@
 ### 1. 运行期配置扩展（`tool-config.ts`）
 
 ```typescript
-/** DOM 动作执行模式：fast（默认，无光标飞行硬等待） / simulated（沿用 page-controller 拟人延时） */
+/** DOM 动作执行模式：fast（无光标飞行硬等待） / simulated（默认，沿用 page-controller 拟人延时） */
 export type PageAgentExecutionMode = 'fast' | 'simulated'
 
 export const DEFAULT_MAX_STEPS_PER_BATCH = 20
@@ -57,7 +57,7 @@ export interface PageAgentToolConfig {
   removeMaskAfterToolCall?: boolean
   enableExecuteJavascript?: boolean
   cursorMode: PageAgentCursorMode
-  /** DOM 交互执行通道，默认 'fast' */
+  /** DOM 交互执行通道，默认 'simulated' */
   executionMode: PageAgentExecutionMode
   /** 单次 batch 允许的最大步骤数，默认 20，硬上限 50 */
   maxStepsPerBatch: number
@@ -66,7 +66,7 @@ export interface PageAgentToolConfig {
 ```
 
 配置读写规范化要求（必须全部显式覆盖）：
-- `DEFAULT_PAGE_AGENT_TOOL_CONFIG`：显式包含 `executionMode: 'fast'`、`maxStepsPerBatch: 20`；
+- `DEFAULT_PAGE_AGENT_TOOL_CONFIG`：显式包含 `executionMode: 'simulated'`、`maxStepsPerBatch: 20`；
 - `getPageAgentToolConfig()`：未初始化分支显式返回上述默认值；
 - `resolvePatch()` 与 `resolveFunctionPatch()`：显式按 `patch.executionMode ?? base.executionMode`、`patch.maxStepsPerBatch ?? base.maxStepsPerBatch` 合并（保证函数式 patch 只改其他字段时不丢失 `executionMode` / `maxStepsPerBatch`）；
 - 非法值防御：`executionMode` 非 `'fast' | 'simulated'` 时抛出带 `[next-sdk]` 前缀的 `TypeError`；`maxStepsPerBatch` 非 `[1, 50]` 区间正整数时抛出带 `[next-sdk]` 前缀的 `RangeError`。
@@ -287,12 +287,12 @@ export function inspectElementA11ySemantics(
   - `detectPageDialogElements(): Array<{ el: Element; dialog: DetectedDialog }>`
   - `detectValidationErrorElements(): Array<{ el: Element; text: string }>`
 - 既有 `detectPageDialog()` 与 `detectValidationErrors()` 直接映射上述结果，对外签名与行为完全不变。
-- `batch` 维护 `knownDialogEls: Set<Element>`、`knownValidationErrorEls: Set<Element>` 及批次存续期覆盖 **`document.body` 与全部开放 `ShadowRoot`** 的可见态转换监听器（复用单一 `MutationObserver` 实例 + `observedRoots: WeakSet<Node>`，与 `utils/scroll.ts` `dispatchWheel` 的穿透观察模式一致）：
-  - **初始挂载范围**：批次启动时记录初始可见弹窗/校验错误节点集合；对 `document.body` 以及通过每个根一次 `TreeWalker` 广度优先收集并在本轮检测中共享的全部开放 `ShadowRoot` 统一调用 `observer.observe(root, { childList: true, subtree: true, attributes: true })`（**不设 `attributeFilter`**，监听全部属性变更以兼容 `[data-state="closed"]` 等自定义 CSS 显隐机制以及 `a11y/constants.ts` 默认校验错误选择器中的 `[aria-invalid="true"]`、`[role="alert"]` 等属性转换，与 `utils/scroll.ts` `dispatchWheel` 保持一致），并登记进 `observedRoots`（`mode: 'closed'` 的 ShadowRoot 既无法被 `detectPageDialog()`/`detectValidationErrors()` 遍历也无法被观察，属浏览器平台边界）。
+- `batch` 维护 `knownDialogEls: Set<Element>`、`knownValidationErrorEls: Set<Element>` 及批次存续期覆盖 **`document.body` 与全部开放 `ShadowRoot`** 的可见态转换监听器（复用单一 `MutationObserver` 实例 + `roots: Set<Document | ShadowRoot>`，与 `utils/scroll.ts` `dispatchWheel` 的穿透观察模式一致）：
+  - **初始挂载范围**：批次启动时记录初始可见弹窗/校验错误节点集合；对 `document.body` 以及通过每个根一次 `TreeWalker` 递归收集并在本轮检测中共享的全部开放 `ShadowRoot` 统一调用 `observer.observe(root, { childList: true, subtree: true, attributes: true })`（**不设 `attributeFilter`**，监听全部属性变更以兼容 `[data-state="closed"]` 等自定义 CSS 显隐机制以及 `a11y/constants.ts` 默认校验错误选择器中的 `[aria-invalid="true"]`、`[role="alert"]` 等属性转换，与 `utils/scroll.ts` `dispatchWheel` 保持一致），并登记进 `roots`（`mode: 'closed'` 的 ShadowRoot 既无法被 `detectPageDialog()`/`detectValidationErrors()` 遍历也无法被观察，属浏览器平台边界）。
   - **动态新增开放 `ShadowRoot` 的发现与挂载**：
     1. 每次 `MutationObserver` 回调收到 `addedNodes` 时，遍历新增 `Element` 及其子树（穿透嵌套开放 `ShadowRoot`），将尚未登记的新开放 `ShadowRoot` 立即挂入同一 `observer`；
     2. 每个检查点扫描时同样补挂期间对既有宿主动态 `attachShadow({ mode: 'open' })` 产生的新开放 `ShadowRoot`（其内部出现的弹窗/校验错误节点不在初始 `knownSet` 中，检查点可直接作为新增节点检出）。
-  - **等待期间的瞬态消失/重现捕获**：在 `MutationObserver` 回调（每次微任务投递即同步判定，不使用额外异步防抖跳过中间帧）及检查点前置 `observer.takeRecords()` 中：
+  - **等待期间的瞬态消失/重现捕获**：在 `MutationObserver` 回调（每次投递同步复核已知节点的消失，新增候选按 16ms 窗口合并检测，步骤边界同步刷新）及检查点前置 `observer.takeRecords()` 中：
     1. 先检查并挂载新开放 `ShadowRoot`；
     2. 核查当前 `knownDialogEls` / `knownValidationErrorEls` 中是否有节点已脱离文档或不再出现在当前可见集合中，一旦消失立即将其从对应 `knownSet` 移除；
     3. 若当前可见集合中存在 `!knownSet.has(el)` 的节点（包含 light DOM 或开放 `ShadowRoot` 内此前隐藏被移除、随后在同一 `settle` 内又重新变为可见的同一节点），立即置位中断标记 `reappearedInterrupt` 供下一检查点消费。
@@ -301,9 +301,9 @@ export function inspectElementA11ySemantics(
 ### 4. `fast` 模式下等待契约与请求追踪重构（`utils/network.ts`）
 
 #### 等待契约明确声明
-- **`executionMode: 'fast'`（默认）**：
+- **`executionMode: 'fast'`（显式开启）**：
   - 完整 `settle()` 保持 `30ms 登记 + 150ms DOM 静默（上限 600ms）+ 上限 2000ms 网络请求`；
-  - **新增可见加载指示感知**：在 `waitForRequests()` 循环中，若页面存在可见的 `[aria-busy="true"]` 或 `[role="progressbar"]`（复用 `visibleLoadingIndicators()`），且未到达等待上限，则继续每 50ms 轮询等待直到加载指示消失、所有期间新发起的请求落定且 DOM 稳定，或到达上限（从而覆盖“点击后先显示加载指示，300ms 后才发出请求”的真实异步加载模式）；
+  - **新增可见加载指示感知**：在 `waitForRequests()` 循环中，若页面新增或激活可见的 `[aria-busy="true"]` 或 `[role="progressbar"]`（复用 `visibleLoadingIndicators()`），且未到达等待上限，则继续每 50ms 轮询等待直到加载指示消失、所有期间新发起的请求落定且 DOM 稳定，或到达上限（从而覆盖“点击后先显示加载指示，300ms 后才发出请求”的真实异步加载模式）；
   - **边界声明**：对于**没有可见加载指示**且防抖/定时器延迟**超过当前静默窗口（>150ms）**才发出的请求或异步校验，`settle()` 不会盲等（与 `REQ-20261126-action-request-settle` 第 85 行原始契约严格一致）；这类场景由模型通过显式等待/下一轮状态检查或业务提供标准 `aria-busy` / `progressbar` 处理；
   - 原 `action-settle.test.ts:173`（无加载指示、依赖旧 `clickElement` 200ms 动画延迟的 300ms 定时器用例）在 `executionMode: 'simulated'` 下保持 100% 回归通过；在 `executionMode: 'fast'` 下补充覆盖“DOM 静默窗内延迟发请求”与“带可见加载指示延迟 300ms 发请求”两条核心用例。
 
@@ -413,7 +413,7 @@ interface PageAgentExecutionCoordinator {
 | 符号或行为 | 变更类型 | 说明 |
 |---|---|---|
 | `inputSchema.action` 新增 `'batch'` 与可序列化 `batchStepSchema` | 新增 | 支持在单次调用内顺序执行白名单子动作，双入口统一运行时校验 |
-| `PageAgentToolConfig.executionMode`（默认 `'fast'`） | 新增 | 默认高速执行通道（保留完整进入事件与子节点命中，无动画硬等待）；可设 `'simulated'` 回退 |
+| `PageAgentToolConfig.executionMode`（默认 `'simulated'`） | 新增 | 可选高速执行通道（保留完整进入事件与子节点命中，无动画硬等待）；可设 `'simulated'` 回退 |
 | `PageAgentToolConfig.maxStepsPerBatch`（默认 `20`，硬上限 `50`） | 新增 | 限制单批最大步数；`get/set/resolvePatch/resolveFunctionPatch` 全路径显式支持并做合法性校验 |
 | `BrowserStateSnapshot.sessionId` | 新增 | 页面共享协调器生成的全局唯一不可复用会话标识 |
 | `BrowserStateSnapshot.batch` | 新增 | `action: 'batch'` 时返回的逐步骤结构化执行摘要（不含敏感输入原文） |
@@ -428,7 +428,7 @@ interface PageAgentExecutionCoordinator {
 1. **`executionMode: 'fast'` 下无加载指示的延迟请求/防抖边界**：
    - 去除旧 `clickElement` 200ms 动画硬等待后，若页面点击后**既无可见加载指示（`aria-busy`/`progressbar`）**、又用 `>150ms` 定时器/防抖延迟发请求或异步校验，该延迟副作用不会在当次 `settle()` 内被盲等（这与 `REQ-20261126-action-request-settle` 第 85 行原始契约一致）。
    - **缓解措施**：① `settle()` 增强识别可见加载指示并在上限内持续等待；② 对强依赖旧 200ms 动画延时的个别历史场景，可通过 `executionMode: 'simulated'` 一键回退；③ 批处理中已知触发防抖/联动的步骤可显式标 `settle: 'after'` 或拆为下一批检查点。
-2. **默认 `fast` 通道对特殊 DOM 组件的兼容**：
+2. **可选 `fast` 通道对特殊 DOM 组件的兼容**：
    - `fastClickElement` 完整保留 `pointerover`/`pointerenter`/`mouseover`/`mouseenter`、中心点内部子节点命中与原生 `click()`，`fastFillElement` 保留原生 setter + `input → change → blur` + Shadow DOM 穿透；同时保留 `simulated` 回退。
 3. **重注册或多份 SDK 副本并存**：
    - 通过 `window.__pageAgentExecutionCoordinator` 统一互斥与注册代次，杜绝新旧实例并发交错与同毫秒 `sessionId` 碰撞。
@@ -481,3 +481,13 @@ DOM 静默与批次可见态监听过滤 SDK 自身遮罩/高亮层的 MutationR
 - 高频轮询只读取消、时间、URL 和已记录的中断原因。页面发生相关变更或到达步骤边界时检查弹窗与启用的错误检测，共用开放 ShadowRoot 列表。
 - 同一请求从首次参与等待起最多阻塞 2 秒。超时后仍报告未完成请求，后续步骤继续等待新请求和可见加载指示，整批 deadline 仍然生效。
 - expect 从来源向上检查至 document.body 之前（根本身与正式构树一样不参与剪枝），按组合树祖先校验隐藏态与黑名单，复用当前样式规则并限制匹配范围，避免返回已剪枝目标的原始语义。hover、scroll 与单步一致，允许查看禁用控件，click、fill、select 拒绝禁用目标。
+
+### 架构评审后的兼容约定
+
+单步和批处理都默认 simulated，显式指定 fast 才启用高速路径。fast 点击及 hover 的指针事件模拟主鼠标，pointerId 为 1。executeJavascript 按语法选择表达式或函数体，只执行一次。从实际执行起限时 30 秒，超时返回 isError 和 error，事件桥返回 success=false 并保留完整 result，随后释放队列。计时器不能抢占同步死循环或撤销脚本已启动的异步副作用。跳过注册不覆盖配置，clipboard 不清理其他动作的高亮。
+
+加载指示仅跟踪动作后新出现或状态变化的可见 aria-busy 与不定进度条。初始常驻指示和带 aria-valuenow 的确定进度条不阻塞。同一节点在批内最多阻塞 2 秒，超时仍提示。弹窗监听初始化收集开放根，变更时仅对新增子树补挂，合并高频刷新，步骤边界同步检查。
+
+批处理共用一个动作窗口。步骤和批末等待调用 `wait()`，在返回前统一调用 `feedback(waitResult)` 收集提示与写请求，最后通过 `dispose()` 释放。与单步一样，提示写入 `announcements` 和 `announcementsMore`，仅 diff 无变化且存在写请求时附加 `actionNote`。
+
+批处理取 ref 时沿用单步的当前文档检查。fast 在元素所属文档中命中目标并派发局部坐标，绘制光标时通过 `frameOffset` 加上各层 iframe 偏移。单节点语义投影按快照的 document.body 范围解析黑名单，避免漏掉外部关联标签中的排除项。

@@ -31,7 +31,9 @@ describe('agy 检视意见复现', () => {
     async (settlePolicy) => {
       const { execute } = captureTool()
       const state = read(await execute({ action: 'browserState' }))
-      document.body.insertAdjacentHTML('beforeend', '<div role="progressbar">加载中</div>')
+      document.querySelector('input')!.onchange = () => {
+        document.body.insertAdjacentHTML('beforeend', '<div role="progressbar">加载中</div>')
+      }
       vi.useFakeTimers()
       let finished = false
       const pending = execute({
