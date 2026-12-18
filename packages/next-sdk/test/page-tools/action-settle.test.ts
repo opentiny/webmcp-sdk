@@ -366,6 +366,23 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     expect(text).not.toContain('SECRET')
   })
 
+  it('复现：未完成的同源 XHR 地址带用户信息；步骤 click 且请求超过上限；期望用户信息处标出 …，不能与不带用户信息的地址相同', async () => {
+    xhrSendImpl = xhrLoadAfter(5_000)
+    document.body.innerHTML = '<button>报表</button>'
+    const button = document.querySelector('button')!
+    button.addEventListener('click', () => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('GET', `${location.protocol}//admin:SECRET-PW@${location.host}/api/report`)
+      xhr.send()
+    })
+
+    const res = await handleClick({ index: 0 }, contextFor(button, []))
+
+    const text = res.content[0].text
+    expect(text).toContain(`GET ${location.protocol}//…@${location.host}/api/report（`)
+    expect(text).not.toContain('SECRET-PW')
+  })
+
   it('未完成的请求地址没有被省略的部分时不加标记，路径过长时截断后保留查询串标记', async () => {
     fetchImpl = slowFetch(5_000, {})
     const longPath = `/api/${'segment/'.repeat(12)}end`

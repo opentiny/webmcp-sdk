@@ -26,7 +26,7 @@
 
 ### In Scope
 
-- `displayUrl` 在删去内容的位置标出 `…`：有查询串时末尾加 `?…`，有 hash 时加 `#…`，跨域地址带用户信息时 origin 写为 `协议//…@主机`，路径参数写为 `;…`。原地址没有这些部分时不加标记。
+- `displayUrl` 在删去内容的位置标出 `…`：有查询串时末尾加 `?…`，有 hash 时加 `#…`，带用户信息时输出 origin（同源地址也输出）并写为 `协议//…@主机`，路径参数写为 `;…`。原地址没有这些部分时不加标记。
 - 路径（跨域时含 origin）超过 80 个字符时截断为 79 个字符加 `…`，再接 `?…` / `#…` 标记，标记不被截掉。
 - 非 http(s) 地址只输出协议加 `…`（如 `data:…`）。无法解析的地址仍输出 `[无效地址]`（见 `REQ-20261214-action-feedback`），不输出原文的任何部分。
 - 工具说明增加一条规则：工具结果中的请求地址与 iframe 的 `src` 只用于识别请求或来源，`…` 处已省略，不要用这些地址发请求或导航。
@@ -43,18 +43,19 @@
    - 验收：动作期间发出 `/api/export?id=7&access_token=SECRET-TOKEN#top` 且超过等待上限，`waitResult` 包含 `GET /api/export?…#…（`，不含 `SECRET-TOKEN`、`access_token`、`#top`。
    - 验收：发出 `https://user:pw@files.example.com/dl/report.csv?X-Amz-Signature=SIG-VALUE`，`waitResult` 包含 `GET https://…@files.example.com/dl/report.csv?…（`，不含 `user:pw`、`SIG-VALUE`。
    - 验收：跨源 iframe 的 `src` 为 `https://pay.example.com/checkout?token=abc123#step2`，iframe 行为 `- iframe [src="https://pay.example.com/checkout?…#…" cross-origin] "支付"`。
-   - 验收：地址没有查询串与 hash 时，输出不带标记。
+   - 验收：地址没有查询串、hash、用户信息与路径参数，且不超过 80 个字符时，输出不带标记（如 `GET /api/list（`）。
    - 验收：路径超过 80 个字符且带查询串时，输出以 `…?…` 结尾。
 2. 作为 Agent，我不希望看到地址中的凭据或会话标识。
    - 验收：iframe 的 `src` 为无法解析的 `http://user:secret@bad host/a?x` 时，iframe 行不含 `secret`，来源为 `[无效地址]`。
    - 验收：动作期间发出 `data:text/plain,SECRET` 与 `/p;jsessionid=SECRET/list` 且超过等待上限，`waitResult` 包含 `GET data:…（` 与 `GET /p;…/list（`，不含 `SECRET`。
+   - 验收：动作期间以 XHR 发出带用户信息的同源地址 `http://admin:SECRET-PW@<当前主机>/api/report` 且超过等待上限，`waitResult` 包含 `GET http://…@<当前主机>/api/report（`，不含 `SECRET-PW`。
 3. 作为 Agent，我希望工具说明告诉我这些地址的用途与限制。
    - 验收：工具说明包含规则：工具结果中的请求地址与 iframe 的 `src` 只用于识别，`…` 处已省略，不要用来发请求或导航。
 
 ## 非功能要求
 
 - 不新增公开 API、配置项或导出类型。
-- 标记最多给输出增加 4 个字符（`?…#…`）与跨域用户信息的 `…@`。
+- 标记最多给输出增加 4 个字符（`?…#…`）与用户信息的 `…@`；同源地址带用户信息时另外输出 origin。
 
 ## 完成定义
 

@@ -9,7 +9,7 @@
 1. `new URL(url, location.href)` 解析失败时返回 `[无效地址]`，不输出原文的任何部分：原文在 `?` 之前可能含用户信息。
 2. 协议不是 `http:` / `https:` 时返回 `协议…`（如 `data:…`、`blob:…`）。`data:` 地址的路径就是内容本身，`blob:` 地址内嵌另一个地址，都不输出。
 3. 路径中每段的 `;` 及其后内容替换为 `;…`（如 `/p;jsessionid=…/list` → `/p;…/list`），路径参数常带会话标识。
-4. 同源时主体为路径；跨域时主体为 `origin + 路径`，带用户信息时 origin 写为 `协议//…@主机`。
+4. 同源且不带用户信息时主体为路径；其他情况主体为 `origin + 路径`，带用户信息时 origin 写为 `协议//…@主机`。`URL.origin` 不含用户信息，同源地址若只输出路径，删去的用户信息就没有位置标记。
 5. 主体超过 80 个字符时截断为 79 个字符加 `…`。
 6. 有查询串时接 `?…`，有 hash 时接 `#…`。标记在截断之后追加，不会被截掉。
 
@@ -17,6 +17,7 @@
 | --- | --- |
 | `/api/export?id=7&access_token=X#top`（同源） | `/api/export?…#…` |
 | `https://u:p@files.example.com/dl/a.csv?sig=X` | `https://…@files.example.com/dl/a.csv?…` |
+| `https://u:p@app.example/a`（当前页面在 `https://app.example`） | `https://…@app.example/a` |
 | `/p;jsessionid=X/list` | `/p;…/list` |
 | `data:text/plain,X` | `data:…` |
 | `http://u:p@bad host/a?x`（无法解析） | `[无效地址]` |
