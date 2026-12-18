@@ -72,7 +72,7 @@
 8. 作为 Agent，我希望页面在渲染加载态之后才发出的请求也能等到结果。
    - 验收：点击后先显示「加载中…」，在 `clickElement` 返回后（click 之后 300ms）才发出请求时，`handleClick` 返回前 DOM 已渲染结果。
 9. 作为页面用户，我不希望请求地址里的 token 或签名通过 `waitResult` 发给模型。
-   - 验收：未完成请求的地址带 `access_token`、`X-Amz-Signature`、`user:pass@` 与 hash 时，结果只含 `GET /api/export` 与 `GET https://files.example.com/dl/report.csv`，不含这些值。
+   - 验收：未完成请求的地址带 `access_token`、`X-Amz-Signature`、`user:pass@` 与 hash 时，结果只列出方法与脱敏后的地址，不含这些值（地址格式的验收见 `REQ-20261215-display-url-omission` 用户故事 1）。
 
 ## 非功能要求
 
