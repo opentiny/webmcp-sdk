@@ -643,6 +643,28 @@ describe('动作结果的 actionNote', () => {
     }
   )
 
+  it('复现：<base> 指向不透明地址时 POST 相对地址被拒绝；步骤 click；期望地址为 [无效地址]，不能显示为按页面地址解析的路径', async () => {
+    fetchResponse = async () => Promise.reject(new TypeError('Failed to parse URL'))
+    const base = document.head.appendChild(document.createElement('base'))
+    base.href = 'about:blank'
+    document.body.innerHTML = '<button>保存</button>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      window.fetch('save', { method: 'POST' }).catch(() => {})
+    })
+
+    try {
+      const run = captureTool()
+      const index = await refOf(run, '保存')
+
+      const state = await run({ action: 'click', index })
+
+      expect(state.actionNote).toContain('POST [无效地址]（未收到响应）')
+      expect(state.actionNote).not.toContain('/save')
+    } finally {
+      base.remove()
+    }
+  })
+
   it('超过 3 项时说明另有几项不同的请求未列出，相同方法、地址与结果的请求合并为一项', async () => {
     document.body.innerHTML = '<button>批量提交</button>'
     document.querySelector('button')!.addEventListener('click', async () => {

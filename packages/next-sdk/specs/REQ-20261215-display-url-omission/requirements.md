@@ -29,7 +29,7 @@
 
 - `displayUrl` 在删去内容的位置标出 `…`：有查询串时末尾加 `?…`，有 hash 时加 `#…`，带用户信息时输出 origin（同源地址也输出）并写为 `协议//…@主机`，路径参数写为 `;…`。原地址没有这些部分时不加标记；`;` 后为空时没有删去内容，不加标记。
 - 输出的路径（输出 origin 时连同 origin）超过 80 个字符时截断为 79 个字符加 `…`，再接 `?…` / `#…` 标记，标记不被截掉。
-- 请求地址在登记时按当时的 `document.baseURI` 解析为绝对地址，与浏览器解析 `fetch`、XHR `open` 相对地址的基准和时机一致。
+- 请求地址在登记时按当时的 `document.baseURI` 解析为绝对地址，与浏览器解析 `fetch`、XHR `open` 相对地址的基准和时机一致；登记时无法解析的地址输出 `[无效地址]`，不在输出时按页面地址重新解析。
 - 非 http(s) 地址只输出协议加 `…`（如 `data:…`）。无法解析的地址仍输出 `[无效地址]`（见 `REQ-20261214-action-feedback`），不输出原文的任何部分。
 - 工具说明增加一条规则：工具结果中的请求地址与 iframe 的 `src` 只用于识别请求或来源，`…` 处已省略，不要用这些地址发请求或导航。
 
@@ -49,6 +49,7 @@
    - 验收：路径超过 80 个字符且带查询串时，输出以 `…?…` 结尾。
    - 验收：页面有 `<base href="https://cdn.example/assets/">`，动作期间以 `fetch` 发出 `data.json?token=abc`、以 XHR 发出 `POST save` 且超过等待上限，`waitResult` 包含 `GET https://cdn.example/assets/data.json?…（` 与 `POST https://cdn.example/assets/save（`。
    - 验收：页面在 `/app/list`，动作期间发出 `items?page=2` 后 `pushState` 到 `/detail/7`，超过等待上限时 `waitResult` 包含 `GET /app/items?…（`。
+   - 验收：页面有 `<base href="about:blank">`，动作期间以 `fetch` 发出 `POST save` 被拒绝且页面不变，`actionNote` 包含 `POST [无效地址]（未收到响应）`，不含 `/save`。
 2. 作为 Agent，我不希望看到地址中的凭据或会话标识。
    - 验收：iframe 的 `src` 为无法解析的 `http://user:secret@bad host/a?x` 时，iframe 行不含 `secret`，来源为 `[无效地址]`。
    - 验收：动作期间发出 `data:text/plain,SECRET` 与 `/p;jsessionid=SECRET/list` 且超过等待上限，`waitResult` 包含 `GET data:…（` 与 `GET /p;…/list（`，不含 `SECRET`。

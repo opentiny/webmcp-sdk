@@ -1,12 +1,13 @@
 /**
  * 发给模型的地址（请求地址、iframe 来源）：查询串、hash、用户信息与路径参数常包含 token、签名或会话标识，不能发给模型。
  * 不带用户信息的同源地址只保留路径，其他地址保留 origin + 路径，超过 80 个字符时截断；删去内容的位置标出 `…`，
- * 让模型知道这不是完整地址
+ * 让模型知道这不是完整地址。
+ * 只接受绝对地址：相对地址要按发出请求时的 base URL 解析，输出时的页面地址可能已经不同，按无法解析处理
  */
 export function displayUrl(url: string): string {
   let parsed: URL
   try {
-    parsed = new URL(url, location.href)
+    parsed = new URL(url)
   } catch {
     // 原文在查询串之前也可能带用户信息，不输出原文的任何部分
     return '[无效地址]'

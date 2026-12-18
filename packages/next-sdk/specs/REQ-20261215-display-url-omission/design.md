@@ -4,16 +4,18 @@
 
 `utils/url.ts` 的 `displayUrl` 标出省略的部分，调用方（`waitResult`、`actionNote` 的请求地址，iframe 行的 `src`）不变；工具说明增加一条规则。
 
-传入 `displayUrl` 的都是绝对地址：iframe 的 `src` 属性已由浏览器按文档 base URL 解析；`utils/network.ts` 在 `fetch` 调用时与 XHR `open` 时按 `document.baseURI` 解析请求地址再登记。浏览器在这两个时刻按当时的 base URL 解析相对地址，`<base>` 与 `pushState` 都会改变它，输出时（动作结束后）再解析会得到与实际请求不同的地址。无法解析的地址原样登记，由 `displayUrl` 输出 `[无效地址]`。
+传入 `displayUrl` 的都是绝对地址：iframe 的 `src` 属性已由浏览器按文档 base URL 解析；`utils/network.ts` 在 `fetch` 调用时与 XHR `open` 时按 `document.baseURI` 解析请求地址再登记。浏览器在这两个时刻按当时的 base URL 解析相对地址，`<base>` 与 `pushState` 都会改变它，输出时（动作结束后）再解析会得到与实际请求不同的地址。因此 `displayUrl` 不带 base 解析：登记时无法解析的地址（包括 `<base>` 指向 `about:blank` 等不透明地址时的相对地址）原样登记，输出 `[无效地址]`，不按输出时的页面地址解析。
 
 `displayUrl(url)` 按以下顺序处理：
 
-1. `new URL(url, location.href)` 解析失败时返回 `[无效地址]`，不输出原文的任何部分：原文在 `?` 之前可能含用户信息。
+1. `new URL(url)`（不带 base）解析失败时返回 `[无效地址]`，不输出原文的任何部分：原文在 `?` 之前可能含用户信息。
 2. 协议不是 `http:` / `https:` 时返回 `协议…`（如 `data:…`、`blob:…`）。`data:` 地址的路径就是内容本身，`blob:` 地址内嵌另一个地址，都不输出。
 3. 路径中每段 `;` 之后有内容时，`;` 及其后内容替换为 `;…`（如 `/p;jsessionid=…/list` → `/p;…/list`），路径参数常带会话标识。`;` 后为空时没有删去内容，保持不变。
 4. 同源且不带用户信息时主体为路径；其他情况主体为 `origin + 路径`，带用户信息时 origin 写为 `协议//…@主机`。`URL.origin` 不含用户信息，同源地址若只输出路径，删去的用户信息就没有位置标记。
 5. 主体超过 80 个字符时截断为 79 个字符加 `…`。
 6. 有查询串时接 `?…`，有 hash 时接 `#…`。标记在截断之后追加，不会被截掉。
+
+表中以 `/` 开头的输入指当前页面同源的绝对地址。
 
 | 输入 | 输出 |
 | --- | --- |
@@ -24,6 +26,7 @@
 | `/p;/list` | `/p;/list` |
 | `data:text/plain,X` | `data:…` |
 | `http://u:p@bad host/a?x`（无法解析） | `[无效地址]` |
+| `save`（登记时无法解析的相对地址） | `[无效地址]` |
 | `/api/list` | `/api/list` |
 
 省略处统一写 `…`：工具说明只需说明一种标记。原来的截断写 `...`，改为 `…` 后同样表示「此处有省略」。
