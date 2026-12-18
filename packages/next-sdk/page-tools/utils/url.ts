@@ -13,8 +13,8 @@ export function displayUrl(url: string): string {
   }
   // data: 的路径就是内容本身，blob: 的路径内嵌另一个地址
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return `${parsed.protocol}…`
-  // 路径参数常带会话标识（;jsessionid=…）
-  const path = parsed.pathname.replace(/;[^/]*/g, ';…')
+  // 路径参数常带会话标识（;jsessionid=…）；`;` 后为空时没有删去内容，不加标记
+  const path = parsed.pathname.replace(/;[^/]+/g, ';…')
   const hasUserInfo = Boolean(parsed.username || parsed.password)
   const origin = hasUserInfo ? `${parsed.protocol}//…@${parsed.host}` : parsed.origin
   // origin 不含用户信息：同源地址只输出路径时，用户信息的省略无处标记

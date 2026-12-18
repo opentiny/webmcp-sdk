@@ -76,7 +76,19 @@ function fetchTarget(args: Parameters<typeof fetch>): { method: string; url: str
   const [input, init] = args
   const request = input !== null && typeof input === 'object' && 'url' in input ? input : undefined
   const url = typeof input === 'string' ? input : request ? request.url : String(input)
-  return { method: init?.method ?? request?.method ?? 'GET', url }
+  return { method: init?.method ?? request?.method ?? 'GET', url: absoluteUrl(url) }
+}
+
+/**
+ * 浏览器在调用 fetch、XHR open 时按当时的 document.baseURI 解析相对地址；<base> 与动作期间的 pushState 都会改变它，
+ * 因此在登记时解析，而不是在输出时解析。无法解析的地址原样保留，输出时显示为 [无效地址]
+ */
+function absoluteUrl(url: string): string {
+  try {
+    return new URL(url, document.baseURI).href
+  } catch {
+    return url
+  }
 }
 
 /** Resource Timing 只为 http(s) 请求产出条目；data:、blob: 等地址返回 undefined */
@@ -218,7 +230,7 @@ function installRequestTracker() {
       // 对已收到响应头的 XHR 调用 open() 时，返回前会同步派发 readystatechange，页面可以在处理函数里 send：
       // 先移除上一个登记并记下新地址，使这次 send 被登记
       xhrPending.delete(this)
-      xhrRequestInfo.set(this, { method: String(args[0]), url: String(args[1]) })
+      xhrRequestInfo.set(this, { method: String(args[0]), url: absoluteUrl(String(args[1])) })
       try {
         ;(originalOpen as (...a: unknown[]) => void).apply(this, args)
       } catch (err) {

@@ -383,6 +383,51 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     expect(text).not.toContain('SECRET-PW')
   })
 
+  it('复现：页面有指向其他源的 <base>，点击发出相对地址的 fetch 与 XHR；步骤 click 且请求超过上限；期望列出 base 所在的 origin 与路径，不能显示为同源路径', async () => {
+    fetchImpl = slowFetch(5_000, {})
+    xhrSendImpl = xhrLoadAfter(5_000)
+    const base = document.head.appendChild(document.createElement('base'))
+    base.href = 'https://cdn.example/assets/'
+    document.body.innerHTML = '<button>加载</button>'
+    const button = document.querySelector('button')!
+    button.addEventListener('click', () => {
+      void window.fetch('data.json?token=abc')
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', 'save')
+      xhr.send()
+    })
+
+    try {
+      const res = await handleClick({ index: 0 }, contextFor(button, []))
+
+      const text = res.content[0].text
+      expect(text).toContain('GET https://cdn.example/assets/data.json?…（')
+      expect(text).toContain('POST https://cdn.example/assets/save（')
+    } finally {
+      base.remove()
+    }
+  })
+
+  it('复现：点击发出不以 / 开头的相对地址后页面 pushState 切换路由；步骤 click 且请求超过上限；期望列出按发出请求时的页面地址解析的路径', async () => {
+    fetchImpl = slowFetch(5_000, {})
+    const original = location.href
+    history.replaceState(null, '', '/app/list')
+    document.body.innerHTML = '<button>详情</button>'
+    const button = document.querySelector('button')!
+    button.addEventListener('click', () => {
+      void window.fetch('items?page=2')
+      history.pushState(null, '', '/detail/7')
+    })
+
+    try {
+      const res = await handleClick({ index: 0 }, contextFor(button, []))
+
+      expect(res.content[0].text).toContain('GET /app/items?…（')
+    } finally {
+      history.replaceState(null, '', original)
+    }
+  })
+
   it('未完成的请求地址没有被省略的部分时不加标记，路径过长时截断后保留查询串标记', async () => {
     fetchImpl = slowFetch(5_000, {})
     const longPath = `/api/${'segment/'.repeat(12)}end`
@@ -390,6 +435,7 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
     const button = document.querySelector('button')!
     button.addEventListener('click', () => {
       void window.fetch('/api/list')
+      void window.fetch('/p;/list')
       void window.fetch(`${longPath}?page=2`)
     })
 
@@ -397,6 +443,7 @@ describe('handleClick - 点击后等待页面请求完成再返回状态', () =>
 
     const text = res.content[0].text
     expect(text).toContain('GET /api/list（')
+    expect(text).toContain('GET /p;/list（')
     expect(text).toContain(`GET ${longPath.slice(0, 79)}…?…（`)
   })
 
