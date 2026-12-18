@@ -5,8 +5,8 @@
 两项信息都在已有的动作窗口内采集：`beginAction()` 开始，`settle()` 结束。
 
 - **提示文案**：新模块 `utils/announcements.ts`。`beginAction()` 调用 `observeAnnouncements()`，在 `document` 上启动 `MutationObserver`（`childList`、`subtree`、`characterData`，以及 `attributeFilter` 为 `hidden`、`aria-hidden`、`style`、`class` 的属性变化）。候选是 `Element` 或 `Text`，每个候选保存 `shown`：最近一次采样时节点已连接、可见、文本非空的文本，尚未满足时为空串；隐藏、清空、移除都不改写它。同一任务内插入又移除的节点在回调时已断开，不会被采样。回调按批处理记录，每批每个候选只采样一次：
-  - 新插入且匹配提示选择器的节点及其匹配的后代登记为候选（不论是否可见），并采样。
-  - live region 内的新增节点或文本变化（只看 `Element` 与 `Text`，忽略注释等节点）登记变化所在的候选，与屏幕阅读器的播报范围一致：所在区域为 atomic（`aria-atomic="true"`，或未声明 `aria-atomic` 的 `role="status"` / `"alert"`）时登记整个区域；否则登记新增的元素，新增文本节点与文本变化登记其父元素，父元素就是该区域时只登记该文本节点。区域里原有的提示不计入。
+  - 新插入且匹配提示选择器的节点及其匹配的后代登记为候选（不论是否可见），并采样；live region 节点只在自身就是 live region 根且不为 `off` 时登记，显式设为 `aria-live="off"` 的 `role="status"` / `"alert"` 不登记。
+  - live region 内的新增节点或文本变化（只看 `Element` 与 `Text`，忽略注释等节点）登记变化所在的候选，与屏幕阅读器的播报范围一致。所在区域取 live region 根：从变化所在的元素（文本节点取父元素）向上找第一个有 live 值的节点，live 值取合法的显式 `aria-live`（`off` / `polite` / `assertive`，忽略大小写与首尾空白），没有时取角色的隐含值（`alert` 为 `assertive`，`status` 为 `polite`），与 Chromium 的 `LiveRegionRoot` 一致；根为 `off` 时不登记。所在区域为 atomic（`aria-atomic="true"`，或未声明 `aria-atomic` 的 `role="status"` / `"alert"`）时登记整个区域；否则登记新增的元素，新增文本节点与文本变化登记其父元素，父元素就是该区域时只登记该文本节点。区域里原有的提示不计入。
   - 可见的新增（可见且有文本的节点）或可见文本节点的文字变化，还会让沿祖先链已登记的候选重新采样，覆盖新插入的弹窗随后填入文字、非 atomic 区域里新插入的提示其后代改字的情况。
   - 属性变化的目标是候选自身、祖先或后代时，重新采样该候选：自身或祖先的属性影响候选的可见性，后代的属性影响候选的可见文本。
   - 只因移除子节点造成的文字变化不更新 `shown`（`aria-relevant` 默认不含 removals）：某批记录中候选只有子节点被移除，没有可见的新增或文字变化、也没有属性变化时，记下它当时的文本为 `baseline`；之后采样到与 `baseline` 相同的文本时不覆盖 `shown`。可见的新增或文字变化会清除 `baseline`。同一批内另有可见变化或属性变化时不记 `baseline`，文字变化归于后者。
@@ -69,7 +69,7 @@ export function observeAnnouncements(): { collect(): CollectedAnnouncements }
 
 选择器：
 
-- live region（新插入或文本变化）：`[role="status"]`、`[role="alert"]`、`[aria-live="polite"]`、`[aria-live="assertive"]`
+- live region（新插入或文本变化）：`[role="status"]`、`[role="alert"]`、`[aria-live="polite"]`、`[aria-live="assertive"]`；新插入的匹配节点再按 live region 根过滤，文本变化不经选择器，直接查找 live region 根
 - 弹窗（仅新插入）：`[role="dialog"]`、`[role="alertdialog"]`
 
 文本合并空白后保存完整文本，输出时按 Unicode 码点截断到 80 个字符，不拆开代理对。
@@ -92,8 +92,8 @@ export function observeAnnouncements(): { collect(): CollectedAnnouncements }
 - **无关提示**：动作期间页面自身出现的提示（自动保存、全局通知）也会列出。`announcements` 只陈述出现的文案，`actionNote` 不以 `announcements` 为空为条件，避免无关提示掩盖写请求。
 - **POST 查询与埋点**：会触发 `actionNote`。代价是 Agent 多做一次只读检查；漏报的代价是重复提交，因此采用宽条件，措辞不宣称业务已完成。
 - **弹窗重复出现**：真正的确认弹窗新插入时同时出现在 `announcements` 与 `dialogs`，信息重复。
-- **观察开销**：观察只在动作窗口内进行，回调对每个新增元素执行一次 `matches` 与 `querySelectorAll`，对新增节点执行一次 `closest`；对每条 `hidden`、`aria-hidden`、`style`、`class` 属性变化遍历一次候选，对与变化节点有祖先或后代关系的候选重新采样，同一批记录中每个候选只采样一次；toast 逐帧改 `style` 做动画时每帧采样一次。
-- **漏报**：提示组件不带上述角色（如 antd 5.29 的 `message` 没有任何 ARIA 属性）、已挂载弹窗只切换显示状态、提示在 Shadow DOM 或 iframe 内、提示在 `settle()` 之后才出现、提示只经由样式表或伪类变化显示后又在 `collect()` 前移除。同一批 DOM 变化中候选既有子节点被移除、又有与可见性无关的属性变化时，移除后的文字可能覆盖之前记下的文本。非 atomic 区域一次追加多个文本片段（如 `保存<b>成功</b>`）时按片段分别报告。第一次动作之前调用 `open` 的 XHR 方法未知，不计入写请求：把方法未知的请求都算作写请求会让这类 `GET` 也产生 `actionNote`。
+- **观察开销**：观察只在动作窗口内进行，回调对每个新增元素执行一次 `matches` 与 `querySelectorAll`，对新增节点与文字变化沿祖先链查找一次 live region 根；对每条 `hidden`、`aria-hidden`、`style`、`class` 属性变化遍历一次候选，对与变化节点有祖先或后代关系的候选重新采样，同一批记录中每个候选只采样一次；toast 逐帧改 `style` 做动画时每帧采样一次。
+- **漏报**：提示组件不带上述角色（如 antd 5.29 的 `message` 没有任何 ARIA 属性）、已挂载弹窗只切换显示状态、提示在 Shadow DOM 或 iframe 内、提示在 `settle()` 之后才出现、提示只经由样式表或伪类变化显示后又在 `collect()` 前移除。根节点设为 `aria-live="off"`、另由播报节点在下一帧写入文字的 Toast（Radix Toast 1.2.14 及更早、Reka UI 2.5.0 及更早）在后台标签页中执行动作时不报告：浏览器暂停后台标签页的 `requestAnimationFrame`，播报节点在动作窗口内不会写入文字。页面在动作窗口内修改 `aria-live` 时，按回调处理记录时的属性值判断。同一批 DOM 变化中候选既有子节点被移除、又有与可见性无关的属性变化时，移除后的文字可能覆盖之前记下的文本。非 atomic 区域一次追加多个文本片段（如 `保存<b>成功</b>`）时按片段分别报告。第一次动作之前调用 `open` 的 XHR 方法未知，不计入写请求：把方法未知的请求都算作写请求会让这类 `GET` 也产生 `actionNote`。
 
 ## 备选方案（未采用）
 

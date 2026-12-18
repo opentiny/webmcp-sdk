@@ -71,6 +71,28 @@ function truncate(text: string): string {
   return chars.length > MAX_TEXT_LENGTH ? `${chars.slice(0, MAX_TEXT_LENGTH - 1).join('')}…` : text
 }
 
+// 合法的显式 aria-live 优先，否则取角色的隐含值；与 Chromium 一致，非法取值视为未声明
+function liveValue(el: Element): string | undefined {
+  const explicit = el.getAttribute('aria-live')?.trim().toLowerCase()
+  if (explicit === 'off' || explicit === 'polite' || explicit === 'assertive') return explicit
+  const role = el.getAttribute('role')
+  return role === 'alert' ? 'assertive' : role === 'status' ? 'polite' : undefined
+}
+
+// 自身或最近一个有 live 值的祖先是 live region 的根；根为 off 时屏幕阅读器不播报其中的变化，返回 null
+function liveRegionOf(el: Element): Element | null {
+  for (let node: Element | null = el; node; node = node.parentElement) {
+    const value = liveValue(node)
+    if (value) return value === 'off' ? null : node
+  }
+  return null
+}
+
+// 新插入的 live region 只在自身是根且不为 off 时登记
+function isInsertedCandidate(el: Element): boolean {
+  return el.matches(DIALOG_SELECTOR) || liveRegionOf(el) === el
+}
+
 // role="alert" / "status" 隐含 aria-atomic="true"，显式属性优先
 function isAtomic(region: Element): boolean {
   const atomic = region.getAttribute('aria-atomic')
@@ -121,7 +143,7 @@ export function observeAnnouncements(): { collect(): CollectedAnnouncements } {
     // 可见的变化还会让已登记的祖先候选（如新插入的弹窗、非 atomic 区域里新插入的提示）重新采样
     const noteChange = (node: Candidate, visible: boolean) => {
       const el = node instanceof Element ? node : node.parentElement
-      const region = el?.closest(LIVE_REGION_SELECTOR)
+      const region = el && liveRegionOf(el)
       const target = region && (isAtomic(region) ? region : el === region && node instanceof Text ? node : el!)
       if (target) note(target)
       if (!visible) return
@@ -145,8 +167,8 @@ export function observeAnnouncements(): { collect(): CollectedAnnouncements } {
         if (!isCandidateNode(node)) continue
         noteChange(node, isShown(node) && textOf(node) !== '')
         if (!(node instanceof Element)) continue
-        if (node.matches(INSERTED_SELECTOR)) note(node)
-        node.querySelectorAll(INSERTED_SELECTOR).forEach(note)
+        if (isInsertedCandidate(node)) note(node)
+        node.querySelectorAll(INSERTED_SELECTOR).forEach((el) => isInsertedCandidate(el) && note(el))
       }
     }
     // 只因移除子节点造成的文字变化不更新记录（aria-relevant 默认不含 removals）：记下移除后的文字，

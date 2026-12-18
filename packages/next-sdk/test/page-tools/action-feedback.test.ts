@@ -419,6 +419,65 @@ describe('动作结果的 announcements', () => {
     expect(state.announcements).toEqual(['第 1 步，共 3 步（已保存）'])
   })
 
+  it.each([
+    ['role="status" 显式设为 off', '<div role="status" aria-live="off"></div>', 'div'],
+    ['role="alert" 显式设为 off', '<div role="alert" aria-live="off"></div>', 'div'],
+    ['role="status" 内设为 off 的子区域', '<div role="status"><span aria-live="off"></span></div>', 'span']
+  ])('复现：%s，动作后区域文字改变；步骤 click；期望不报告屏幕阅读器不播报的文字', async (_, html, target) => {
+    document.body.innerHTML = `<button>保存</button>${html}`
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.querySelector(target)!.textContent = '保存成功'
+    })
+    const run = captureTool()
+    const index = await refOf(run, '保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toBeUndefined()
+  })
+
+  it.each([
+    ['设为 off 的容器内的 role="status"', '<div aria-live="off"><p role="status"></p></div>'],
+    ['设为 off 的容器内设为 polite 的区域', '<div aria-live="off"><p aria-live="polite"></p></div>'],
+    ['aria-live 取值非法的 role="status"（按隐含的 polite）', '<p role="status" aria-live="true"></p>']
+  ])('%s 的文字改变时照常报告', async (_, html) => {
+    document.body.innerHTML = `<button>保存</button>${html}`
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.querySelector('p')!.textContent = '保存成功'
+    })
+    const run = captureTool()
+    const index = await refOf(run, '保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['保存成功'])
+  })
+
+  it('复现：插入 aria-live="off" 的提示与视觉隐藏的播报节点（Reka UI 2.5、Radix Toast 1.2.14 的结构）；步骤 click；期望只报告播报节点的文字', async () => {
+    document.body.innerHTML = '<button>保存</button><ol aria-label="Notifications"></ol>'
+    document.querySelector('button')!.addEventListener('click', () => {
+      document
+        .querySelector('ol')!
+        .insertAdjacentHTML(
+          'beforeend',
+          '<li role="alert" aria-live="off" aria-atomic="true"><div>保存成功</div><button>撤销</button></li>'
+        )
+      const announcer = document.createElement('div')
+      announcer.setAttribute('role', 'alert')
+      announcer.setAttribute('aria-live', 'polite')
+      announcer.style.cssText = 'position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0)'
+      document.body.appendChild(announcer)
+      // 播报节点在之后的帧才写入文字
+      setTimeout(() => (announcer.textContent = 'Notification 保存成功 撤销'), 32)
+    })
+    const run = captureTool()
+    const index = await refOf(run, '保存')
+
+    const state = await run({ action: 'click', index })
+
+    expect(state.announcements).toEqual(['Notification 保存成功 撤销'])
+  })
+
   it.each(['dialog', 'alertdialog'])('外层容器的后代带 role="%s" 时报告其文本（TinyVue Modal.message 的结构）', async (role) => {
     document.body.innerHTML = '<button>保存</button>'
     document.querySelector('button')!.addEventListener('click', () => {
