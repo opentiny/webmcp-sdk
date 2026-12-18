@@ -1,4 +1,6 @@
 import { withStateFields } from '../context'
+import { NO_CHANGES_DIFF_TEXT } from '../structured-yaml-diff'
+import { observeAnnouncements, type CollectedAnnouncements } from './announcements'
 import { waitForDomSettled } from './dom'
 import { displayUrl } from './url'
 
@@ -6,10 +8,14 @@ interface TrackedRequest {
   method: string
   url: string
   startedAt: number
+  /** 请求结束时的 HTTP 状态码，或「未收到响应」「状态不可读」；进行中时为空 */
+  outcome?: string
 }
 
 // 记录进行中的 fetch 与 XHR 请求，键为单调递增编号；只登记动作期间开始的请求
 const inflight = new Map<number, TrackedRequest>()
+// 动作期间开始的非 GET / HEAD 请求，完成后仍保留，供页面没有变化时说明动作发出过写请求
+const writeRequests = new Map<number, TrackedRequest>()
 let seq = 0
 let installed = false
 // 进行中的动作数：从 beginAction() 到 settle() 结束
@@ -30,7 +36,7 @@ let outsideFetchUrls: string[] = []
 const preActionHrefs: string[] = []
 const xhrRequestInfo = new WeakMap<XMLHttpRequest, { method: string; url: string }>()
 // 每个 XHR 当前登记中的请求，值为结束登记的函数
-const xhrPending = new WeakMap<XMLHttpRequest, () => void>()
+const xhrPending = new WeakMap<XMLHttpRequest, (status: number) => void>()
 // handler 在 beginAction() 之后提前返回或抛错时不会调用 settle()；超过该时间仍未结束的动作按已结束处理
 const ABANDONED_ACTION_MS = 10_000
 
@@ -40,8 +46,15 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 function track(method: string, url: string): number | undefined {
   if (activeActions === 0) return undefined
   const id = ++seq
-  inflight.set(id, { method: method.toUpperCase(), url, startedAt: Date.now() })
+  const req = { method: method.toUpperCase(), url, startedAt: Date.now() }
+  inflight.set(id, req)
+  if (req.method !== 'GET' && req.method !== 'HEAD') writeRequests.set(id, req)
   return id
+}
+
+function noteOutcome(id: number, outcome: string) {
+  const req = writeRequests.get(id)
+  if (req) req.outcome = outcome
 }
 
 function untrack(id: number) {
@@ -53,6 +66,7 @@ function endAction() {
   if (--activeActions > 0) return
   // 后续动作只等待自己期间开始的请求，之前的登记不再需要
   inflight.clear()
+  writeRequests.clear()
   awaitingTiming.clear()
   timingEntries.length = 0
   preActionHrefs.length = 0
@@ -173,16 +187,20 @@ function installRequestTracker() {
       try {
         result = originalFetch.apply(this, args)
       } catch (err) {
-        // 原生 fetch 不会同步抛错，页面在包装前安装的封装可能会；请求没有发出
+        // 原生 fetch 不会同步抛错，页面在包装前安装的封装可能会；请求没有发出，不计入写请求
+        writeRequests.delete(id)
         untrack(id)
         throw err
       }
       return result.then(
         (res) => {
+          // no-cors 的不透明响应状态码为 0
+          noteOutcome(id, res.status > 0 ? String(res.status) : '状态不可读')
           onFetchHeaders(id, res)
           return res
         },
         (err) => {
+          noteOutcome(id, '未收到响应')
           untrack(id)
           throw err
         }
@@ -195,6 +213,8 @@ function installRequestTracker() {
     xhrProto.open = function (this: XMLHttpRequest, ...args: unknown[]) {
       const previous = xhrPending.get(this)
       const previousInfo = xhrRequestInfo.get(this)
+      // 原 open 会把 status 重置为 0：先取上一个请求的状态码
+      const previousStatus = this.status
       // 对已收到响应头的 XHR 调用 open() 时，返回前会同步派发 readystatechange，页面可以在处理函数里 send：
       // 先移除上一个登记并记下新地址，使这次 send 被登记
       xhrPending.delete(this)
@@ -209,16 +229,20 @@ function installRequestTracker() {
         throw err
       }
       // open() 会终止进行中的请求且不派发 loadend，在这里结束上一个登记
-      previous?.()
+      previous?.(previousStatus)
     } as XMLHttpRequest['open']
     const originalSend = xhrProto.send
     xhrProto.send = function (this: XMLHttpRequest, ...args: Parameters<XMLHttpRequest['send']>) {
       // 仍有登记且之后没有调用 open：上一个请求还没结束，原生 send 会抛出 InvalidStateError，上一个请求继续进行
       if (xhrPending.has(this)) return originalSend.apply(this, args)
+      // 未调用 open（包括复用已结束的 XHR 时）原生 send 同样抛出 InvalidStateError，请求没有发出
+      if (this.readyState !== XMLHttpRequest.OPENED) return originalSend.apply(this, args)
       const info = xhrRequestInfo.get(this) ?? { method: 'GET', url: '' }
       const id = track(info.method, info.url)
       if (id === undefined) return originalSend.apply(this, args)
-      const finish = () => {
+      const finish = (status: number) => {
+        // 网络错误、中止、超时，以及收到响应头前被 open() 终止时状态码为 0
+        noteOutcome(id, status > 0 ? String(status) : '未收到响应')
         this.removeEventListener('loadend', onLoadEnd)
         if (xhrPending.get(this) === finish) xhrPending.delete(this)
         inflight.delete(id)
@@ -226,15 +250,15 @@ function installRequestTracker() {
       // 页面在 load 或 readystatechange 处理函数里复用该 XHR 再次 open、send 时，上一个请求的 loadend 会在之后派发，
       // 此时 readyState 不是 DONE，不属于本次请求；正常完成、abort、超时或出错时，loadend 派发时的 readyState 都是 DONE
       const onLoadEnd = () => {
-        if (this.readyState === XMLHttpRequest.DONE) finish()
+        if (this.readyState === XMLHttpRequest.DONE) finish(this.status)
       }
       this.addEventListener('loadend', onLoadEnd)
       xhrPending.set(this, finish)
       try {
         return originalSend.apply(this, args)
       } catch (err) {
-        // 未 open 时同步抛出 InvalidStateError，请求没有发出，不会触发 loadend
-        finish()
+        // 同步请求的网络错误在 send 中抛出，不会触发 loadend
+        finish(0)
         throw err
       }
     }
@@ -271,6 +295,34 @@ function describePending(firstId: number, waitedMs: number): string | undefined 
   )
 }
 
+function describeWrites(firstId: number): string[] {
+  const listed = new Set<string>()
+  for (const [id, req] of writeRequests)
+    if (id >= firstId) listed.add(`${req.method} ${displayUrl(req.url)}（${req.outcome ?? '未完成'}）`)
+  return [...listed]
+}
+
+/**
+ * 页面快照没有变化、动作期间却发出过写请求时的说明：请求结束不代表业务完成，页面可能稍后才显示结果。
+ * 只在 diff 模式下判断，full / both 模式的结果没有单独的增量差异字段
+ */
+function describeUnconfirmedWrites(stateText: string, writes: string[]): string | undefined {
+  if (writes.length === 0) return undefined
+  try {
+    const state = JSON.parse(stateText) as { kind?: string; content?: string }
+    if (state.kind !== 'diff' || state.content !== NO_CHANGES_DIFF_TEXT) return undefined
+  } catch {
+    return undefined
+  }
+  // writes 已按方法、地址与结果去重，条数不是请求数
+  const more = writes.length > 3 ? `，另有 ${writes.length - 3} 项不同的请求未列出` : ''
+  return (
+    `[动作结果] 动作期间发出了 ${writes.slice(0, 3).join('、')}${more}，页面快照没有变化，无法确认操作结果：` +
+    '页面可能在请求结束数秒后才显示结果，快照没有变化不代表操作没有生效。' +
+    '该操作如有副作用，先等待几秒再用 browserState 检查页面，不要通过 click 或 executeJavascript 重复执行'
+  )
+}
+
 async function waitForRequests(firstId: number, maxWaitMs: number): Promise<string | undefined> {
   const started = Date.now()
   // 事件处理函数常在 await 之后才发请求，留一小段时间让请求登记
@@ -285,11 +337,22 @@ async function waitForRequests(firstId: number, maxWaitMs: number): Promise<stri
   return describePending(firstId, Date.now() - started)
 }
 
+export interface ActionSettleResult {
+  /** 等待结束时仍有动作期间发起的请求未完成时的说明 */
+  waitResult?: string
+  /** 动作期间出现的提示文本 */
+  announcements: string[]
+  /** 未列出的不同提示文本数 */
+  announcementsMore: number
+  /** 动作期间开始的非 GET / HEAD 请求及其结果，如 `POST /api/submit（200）`（地址已脱敏，去重） */
+  writeRequests: string[]
+}
+
 /**
  * 在执行动作前调用。返回的 settle() 会先等待动作期间发起的 fetch / XHR 完成（最多 maxWaitMs），再等待 DOM 稳定。
  * 只登记从 beginAction() 到 settle() 结束之间开始的请求：动作开始前已在进行的请求（如轮询、长连接）不计入，
- * 动作之外的请求原样转发。
- * 等待结束时如果仍有请求未完成，settle() 返回说明文字，由 withSettleNote 附加到工具结果中。
+ * 动作之外的请求原样转发。同一时段内观察页面上出现的提示。
+ * settle() 的结果由 withSettleNote 附加到工具结果中。
  */
 export function beginAction(maxWaitMs = 2000) {
   installRequestTracker()
@@ -306,18 +369,24 @@ export function beginAction(maxWaitMs = 2000) {
     outsideFetchTime = NaN
   }
   activeActions++
+  const announcementObserver = observeAnnouncements()
+  let announcements: CollectedAnnouncements | undefined
+  const stopObserving = () => (announcements ??= announcementObserver.collect())
   let ended = false
   const end = () => {
     if (ended) return
     ended = true
     clearTimeout(abandonTimer)
+    stopObserving()
     endAction()
   }
   const abandonTimer = setTimeout(end, ABANDONED_ACTION_MS)
   return {
-    async settle(): Promise<string | undefined> {
+    async settle(): Promise<ActionSettleResult> {
       try {
-        return await waitForRequests(firstId, maxWaitMs)
+        const waitResult = await waitForRequests(firstId, maxWaitMs)
+        const { texts, more } = stopObserving()
+        return { waitResult, announcements: texts, announcementsMore: more, writeRequests: describeWrites(firstId) }
       } finally {
         end()
       }
@@ -327,8 +396,14 @@ export function beginAction(maxWaitMs = 2000) {
 
 export function withSettleNote<T extends { content: Array<{ type: 'text'; text: string }> }>(
   res: T,
-  note: string | undefined
+  settled: ActionSettleResult
 ): T {
-  if (note) res.content[0].text = withStateFields(res.content[0].text, { waitResult: note })
+  const fields: Record<string, unknown> = {}
+  if (settled.waitResult) fields.waitResult = settled.waitResult
+  if (settled.announcements.length > 0) fields.announcements = settled.announcements
+  if (settled.announcementsMore > 0) fields.announcementsMore = settled.announcementsMore
+  const actionNote = describeUnconfirmedWrites(res.content[0].text, settled.writeRequests)
+  if (actionNote) fields.actionNote = actionNote
+  if (Object.keys(fields).length > 0) res.content[0].text = withStateFields(res.content[0].text, fields)
   return res
 }
