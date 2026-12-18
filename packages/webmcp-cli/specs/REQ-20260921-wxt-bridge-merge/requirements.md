@@ -4,6 +4,7 @@
 
 - 状态：已交付
 - 主责包：`packages/webmcp-cli`
+- 部分取代：WXT 模式的传输与鉴权（WebSocket 桥接、常驻守护进程、预共享 Token、`127.0.0.1:18999`）已由 `REQ-20261214-wxt-native-messaging` 取代；适配器分层、命令语义与反向调用的约定仍有效。
 - 关联需求：合并 `web-agent-enterprise/packages/robot-wxt-cli` 与 `next-sdk/packages/webmcp-cli`
 
 ## 背景

@@ -53,6 +53,15 @@ export const BrowserTabsNavInput = z.object({
 
 // ─── WXT 专属工具 ──────────────────────────────────────────────────────────
 
+export const BrowserScreenshotInput = z.object({
+  tabId: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('要截取的 Tab，必须是本会话用 tabs open 打开的 Tab；不传时用本会话的目标 Tab')
+})
+
 export const BrowserSubAgentRunInput = z.object({
   instruction: z.string().describe('要委托给 Tiny Robot 子代理执行的高层自然语言任务指令'),
   tabId: z.number().optional().describe('目标 tab ID，不传时使用当前活跃 tab'),

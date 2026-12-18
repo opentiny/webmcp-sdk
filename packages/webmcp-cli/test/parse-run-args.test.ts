@@ -8,6 +8,7 @@ import {
   joinShellArgs,
   normalizeShellDamagedJson,
   parseArgsJson,
+  parseWxtRunArgs,
   prepareRunArgsJson,
   quoteUnquotedStringValues,
 } from '../src/parse-run-args'
@@ -67,5 +68,25 @@ describe('parse-run-args', () => {
   it('empty args default to empty object', () => {
     const result = prepareRunArgsJson([], undefined, process.cwd())
     expect(result).toBe('{}')
+  })
+})
+
+describe('parseWxtRunArgs 解析 WXT 模式 run 的参数', () => {
+  const json = '{"action": "click", "index": 3}'
+
+  it('复现：--tab 写在 JSON 之后时被忽略，写在 JSON 之前时被当成工具名或参数；--tab 应在任意位置都生效', () => {
+    const expected = { toolName: 'page-agent-tool', argsJson: json, tabId: 1024 }
+    expect(parseWxtRunArgs(['page-agent-tool', json, '--tab', '1024'])).toEqual(expected)
+    expect(parseWxtRunArgs(['page-agent-tool', '--tab', '1024', json])).toEqual(expected)
+    expect(parseWxtRunArgs(['--tab', '1024', 'page-agent-tool', json])).toEqual(expected)
+  })
+
+  it('不带 --tab 时 tabId 为空，交给扩展选择会话的目标 Tab', () => {
+    expect(parseWxtRunArgs(['page-agent-tool', json])).toEqual({ toolName: 'page-agent-tool', argsJson: json })
+  })
+
+  it('--tab 缺少值或不是数字时报错，不调用工具', () => {
+    expect(() => parseWxtRunArgs(['page-agent-tool', json, '--tab'])).toThrow(/--tab/)
+    expect(() => parseWxtRunArgs(['page-agent-tool', json, '--tab', 'abc'])).toThrow(/--tab/)
   })
 })
