@@ -35,9 +35,9 @@ export async function performHover(el: HTMLElement) {
     targetEl.dispatchEvent(new EventClass(type, {
       ...(usePointer ? { pointerId: 1, pointerType: 'mouse', isPrimary: true } : {}),
       bubbles,
-      composed: true,
-      cancelable: true,
-      view: window,
+      composed: bubbles,
+      cancelable: bubbles,
+      view: targetEl.ownerDocument.defaultView,
       clientX: cx,
       clientY: cy,
     }))

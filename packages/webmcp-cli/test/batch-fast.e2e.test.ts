@@ -1,4 +1,5 @@
 /** Real Chromium + local HTTP requests; build the SDK before running. */
+import { getDefaultBrowserPath } from '../src/browser'
 import { createServer, type Server } from 'node:http'
 import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -57,8 +58,10 @@ beforeAll(async () => {
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${(server.address() as any).port}`
+  const installed = getDefaultBrowserPath()
+  if (!installed) throw new Error('未找到 Chrome、Chromium 或 Edge，请设置 CHROME_PATH')
   browser = await puppeteer.launch({
-    executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    executablePath: installed.path,
     headless: true,
     args: ['--no-sandbox']
   })

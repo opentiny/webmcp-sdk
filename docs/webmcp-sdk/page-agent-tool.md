@@ -1,6 +1,6 @@
 # registerPageAgentTool
 
-在浏览器环境中注册 `page-agent-tool` 工具。该工具供 AI Agent 自动读取当前页面状态（自动生成 ARIA 无障碍树并支持增量 Diff），以及在页面上执行自动点击、输入填单、下拉选择、滚动、剪切板读写和自定义 JS 执行等操作。
+在浏览器环境中注册 `page-agent-tool` 工具。SDK 内置 polyfill 为它保留该名称，声明式表单请使用其他 toolname。该工具供 AI Agent 自动读取当前页面状态（自动生成 ARIA 无障碍树并支持增量 Diff），以及在页面上执行自动点击、输入填单、下拉选择、滚动、剪切板读写和自定义 JS 执行等操作。
 
 调用此方法会自动触发 `initializeBuiltinWebMCP()`。
 
@@ -81,7 +81,9 @@ registerPageAgentTool({
 
 ## 顺序批处理与高速执行
 
-单步与批处理的 `executionMode` 默认均为 `'simulated'`，保留原有交互节奏；事件仍为合成事件（`isTrusted: false`）。两种模式的 select 都按选项文字优先匹配并直接设置选中项。要去除 click/fill 的动画等待，可在注册时传入 `{ executionMode: 'fast' }`，或运行时调用 `setPageAgentToolConfig({ executionMode: 'fast' })`。两种通道都保留动作后的请求/DOM 等待，fast 不承诺业务接口耗时。`executionMode` 非法值抛 `TypeError`；这两项配置支持对象 merge、replace 与函数式 patch，未返回的字段保持当前值。
+单步与批处理的 `executionMode` 默认均为 `'simulated'`，保留原有交互节奏；事件仍为合成事件（`isTrusted: false`）。两种模式的 select 都按选项文字优先匹配并直接设置选中项。要去除 click/fill 的动画等待，可在注册时传入 `{ executionMode: 'fast' }`，或运行时调用 `setPageAgentToolConfig({ executionMode: 'fast' })`。两种通道都保留动作后的请求/DOM 等待，fast 不承诺业务接口耗时。`executionMode` 非法值抛 `TypeError`；对象 merge 和函数式 patch 保留省略字段的当前值。对象 replace 按默认值重建配置，省略 executionMode 时恢复 simulated。
+
+排队超时返回 BATCH_TIMEOUT 和 url、rev、sessionId，无 batch 和快照。执行中超时或 partial 通常附 full 快照。若 snapshotUnavailable 为 true，仅凭 batch 回执不能判断业务结果，先重新获取 browserState。
 
 先用 `browserState` 或 `searchTree` 获取真实编号，再将同屏已知步骤按顺序合并：
 
@@ -110,10 +112,11 @@ registerPageAgentTool({
 | 步骤 `settle` | after 强制完整等待；none 延至批末 |
 | `timeoutMs` | 整数 500–25000，默认 20000；从调用到达时计时，包含排队，统一绝对截止时间贯穿全部等待 |
 | `stopOnValidationError` | 默认 true；false 只关闭校验错误中断，不关闭弹窗/导航/取消/超时检查 |
-| `responseMode` | full / diff（默认）/ both；部分失败与超时强制 full |
+| `responseMode` | full / diff（默认）/ both；执行开始后部分失败与超时请求 full，排队超时无快照 |
 
 smart 对 fill 仅让出微任务及一轮宏任务，其余动作等待 60ms 静默窗口；each 每步完整等待；endOnly 各步仅让出事件循环。批末执行一次完整等待（最后一步已完整等待则省略）。整批请求由同一个作用域追踪，之前步骤的延迟请求不会因跳过等待丢失。单次等待受 2000ms 与整批剩余预算双重约束，先到者结束；完整等待包含 30ms 登记、150ms DOM 静默（单次 DOM 阶段最多 600ms）；页面新增或激活可见 `[aria-busy="true"]` 或 `[role="progressbar"]` 时，在剩余预算内等待加载结束，包括延迟 300ms 后发出的请求。无指示且超过静默窗口才发生的防抖副作用需要后续检查；`settle: 'after'` 也不会无限延长静默窗口。
 
+- 批内平滑滚动在总预算中最多预留 100ms 取消未结束的动画。没有原生滚动范围时直接尝试滚轮兜底。
 - 动作前已常驻的加载指示和带 `aria-valuenow` 的确定进度条不会阻塞。新增或激活的可见加载指示在同一批内每个节点最多阻塞 2 秒。
 - `executeJavascript` 从开始执行起限时 30 秒，超时返回 `isError: true` 和错误说明，事件桥返回 `success: false` 并透传完整结果，随后释放队列。同步死循环无法由计时器打断，已经启动的异步操作可能继续执行。
 
@@ -186,7 +189,7 @@ smart 对 fill 仅让出微任务及一轮宏任务，其余动作等待 60ms �
 
 没有可交互后代的子树会折叠为一行。该行名称没有包含某个静态子节点的文字时（如可点击卡片内的禁用按钮），该子节点在下一级单独输出。
 
-快照会进入同源 iframe：iframe 输出为 `- iframe [src="…"] "<title>"`，其文档内容在下一级输出，元素编号与页面其他元素连续，`click`、`fill`、`select`、`hover` 可直接使用。`src` 的格式见「发给模型的地址」。iframe 行本身不带编号；iframe 的 `body` 隐藏时，iframe 行下没有内容。读不到文档的 iframe（跨源，或 `sandbox` 未允许同源）输出带 `cross-origin` 的 iframe 行，没有子内容。iframe 导航、移除或替换后，指向其旧文档元素的编号失效，动作返回 `REF_NOT_PRESENTED`，需要重新调用 `browserState`。iframe 内的敏感控件按下文规则脱敏。动作后的等待只覆盖当前文档：iframe 内页面发起的请求不计入等待，DOM 稳定检测也只观察当前文档，iframe 内的异步结果可能要再调用 `browserState` 才能看到。`dialogs` / `validationErrors` / `tooltips` 的检测，以及 `whitelist` / `blacklist` 选择器，只作用于当前文档。
+快照会进入同源 iframe：iframe 输出为 `- iframe [src="…"] "<title>"`，其文档内容在下一级输出，元素编号与页面其他元素连续，`click`、`fill`、`select`、`hover` 可直接使用。`src` 的格式见「发给模型的地址」。iframe 行本身不带编号；iframe 的 `body` 隐藏时，iframe 行下没有内容。读不到文档的 iframe（跨源，或 `sandbox` 未允许同源）输出带 `cross-origin` 的 iframe 行，没有子内容。iframe 导航、移除或替换后，指向其旧文档元素的编号失效，动作返回 `REF_NOT_PRESENTED`，需要重新调用 `browserState`。iframe 内的敏感控件按下文规则脱敏。动作后的等待只覆盖当前文档：iframe 内页面发起的请求不计入等待，DOM 稳定检测也只观察当前文档，iframe 内的异步结果可能要再调用 `browserState` 才能看到。批处理的中断监听会检查活动同源 iframe 内的弹窗和校验错误。快照附加字段 `dialogs` / `validationErrors` / `tooltips` 的采集，以及 `whitelist` / `blacklist` 选择器，只作用于当前文档。
 
 `input` / `textarea` / `select` 有值时输出 `value="…"`，供 `fill` 前后做 Diff。原生密码框（`type="password"`）以及 `autocomplete` 按 ASCII 空白分隔（不区分大小写）包含 `current-password`、`new-password`、`one-time-code`、`cc-number`、`cc-csc`、`cc-exp`、`cc-exp-month`、`cc-exp-year` 的 `input` / `textarea` / `select`，有值时输出 `value="[已脱敏]"`，并跳过其 `aria-valuenow` / `aria-valuetext`、`exposedAttributes` 暴露值属性、兜底/Static-Lift 文本、名称计算中嵌入或引用的敏感控件取值（含 `aria-labelledby` / `aria-owns` 引用链、关联 `<label>` 与 `<slot>`）、`select` 的选项原文与选中态（选项打码后列出，见上文），以及 `dialogs` / `validationErrors` / `tooltips` 内嵌文本，避免把原值发给模型。页面上出现新的敏感控件（原有输入框转为敏感，或被框架替换为新的敏感输入框）且本次 Diff 含删除行时，返回 `full` 快照，避免删除行重复输出转敏感前的原值；转敏感前已经发出的原值无法撤回。注意：占位仅在**空 → 非空**时产生 Diff；若字段原本已有值（如浏览器自动填充或此前已填过），且其他可观察状态未变时，再次 `fill` 前后均为 `value="[已脱敏]"`，Diff 为 `# (no changes)`，不应据此误判为 `fill` 失败。普通静态文本、URL、标题、未声明敏感语义的普通文本框、`executeJavascript` 返回值及开发期 Inspect Assist 不在自动脱敏范围内。
 
@@ -391,6 +394,6 @@ window.__webmcpcli_beforeGetBrowserState = () => {
 
 ### batch 等待结果与故障优先级
 
-单次等待到2000ms但整批仍有预算时，返回等待说明并继续按协议完成，不将其误判为整批超时。仍有请求或可见加载指示时，当前步骤的`waitResult`与顶层`waitResult`保留说明；后续等待完全落定会清除顶层旧说明，历史逐步说明保留。`BrowserStateSnapshot.waitResult`为可选字符串。
+单次等待到2000ms但整批仍有预算时，返回等待说明并继续按协议完成，不将其误判为整批超时。步骤仅记录该步实际等待产生的 waitResult。smart 下 fill 可能只在批末等待，说明此时仅出现在顶层。后续等待完全落定会清除顶层旧说明，历史步骤说明保留。`BrowserStateSnapshot.waitResult`为可选字符串。
 
 第一个步骤故障或中断结果锁定，后续超时、弹窗或URL变化不改写原故障；会话重置/取消始终优先，并禁止向新会话发布快照。输入结构失败也返回当前url/rev/sessionId，不触发DOM动作、不推进rev。expect按当前blacklist过滤来源自身和开放ShadowRoot，被剪枝的来源不参与名称/角色匹配。

@@ -119,7 +119,7 @@ Diff 格式示例如下：
 - 每步可带唯一 id、expect: { role?, name? } 和 settle: 'after' | 'none'。提供 `expect` 时只能包含 `role`、`name`，至少提供一项，每项必须含非空白字符。带 `expect` 的 `scroll` 必须指定 `index`。fill/select 需要 text，指针动作需要有效 index。只用实际获取的 #N，禁止盲猜尚未渲染的编号。按级联依赖分段；不可逆提交、支付、删除按钮必须独立调用，不与前置填表混批。
 - 推荐携带最新 browserState 的 sessionId 与 expectedRev。批次等待页面共享锁后才验证版本；INVALID_BATCH_INPUT / STALE_BATCH_CONTEXT 不执行动作。
 - settlePolicy 默认 smart：fill 仅让出事件循环，其余动作轻量等待；each 每步完整等待，endOnly 延至批末；after 强制完整等待。timeoutMs 默认 20000（500–25000，包含排队）。同页工具串行，只有 clipboard 免锁。
-- 返回顶层快照和 batch（status、completedCount、steps、failedStep、remainingStepIds）。批末只发布一次状态，rev +1。partial/timeout 为 isError: true + full 快照；cancelled 为 SESSION_RESET + 轻量 batch，不污染新会话。
+- 返回顶层快照和 batch（status、completedCount、steps、failedStep、remainingStepIds）。批末只发布一次状态，rev +1。排队超时返回 BATCH_TIMEOUT 和 url、rev、sessionId，无 batch 和快照。执行中超时或 partial 通常附 full 快照。若 snapshotUnavailable 为 true，仅凭 batch 回执不能判断业务结果，先重新获取 browserState。cancelled 为 SESSION_RESET + 轻量 batch，不污染新会话。
 - 新弹窗/校验错误（含旧节点隐藏后重现）、URL 变化、目标失效、expect 不匹配、取消或超时都会停止后续步骤。partial、timeout、cancelled 后先读现场；DOM 已生效步骤不会回滚，不要整批盲目重放。
 - 默认 executionMode: 'simulated'，设为 'fast' 可去除动画硬等待。完整等待为 30ms 登记 + 150ms DOM 静默；新出现或激活的可见 aria-busy/progressbar 时在预算内继续等。无加载指示且超过静默窗口才发生的防抖不盲等，after 也不保证捕获任意延迟副作用。
 - 动作前已常驻的加载指示和带 `aria-valuenow` 的确定进度条不会阻塞。新增或激活的可见加载指示在同一批内每个节点最多阻塞 2 秒。
@@ -127,5 +127,5 @@ Diff 格式示例如下：
 
 - 同一请求首次参与等待后最多阻塞 2 秒，超时后仍提示未完成，后续继续等待新请求和可见加载指示。expect 会检查祖先隐藏态和黑名单。禁用控件允许 hover 或 scroll，禁止 click、fill 和 select。
 
-- 单次 wait/settle 最多2000ms，且不能超过整批剩余预算。未落定时步骤及顶层 waitResult 返回说明；单次上限不等于 BATCH_TIMEOUT。首个故障或中断锁定，只有 SESSION_RESET 可覆盖。
+- 单次 wait/settle 最多2000ms，且不能超过整批剩余预算。步骤仅记录该步实际等待产生的 waitResult。smart 下 fill 可能只在批末等待，说明此时仅出现在顶层。后续等待完全落定会清除顶层旧说明，历史步骤说明保留。单次上限不等于 BATCH_TIMEOUT。首个故障或中断锁定，只有 SESSION_RESET 可覆盖。
 </batch_contract>

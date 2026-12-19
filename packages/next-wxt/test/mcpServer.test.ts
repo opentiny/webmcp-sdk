@@ -85,6 +85,7 @@ describe('batch proxy contract', () => {
     const payload = { isError: true, error: '批量操作部分完成', errorCode: 'BATCH_INTERRUPTED', content: [{ type: 'text', text: JSON.stringify({ kind: 'full', rev: 2, content: '现场', batch }) }] }
     vi.mocked(browser.scripting.executeScript).mockImplementation(async (options: any) => {
       if (!options.args) return [{ result: [{ name: 'page-agent-tool', inputSchema: schema }] }] as any
+      expect(options.args[0]).toBe('page-agent-tool')
       expect(JSON.parse(options.args[1])).toEqual({ action: 'batch', steps: [{ action: 'click', index: 0 }] })
       return [{ result: { success: true, result: JSON.stringify(payload) } }] as any
     })

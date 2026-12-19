@@ -114,3 +114,20 @@ it('复现：语义来源仍存在但合并后的ref目标被blacklist时，不�
   expect(semantics.role).toBe('')
   expect(semantics.name).toBe('')
 })
+
+it('复现：外层文档 hover 规则不改变 iframe 内静态文案的呈现投影', () => {
+  document.body.innerHTML = '<style>.card:hover { cursor:pointer }</style><iframe></iframe>'
+  const body = document.querySelector('iframe')!.contentDocument!.body
+  body.innerHTML = '<div role="button" id="panel"><span class="card">保存</span><button>更多</button></div>'
+  const panel = body.querySelector('#panel')!
+  const config = mergeA11yConfig({ whitelist: [panel] })
+  const sources = new WeakMap<Element, Element>()
+  const tree = buildA11yTreeWithPresentation(document.body, config, sources)
+  expect(tree.yaml).toContain('"保存"')
+  const semantics = inspectPresentedRefSemantics(
+    panel,
+    { config, whitelistSet: new Set([panel]), sensitiveCtx: buildSensitiveTreeContext(document.documentElement) },
+    sources.get(panel)
+  )
+  expect(semantics.name).toBe('保存')
+})

@@ -135,7 +135,7 @@ async function startWxtMcpServer(server: McpServer, isAgentMode: boolean, option
 
 type AnyAdapter = CdpBrowserAdapter | WxtBrowserAdapter
 
-function registerCommonTools(server: McpServer, adapter: AnyAdapter, isAgentMode: boolean): void {
+export function registerCommonTools(server: McpServer, adapter: AnyAdapter, isAgentMode: boolean): void {
   // browser_state
   server.registerTool(
     'browser_state',
@@ -161,7 +161,12 @@ function registerCommonTools(server: McpServer, adapter: AnyAdapter, isAgentMode
       },
       async (args) => {
         const result = await adapter.callTool(args.toolName, args.toolArgs ?? {}, args.tabId)
-        return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] }
+        const failed = result !== null && typeof result === 'object' &&
+          (('isError' in result && result.isError === true) || ('success' in result && result.success === false))
+        return {
+          ...(failed ? { isError: true } : {}),
+          content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }]
+        }
       }
     )
 

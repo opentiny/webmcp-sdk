@@ -1,5 +1,17 @@
 import { connectBrowser, getTargetPage, injectIntoPage } from '../browser'
 
+export function navigationResult(toolName: string, action: unknown, navigatedTo: string) {
+  if (toolName === 'page-agent-tool' && action === 'batch') {
+    return {
+      success: false,
+      navigatedMidBatch: true,
+      navigatedTo,
+      message: `batch 执行期间页面已导航至 ${navigatedTo}，剩余步骤执行状态未知，请在新页面重新获取 browserState 确认`
+    }
+  }
+  return { success: true, message: `工具 ${toolName} 执行完成，页面已导航至 ${navigatedTo}`, navigatedTo }
+}
+
 export async function runCommand({
   toolName,
   argsJson,
@@ -60,7 +72,6 @@ export async function runCommand({
       const errMsg = evalError instanceof Error ? evalError.message : String(evalError)
 
       // 识别"执行上下文已销毁"错误：这通常是工具执行期间页面发生了正常导航（如发布后跳转）
-      // 此时工具实际上已经成功执行，跳转本身就是成功的副作用，不应报错
       const isContextDestroyed =
         errMsg.includes('context was destroyed') ||
         errMsg.includes('Execution context was destroyed') ||
@@ -75,13 +86,8 @@ export async function runCommand({
           newUrl = page.url()
         } catch { /* 忽略 */ }
 
-        // 如果 URL 已经发生变化，认为是正常导航触发的上下文销毁（工具执行成功）
         if (newUrl && newUrl !== urlBefore) {
-          return {
-            success: true,
-            message: `工具 ${toolName} 执行完成，页面已导航至 ${newUrl}`,
-            navigatedTo: newUrl
-          }
+          return navigationResult(toolName, JSON.parse(cleanedArgs)?.action, newUrl)
         }
         // URL 未变化，可能是真正的错误，重新抛出
       }

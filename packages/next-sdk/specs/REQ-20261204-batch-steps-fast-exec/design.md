@@ -203,7 +203,7 @@ export interface BrowserStateSnapshot {
 |---|---|---|---|---|---|
 | 全部步骤成功（`completed`） | 无（不设置） | 无 | 无 | `true` | 完整 `BrowserStateSnapshot` JSON（含 `batch`，`kind` 按 `responseMode` 默认 `'diff'`） |
 | 中途步骤失败或页面阻塞（`partial`） | `true` | `REF_NOT_PRESENTED` / `STEP_EXPECTATION_MISMATCH` / `BATCH_INTERRUPTED`（或具体动作失败无码） | 结构化摘要（如 `"批量操作部分完成（1/3）：步骤 s2 目标失效"`） | `false`（`result` 完整附带返回对象） | 完整最新 `BrowserStateSnapshot` JSON（`kind: 'full'`）+ `batch` 摘要 + `error` |
-| 批次超时（`timeout`） | `true` | `BATCH_TIMEOUT` | 结构化超时摘要（含已完成步数与剩余步数） | `false`（`result` 完整附带返回对象） | 完整最新 `BrowserStateSnapshot` JSON（`kind: 'full'`）+ `batch` 摘要 + `error` |
+| 开始执行后批次超时（`timeout`） | `true` | `BATCH_TIMEOUT` | 结构化超时摘要（含已完成步数与剩余步数） | `false`（`result` 完整附带返回对象） | 完整最新 `BrowserStateSnapshot` JSON（`kind: 'full'`）+ `batch` 摘要 + `error` |
 | 会话重置/轮次结束/重注册取消（`cancelled`） | `true` | `SESSION_RESET` | 会话已重置/轮次已结束摘要 | `false`（`result` 完整附带返回对象） | 轻量 JSON：`{ errorCode, error, url, batch }`（**不**读取/写入新会话 `stateCache`） |
 | 前置零副作用校验失败 | `true` | `INVALID_BATCH_INPUT` / `STALE_BATCH_CONTEXT` | 明确校验失败原因 | `false` | 轻量 JSON：`{ errorCode, error, url, rev, sessionId? }`（零 DOM 副作用、不推进 `rev`） |
 
@@ -427,7 +427,7 @@ interface PageAgentExecutionCoordinator {
 
 1. **`executionMode: 'fast'` 下无加载指示的延迟请求/防抖边界**：
    - 去除旧 `clickElement` 200ms 动画硬等待后，若页面点击后**既无可见加载指示（`aria-busy`/`progressbar`）**、又用 `>150ms` 定时器/防抖延迟发请求或异步校验，该延迟副作用不会在当次 `settle()` 内被盲等（这与 `REQ-20261126-action-request-settle` 第 85 行原始契约一致）。
-   - **缓解措施**：① `settle()` 增强识别可见加载指示并在上限内持续等待；② 对强依赖旧 200ms 动画延时的个别历史场景，可通过 `executionMode: 'simulated'` 一键回退；③ 批处理中已知触发防抖/联动的步骤可显式标 `settle: 'after'` 或拆为下一批检查点。
+   - **缓解措施**：① `settle()` 增强识别可见加载指示并在上限内持续等待；② 对强依赖旧 200ms 动画延时的个别历史场景，可通过 `executionMode: 'simulated'` 一键回退；③ 对于超出静默窗口的防抖或联动，拆批并等待业务就绪信号，重新读取状态后再继续。`settle: 'after'` 不会延长静默窗口。
 2. **可选 `fast` 通道对特殊 DOM 组件的兼容**：
    - `fastClickElement` 完整保留 `pointerover`/`pointerenter`/`mouseover`/`mouseenter`、中心点内部子节点命中与原生 `click()`，`fastFillElement` 保留原生 setter + `input → change → blur` + Shadow DOM 穿透；同时保留 `simulated` 回退。
 3. **重注册或多份 SDK 副本并存**：
@@ -493,3 +493,9 @@ DOM 静默与批次可见态监听过滤 SDK 自身遮罩/高亮层的 MutationR
 批处理取 ref 时沿用单步的当前文档检查。fast 在元素所属文档中命中目标并派发局部坐标，绘制光标时通过 `frameOffset` 加上各层 iframe 偏移。单节点语义投影按快照的 document.body 范围解析黑名单，避免漏掉外部关联标签中的排除项。
 
 按快照遍历规则回溯呈现来源。遇到子文档 body 时检查其隐藏态，再从对应 frameElement 继续向上，直到 SDK 所在文档的 body（不含）。黑名单沿用构树时的解析范围。浏览器测试入口在运行 Vitest 前构建 SDK runtime，避免依赖上次构建的 dist。
+
+### 检视修订
+
+呈现检查复用快照的名称换行规范与悬浮样式范围。中断监控按活动同源文档及开放影子根维护候选，等待域跟踪初始指示离开可见态。快照构造失败时保留首个错误或返回 BATCH_INTERRUPTED，附 snapshotUnavailable 与脱敏 batch，不伪造快照。滚动清理共享绝对截止时间。批内原生平滑滚动最多为清理预留 100ms，若动画到预留边界仍未结束，停止动画并在预算内排空已排队的帧，报告超时。
+
+CLI 复用同一导航结果函数，日志在落盘前仅保留工具名和结果状态。browser_tool_call 将 isError 或 success=false 映射到 MCP 外层。E2E 复用 CLI 浏览器发现。通过 pnpm 对内置 polyfill 补丁保留工具名并使用增量发现，SDK 构建后同步 WXT。

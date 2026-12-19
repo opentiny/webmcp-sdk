@@ -162,7 +162,8 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
                   throw new Error('批次中断')
                 }
               },
-              markDispatched
+              markDispatched,
+              () => interrupt('timeout')
             )
             if ('content' in result) throw new Error('滚动失败')
             // Container descriptions may contain page text; batch receipts use a fixed summary.
@@ -172,7 +173,7 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
         }
         // DOM dispatch has completed, even if its ensuing wait is interrupted.
         markDispatched()
-        let reason = checkpoint()
+        let reason = summary.interruptedReason ?? checkpoint()
         if (reason) interrupt(reason)
         if (!reason) {
           const full = step.settle === 'after' || (step.settle !== 'none' && args.settlePolicy === 'each')
@@ -223,7 +224,18 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
       })
     }
     const feedback = rootScope.feedback(waitResult)
-    const state = await ctx.buildBrowserStateResponse(summary.status === 'completed' ? args.responseMode : 'full')
+    let state
+    try {
+      state = await ctx.buildBrowserStateResponse(summary.status === 'completed' ? args.responseMode : 'full')
+    } catch {
+      if (ctx.isStale!()) interrupt('session_reset')
+      if (summary.status === 'completed') summary.status = 'partial'
+      return createCodedErrorResult(errorCode ?? 'BATCH_INTERRUPTED', '批末快照不可用，请重新获取 browserState 核实已执行步骤', {
+        url: location.href,
+        snapshotUnavailable: true,
+        batch: summary
+      })
+    }
     // Also guard the continuation after the asynchronous state wrapper.
     if (ctx.isStale!()) {
       interrupt('session_reset')

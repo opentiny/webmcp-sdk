@@ -25,6 +25,8 @@ beforeEach(() => {
   mockGeometry()
 })
 afterEach(() => {
+  vi.useRealTimers()
+  document.body.removeAttribute('aria-busy')
   vi.unstubAllGlobals()
   window.__nextSdkPageAgentToolEventCleanup?.()
   vi.restoreAllMocks()
@@ -65,9 +67,18 @@ describe('顺序批处理真实 DOM 集成', () => {
 
   it.each(['smart', 'endOnly', 'each'])('等待策略 %s 与显式 after/none', async (settlePolicy) => {
     const { execute, steps } = await form()
-    steps[0] = { ...steps[0], settle: 'after' } as any
-    steps[1] = { ...steps[1], settle: 'none' } as any
-    expect(read(await execute({ action: 'batch', steps, settlePolicy })).batch.status).toBe('completed')
+    vi.useFakeTimers()
+    const fields = document.querySelectorAll('input')
+    fields[0].onchange = () => document.body.setAttribute('aria-busy', 'true')
+    const settle = settlePolicy === 'each' ? 'none' : 'after'
+    const pending = execute({ action: 'batch', steps: [{ ...steps[0], settle }, steps[1]], settlePolicy })
+    await vi.advanceTimersByTimeAsync(250)
+    expect(fields[0].value).toBe('value0')
+    expect(fields[1].value).toBe(settle === 'none' ? 'value1' : '')
+    document.body.removeAttribute('aria-busy')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(read(await pending).batch.status).toBe('completed')
+    expect(fields[1].value).toBe('value1')
   })
 
   it('复现：步骤一移除第二步目标，部分失败保留 full 并停止第三步', async () => {
@@ -193,9 +204,15 @@ describe('顺序批处理真实 DOM 集成', () => {
   it('网络/加载阶段耗尽预算后立即 timeout，保留已执行计数', async () => {
     const { execute, steps } = await form()
     document.querySelector('input')!.addEventListener('change', () => document.body.setAttribute('aria-busy', 'true'))
-    const start = Date.now()
-    const result = await execute({ action: 'batch', steps, timeoutMs: 500, settlePolicy: 'each' })
-    expect(Date.now() - start).toBeLessThan(700)
+    vi.useFakeTimers()
+    const done = vi.fn()
+    const pending = execute({ action: 'batch', steps, timeoutMs: 500, settlePolicy: 'each' })
+    void pending.then(done)
+    await vi.advanceTimersByTimeAsync(499)
+    expect(done).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(done).toHaveBeenCalledOnce()
+    const result = await pending
     expect(result).toMatchObject({ isError: true, errorCode: 'BATCH_TIMEOUT' })
     expect(read(result).batch).toMatchObject({
       status: 'timeout',
@@ -211,14 +228,19 @@ describe('顺序批处理真实 DOM 集成', () => {
     const { execute } = captureTool()
     const state = read(await execute({ action: 'browserState' }))
     const password = ref(state, '密码')
-    for (const step of [
-      { action: 'fill', index: password, text: 'private-secret' },
-      { action: 'fill', index: password, text: 'private-secret', expect: { name: 'incorrect' } },
-      { action: 'select', index: password, text: 'private-secret' }
-    ]) {
-      const result = await execute({ action: 'batch', steps: [step] })
-      expect(JSON.stringify(result)).not.toMatch(/private-secret|initial-secret/)
-    }
+    const field = document.querySelector('input')!
+    const step = { action: 'fill', index: password, text: 'private-secret' }
+    const success = await execute({ action: 'batch', steps: [step] })
+    expect(read(success).batch).toMatchObject({ status: 'completed', completedCount: 1 })
+    expect(field.value).toBe('private-secret')
+    const mismatch = await execute({ action: 'batch', steps: [{ ...step, expect: { name: 'incorrect' } }] })
+    expect(mismatch.errorCode).toBe('STEP_EXPECTATION_MISMATCH')
+    expect(read(mismatch).batch.failedStep.status).toBe('failed')
+    vi.spyOn(field, 'focus').mockImplementation(() => { throw new Error('synthetic-marker') })
+    const failed = await execute({ action: 'batch', steps: [step] })
+    expect(field.focus).toHaveBeenCalledOnce()
+    expect(read(failed).batch).toMatchObject({ status: 'partial', interruptedReason: 'step_failed', failedStep: { status: 'failed' } })
+    expect(JSON.stringify([success, mismatch, failed])).not.toMatch(/private-secret|initial-secret|synthetic-marker/)
   })
 })
 
@@ -342,14 +364,20 @@ it('复现：静态页面等待期间不应每 10ms 重新扫描弹窗', async (
   document.querySelector('input')!.onchange = () => {
     document.body.insertAdjacentHTML('beforeend', '<div role="progressbar"></div>')
   }
+  vi.useFakeTimers()
+  const done = vi.fn()
   const query = vi.spyOn(document, 'querySelectorAll')
   const pending = execute({ action: 'batch', timeoutMs: 600, steps: [{ action: 'fill', index: ref(state, '甲'), text: 'x' }] })
-  await new Promise((resolve) => setTimeout(resolve, 250))
+  void pending.then(done)
+  await vi.advanceTimersByTimeAsync(250)
+  expect(done).not.toHaveBeenCalled()
   const count = () => query.mock.calls.filter(([selector]) => String(selector).includes('dialog')).length
   const initial = count()
-  await new Promise((resolve) => setTimeout(resolve, 150))
+  await vi.advanceTimersByTimeAsync(150)
+  expect(done).not.toHaveBeenCalled()
   const extra = count() - initial
-  await pending
+  await vi.advanceTimersByTimeAsync(200)
+  expect((await pending).errorCode).toBe('BATCH_TIMEOUT')
   expect(initial).toBeGreaterThan(0)
   expect(extra).toBe(0)
 })
@@ -444,3 +472,37 @@ it.each(['frame', 'body', 'ancestor', 'blacklist', 'visible'])(
     }
   }
 )
+
+it('复现：快照采集抛错仍保留已执行步骤与安全回执', async () => {
+  const { handleBatch } = await import('../../page-tools/handlers/batch')
+  const result = await handleBatch({ action: 'batch', steps: [{ action: 'fill', text: 'secret', index: 0 }] } as any, {
+    getRef: () => document.querySelector('input'),
+    isStale: () => false,
+    buildBrowserStateResponse: async () => { throw new Error('secret') }
+  } as any, Date.now())
+  expect(result).toMatchObject({ isError: true, errorCode: 'BATCH_INTERRUPTED' })
+  expect(read(result).batch).toMatchObject({ status: 'partial', completedCount: 1, remainingStepIds: [] })
+  expect(JSON.stringify(result)).not.toContain('secret')
+})
+
+it('复现：角色规则中的换行按实际呈现名称匹配', async () => {
+  document.body.innerHTML = '<button>保存</button>'
+  const { execute } = captureTool({ a11yConfig: { roles: [{ selector: 'button', role: 'button', name: 'Save\nnow' }] } })
+  const index = ref(read(await execute({ action: 'browserState' })), 'Save now')
+  const result = await execute({ action: 'batch', steps: [{ action: 'click', index, expect: { name: 'Save now' } }] })
+  expect(read(result).batch.status).toBe('completed')
+})
+
+it('复现：500ms 预算内无原生滚动范围仍派发 wheel，instant 不执行额外清理', async () => {
+  const { execute } = captureTool()
+  const index = ref(read(await execute({ action: 'browserState' })), '甲')
+  const wheel = vi.fn()
+  document.querySelector('input')!.addEventListener('wheel', wheel)
+  const stop = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  const result = await execute({ action: 'batch', timeoutMs: 500, steps: [{ action: 'scroll', index, down: true }] })
+  expect(read(result).batch.status).toBe('completed')
+  expect(wheel).toHaveBeenCalledOnce()
+  expect(stop).not.toHaveBeenCalled()
+  expect(read(await execute({ action: 'batch', steps: [{ action: 'scroll', index, percent: 0 }] })).batch.status).toBe('completed')
+  expect(stop).toHaveBeenCalledOnce()
+})

@@ -139,3 +139,40 @@ it('复现：fast 在同源 iframe 内使用局部命中坐标、外层光标坐
     frame.remove()
   }
 })
+
+it('复现：fast 保留 SVG 命中目标并聚焦按钮', () => {
+  document.body.innerHTML = '<button><svg><path/></svg></button>'
+  const path = document.querySelector('path')!
+  const button = document.querySelector('button')!
+  document.elementsFromPoint = () => [path, button]
+  const click = vi.fn()
+  path.addEventListener('click', click)
+  fastClickElement(button)
+  expect(click).toHaveBeenCalledOnce()
+  expect(document.activeElement).toBe(button)
+})
+
+it('复现：focus 后禁用输入框或重建选项时禁止继续写入', () => {
+  document.body.innerHTML = '<input><select><option>A</option><option>B</option></select>'
+  const field = document.querySelector('input')!
+  field.onfocus = () => { field.disabled = true }
+  expect(() => fastFillElement(field, 'value')).toThrow()
+  expect(field.value).toBe('')
+  const select = document.querySelector('select')!
+  select.onfocus = () => { select.innerHTML = '<option>C</option>' }
+  const change = vi.fn()
+  select.addEventListener('change', change)
+  expect(() => fastSelectOptionElement(select, select.options[1])).toThrow()
+  expect(change).not.toHaveBeenCalled()
+})
+
+it('复现：hover 的 enter 留在影子根，over 仍穿透', async () => {
+  const { performHover } = await import('../../page-tools/handlers/hover')
+  const host = document.body.appendChild(document.createElement('div'))
+  host.attachShadow({ mode: 'open' }).innerHTML = '<button>保存</button>'
+  const events: string[] = []
+  for (const name of ['mouseenter', 'pointerenter', 'mouseover', 'pointerover'])
+    host.addEventListener(name, () => events.push(name))
+  await performHover(host)
+  expect(events).toEqual(['pointerover', 'mouseover'])
+})

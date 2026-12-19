@@ -177,4 +177,4 @@ flowchart TD
 
 ## batch / fast 扩展（2026-12-04）
 
-状态快照新增可选 `sessionId` 与 `batch`。页面共享协调器在注册/resetSession 时生成唯一 sessionId，endTurn 保留标识但令在途调用失效。batch 与单步 DOM/状态/脚本读取共用串行队列；锁内校验 expectedRev 与 sessionId，失败不推进 rev。批内原语不更新缓存，只在批末发布一次快照（rev +1，diff 的 baseRev 指向批前快照；既有熔断仍适用）。partial/timeout 强制 full，失效 ref 也随 batch 返回现场；cancelled 不访问新会话缓存。完整协议见 [batch / fast Spec](../REQ-20261204-batch-steps-fast-exec/design.md)。
+状态快照新增可选 `sessionId` 与 `batch`。页面共享协调器在注册/resetSession 时生成唯一 sessionId，endTurn 保留标识但令在途调用失效。batch 与单步 DOM/状态/脚本读取共用串行队列；锁内校验 expectedRev 与 sessionId，失败不推进 rev。批内原语不更新缓存，只在批末发布一次快照（rev +1，diff 的 baseRev 指向批前快照；既有熔断仍适用）。排队超时返回 BATCH_TIMEOUT、url、rev 和 sessionId，不含 batch 或快照。执行开始后 partial/timeout 请求 full 并附 batch，失效 ref 也返回现场。快照采集失败保留 batch 并标记 snapshotUnavailable；cancelled 不访问新会话缓存。完整协议见 [batch / fast Spec](../REQ-20261204-batch-steps-fast-exec/design.md)。

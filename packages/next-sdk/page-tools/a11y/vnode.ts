@@ -846,7 +846,7 @@ export function serializeVNode(
 
   const emit = (ref: number | undefined, name: string, target: Element = vnode.el) => {
     if (ref !== undefined) {
-      onPresented?.(target, vnode.role, name, vnode.el)
+      onPresented?.(target, vnode.role, name.replace(/[\r\n]+/g, ' ').trim(), vnode.el)
     }
     return `${indent}- ${vnode.role}${formatEmittedRef(ref)}${tokenStr}${formatNameAttr(name)}`
   }
@@ -1015,7 +1015,7 @@ export function inspectPresentedRefSemantics(
     blacklistSet,
     ctx.whitelistSet,
     ctx.config,
-    ctx.hoverPointerSet ?? collectHoverPointerElements(source, true),
+    ctx.hoverPointerSet ?? (source.ownerDocument === document ? collectHoverPointerElements(source, true) : new Set<Element>()),
     ctx.sensitiveCtx
   )
   // Only serializer output for this exact ref target counts as presented semantics.

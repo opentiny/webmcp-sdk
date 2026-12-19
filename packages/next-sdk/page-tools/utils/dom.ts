@@ -107,7 +107,10 @@ export function waitForDomSettled(timeout = 600, settleTime = 150, shouldStop = 
 function queryCandidates(selector: string, roots?: Array<Document | ShadowRoot | Element>) {
   if (!roots) return deepQuerySelectorAll(selector)
   return roots.flatMap((root) => {
-    if (root instanceof Element) return root.isConnected && root.matches(selector) ? [root] : []
+    if (root.nodeType === Node.ELEMENT_NODE) {
+      const el = root as Element
+      return el.isConnected && el.matches(selector) ? [el] : []
+    }
     return Array.from(root.querySelectorAll(selector))
   })
 }
@@ -139,7 +142,7 @@ export function detectPageDialogElements(
 
         const rect = el.getBoundingClientRect()
         if (rect.width < 50 || rect.height < 50) continue
-        const style = window.getComputedStyle(el as HTMLElement)
+        const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el)
         if (style.display === 'none' || style.visibility === 'hidden') continue
 
         // 模态性验证：必须是 fixed/absolute 且 z-index 较高
@@ -148,8 +151,9 @@ export function detectPageDialogElements(
         if (!isFixed || zIndex < 100) continue
 
         // 必须覆盖视口中心区域（真正的模态弹窗会遮挡页面中心）
-        const vw = window.innerWidth
-        const vh = window.innerHeight
+        const view = el.ownerDocument.defaultView ?? window
+        const vw = view.innerWidth
+        const vh = view.innerHeight
         const coversCenter =
           rect.left < vw * 0.6 && rect.right > vw * 0.4 && rect.top < vh * 0.6 && rect.bottom > vh * 0.4
         if (!coversCenter) continue
@@ -197,9 +201,15 @@ export function detectValidationErrorElements(identityRoots?: Array<Document | S
 
         const rect = el.getBoundingClientRect()
         if (rect.width < 1 || rect.height < 1) continue
-        const style = window.getComputedStyle(el as HTMLElement)
+        const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el)
         if (style.display === 'none' || style.visibility === 'hidden') continue
 
+        if (
+          identityRoots &&
+          el.matches('[role="alert"],[aria-live]') &&
+          !el.matches('[aria-invalid="true"]') &&
+          !el.textContent?.trim()
+        ) continue
         const text = identityRoots ? '' : collectTextExcludingSensitive(el).trim().replace(/\s+/g, ' ')
         if (identityRoots || (text.length > 2 && text.length < 200)) {
           seen.add(el)
@@ -234,7 +244,7 @@ function getVisibleTooltipElements(): Array<{ el: Element; text: string }> {
 
         const rect = el.getBoundingClientRect()
         if (rect.width < 1 || rect.height < 1) continue
-        const style = window.getComputedStyle(el as HTMLElement)
+        const style = (el.ownerDocument.defaultView ?? window).getComputedStyle(el)
         if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue
 
         const text = collectTextExcludingSensitive(el).trim().replace(/\s+/g, ' ')

@@ -20,21 +20,29 @@ beforeEach(() => {
   document.body.innerHTML = '<input aria-label="姓名">'
   delete window.__webmcpcli_toolConfig
 })
+const listeners = new Set<EventListener>()
+let requestSeq = 0
 afterEach(() => {
+  for (const listener of listeners) window.removeEventListener(PAGE_AGENT_TOOL_RESULT_EVENT, listener)
+  listeners.clear()
+  vi.useRealTimers()
   window.__nextSdkPageAgentToolEventCleanup?.()
   vi.restoreAllMocks()
   document.body.innerHTML = ''
 })
 function eventCall(args: unknown): Promise<any> {
   return new Promise((resolve) => {
+    const requestId = `test-${++requestSeq}`
     const listener = (event: Event) => {
       const detail = (event as CustomEvent).detail
-      if (detail.requestId !== 'test') return
+      if (detail.requestId !== requestId) return
       window.removeEventListener(PAGE_AGENT_TOOL_RESULT_EVENT, listener)
+      listeners.delete(listener)
       resolve(detail.data)
     }
+    listeners.add(listener)
     window.addEventListener(PAGE_AGENT_TOOL_RESULT_EVENT, listener)
-    window.dispatchEvent(new CustomEvent(PAGE_AGENT_TOOL_CALL_EVENT, { detail: { data: args, requestId: 'test' } }))
+    window.dispatchEvent(new CustomEvent(PAGE_AGENT_TOOL_CALL_EVENT, { detail: { data: args, requestId } }))
   })
 }
 async function ready() {
@@ -111,9 +119,19 @@ describe('batch 入口、页面锁与会话隔离', () => {
 
   it('batch 与独立脚本串行，脚本只看见批末值；重注册后的旧排队调用失效', async () => {
     const { execute, steps } = await ready()
+    vi.useFakeTimers()
+    const field = document.querySelector('input')!
+    field.onchange = () => field.setAttribute('aria-busy', 'true')
     const pending = execute({ action: 'batch', steps })
-    const script = execute({ action: 'executeJavascript', script: 'document.querySelector("input").value' })
-    await pending
+    const script = execute({ action: 'executeJavascript', script: '(document.querySelector("input").dataset.started = "yes", document.querySelector("input").value)' })
+    await vi.advanceTimersByTimeAsync(250)
+    expect(field.value).toBe('new')
+    expect(field.dataset.started).toBeUndefined()
+    field.removeAttribute('aria-busy')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(read(await pending).batch.status).toBe('completed')
+    expect(field.dataset.started).toBe('yes')
+    vi.useRealTimers()
     expect(JSON.stringify(await script)).toContain('new')
     let release!: () => void
     getExecutionCoordinator().queueTail = new Promise((resolve) => {

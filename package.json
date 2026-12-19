@@ -42,6 +42,7 @@
       "@opentiny/vue-theme": "^3.27.0"
     },
     "patchedDependencies": {
+      "@mcp-b/webmcp-polyfill@5.1.0": "patches/@mcp-b__webmcp-polyfill@5.1.0.patch",
       "@page-agent/page-controller@1.12.4": "patches/@page-agent__page-controller@1.12.4.patch"
     }
   },

@@ -928,3 +928,19 @@ it('复现：常驻加载和新增确定进度条不阻塞，新增不定进度�
     vi.useRealTimers()
   }
 })
+
+it('复现：带 busy 的确定进度条不阻塞，基线进度条隐藏再显示后参与等待', async () => {
+  document.body.innerHTML = '<div role="progressbar"></div>'
+  const progress = document.querySelector('div')!
+  const action = beginAction(50)
+  try {
+    document.body.insertAdjacentHTML('beforeend', '<div role="progressbar" aria-valuenow="30" aria-busy="true"></div>')
+    expect(await action.wait()).toBeUndefined()
+    progress.hidden = true
+    await Promise.resolve()
+    progress.hidden = false
+    expect(await action.wait()).toContain('progressbar')
+  } finally {
+    action.dispose()
+  }
+})

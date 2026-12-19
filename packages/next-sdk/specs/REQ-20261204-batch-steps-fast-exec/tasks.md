@@ -94,7 +94,7 @@ node .github/scripts/pr-gate.mjs \
 - SDK：566 测试通过；CLI：96 测试通过（沙箱外）；WXT：29 测试通过。
 - `pnpm build`、包根 `test/batch-types-consumer.ts` 独立 tsc 消费与 PR Gate 通过；runtime IIFE 已同步 WXT。
 - 真实 Chromium 完整 9 项及后续 Shadow enter / 公开 API 隔离定向复验通过。每模式预热 2 次 + 10 样本：五字段 simulated P50/P95 4465.0/4559.1ms，fast 923.1/928.3ms，batch + fast 186.5/189.3ms；单字段纯 DOM 0.0/0.1ms。均 10/10，满足 <350ms / <50ms 目标。
-- 浏览器基准：`packages/webmcp-cli/test/batch-fast.e2e.test.ts`；复用共享 Chromium，设置 CHROME_PATH 后执行 `pnpm exec vitest run --config vitest.e2e.config.ts test/batch-fast.e2e.test.ts`。基准页含五字段、级联下拉与加载指示，逐次校验最终值/rev。
+- 浏览器基准：`packages/webmcp-cli/test/batch-fast.e2e.test.ts`；复用共享 Chromium，先构建 SDK runtime，设置 CHROME_PATH 后从仓库根目录执行 `pnpm --dir packages/webmcp-cli exec vitest run --config vitest.e2e.config.ts test/batch-fast.e2e.test.ts`。基准页含五字段、级联下拉与加载指示，逐次校验最终值/rev。
 - standalone tsc：在 next-sdk 运行 `pnpm exec tsc --noEmit --skipLibCheck --strictNullChecks --types vite/client --module ESNext --moduleResolution Bundler --target ES2022 --lib ES2022,DOM test/batch-types-consumer.ts`。
 - SDK jsdom 中第三方 polyfill 的 teardown ShadowRoot 日志与 canvas 未实现日志不影响断言结果；UIEvent.view 的 Vitest 全局代理兼容仅在测试夹具中处理，真实浏览器验证原生 view/事件/焦点。
 
@@ -128,3 +128,5 @@ F002为受控deadline/调度边界复现，不宣称已自然真实时钟复现�
 
 - [x] 验证嵌套同源 iframe 隐藏、外层黑名单和可见对照组。验证在仅构建 CLI 后运行 pnpm test:browser 会生成最新 runtime 并执行两套 E2E。
 - [x] 覆盖空对象、空白字段、未知字段和无编号滚动断言的双入口零副作用校验。
+
+- [x] PR #590 复验快照失败、滚动预算、SVG、焦点切换、同源 frame、等待、表单注册与 CLI 日志及导航。运行 SDK、CLI、WXT 全量单测与真实浏览器测试。

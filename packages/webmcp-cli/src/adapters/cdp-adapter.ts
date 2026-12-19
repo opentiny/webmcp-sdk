@@ -1,3 +1,4 @@
+import { navigationResult } from '../commands/run.js'
 /**
  * CdpBrowserAdapter
  *
@@ -130,11 +131,7 @@ export class CdpBrowserAdapter implements BrowserAdapter {
         await new Promise((resolve) => setTimeout(resolve, 800))
         const newUrl = page.url()
         if (newUrl && newUrl !== urlBefore) {
-          if (toolName === 'page-agent-tool' && args.action === 'batch') {
-            return { success: false, navigatedMidBatch: true, navigatedTo: newUrl,
-              message: `batch 执行期间页面已导航至 ${newUrl}，剩余步骤执行状态未知，请在新页面重新获取 browserState 确认` }
-          }
-          return { success: true, message: `工具 ${toolName} 执行完成，页面已导航至 ${newUrl}`, navigatedTo: newUrl }
+          return navigationResult(toolName, args.action, newUrl)
         }
       }
       throw evalError

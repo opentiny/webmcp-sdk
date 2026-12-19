@@ -24,7 +24,8 @@ export async function performScroll(
   settleAction?: () => Promise<ActionSettleResult | undefined>,
   deadlineMs = Infinity,
   check = () => {},
-  onDispatched = () => {}
+  onDispatched = () => {},
+  onDeadline = () => {}
 ) {
   const percent: number | undefined = args.percent
   if (args.down === undefined && args.right === undefined && percent === undefined)
@@ -76,28 +77,41 @@ export async function performScroll(
   // 滚动前快照
   const before = getScrollInfo(scrollTarget)
   const action = settleAction ? undefined : beginAction()
+  const wheelOnly = percent === undefined && scrollTarget === window && !pageCanMove
+  let smoothPending = false
+  let deadlineLimited = false
+  const scrollEvents = scrollTarget === window ? document : scrollTarget
+  const onEnd = () => {
+    smoothPending = false
+  }
 
   try {
+    if (percent === undefined && !wheelOnly && settleAction) {
+      scrollEvents.addEventListener('scrollend', onEnd, { once: true })
+    }
     if (percent !== undefined) {
       // 长列表的目标位置可能在几万像素之外，直接跳转，不播放平滑滚动动画。
       // 不传 behavior 时按 auto 处理，会沿用目标 CSS 的 scroll-behavior: smooth。
       // 目标位置按到上边缘的距离换算，再折回 scrollTop：向上溢出的容器 scrollTop 取值范围是 [-范围, 0]
       const offset = (Math.min(100, Math.max(0, percent)) / 100) * (before.pixelsAbove + before.pixelsBelow)
       scrollTarget.scrollTo({ top: Math.round(before.scrollY + offset - before.pixelsAbove), behavior: 'instant' })
-    } else if (args.right !== undefined) {
+    } else if (!wheelOnly && args.right !== undefined) {
       const pixels = args.pixels ?? 300
       scrollTarget.scrollBy({ left: args.right ? pixels : -pixels, behavior: 'smooth' })
-    } else {
+    } else if (!wheelOnly) {
       const pixels = args.pixels ?? Math.round((args.numPages ?? 1) * pageSize)
       scrollTarget.scrollBy({ top: args.down ? pixels : -pixels, behavior: 'smooth' })
     }
 
+    smoothPending = Boolean(settleAction && percent === undefined && !wheelOnly)
     onDispatched()
     // 等待滚动动画完成后再采集状态（scrollend + 超时兜底）。
     // percent 的 instant 跳转同步更新位置：位置变化时仍等 scrollend，让虚拟列表在 scroll 事件里渲染出新行；
     // 位置没变时浏览器不派发 scrollend，直接采集，不等满超时
-    if (percent === undefined || Math.abs(getScrollInfo(scrollTarget).scrollY - before.scrollY) >= 1)
-      await waitForScrollEnd(scrollTarget, Math.min(2000, Math.max(0, deadlineMs - Date.now())), () => {
+    // 在同一批次预算内为合成线程已经排队的滚动帧预留清理时间。
+    const nativeWait = Math.min(2000, Math.max(0, deadlineMs - Date.now() - (smoothPending ? 100 : 0)))
+    if (!wheelOnly && (percent === undefined || Math.abs(getScrollInfo(scrollTarget).scrollY - before.scrollY) >= 1))
+      await waitForScrollEnd(scrollTarget, nativeWait, () => {
         try {
           check()
           return false
@@ -106,6 +120,7 @@ export async function performScroll(
         }
       })
     check()
+    deadlineLimited = smoothPending && nativeWait < 2000
     // 位移按滚动结束时的位置计算：之后等待请求期间，页面重渲染可能再次改变滚动位置
     const moved = getScrollInfo(scrollTarget)
     // 滚动或滚轮常触发「加载更多」请求；派发滚轮时在 dispatchWheel 观察期内等待，否则在下方等待，整个流程只执行一次
@@ -205,7 +220,8 @@ export async function performScroll(
     return { scrollResult, settled: settleNote }
   } finally {
     // The queue must never be released while a native smooth-scroll animation is still running.
-    if (settleAction) {
+    scrollEvents.removeEventListener('scrollend', onEnd)
+    if (smoothPending) {
       const stop = () => {
         const left = scrollTarget === window ? window.scrollX : (scrollTarget as Element).scrollLeft
         const top = scrollTarget === window ? window.scrollY : (scrollTarget as Element).scrollTop
@@ -215,9 +231,9 @@ export async function performScroll(
       let previous = stop()
       // A compositor scroll update can already be queued when instant scrollTo cancels it.
       // Drain those frames while still owning the page lock, then stop at the observed position.
-      for (let frame = 0; frame < 3; frame++) {
+      for (let frame = 0; frame < 3 && Date.now() < deadlineMs; frame++) {
         await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 50)
+          const timer = setTimeout(resolve, Math.min(50, Math.max(0, deadlineMs - Date.now())))
           requestAnimationFrame(() => {
             clearTimeout(timer)
             resolve()
@@ -227,6 +243,8 @@ export async function performScroll(
         if (frame > 0 && current === previous) break
         previous = current
       }
+      // 动画未完成且本步用尽可用时间时，不把清理预留时间当作下一步的可用预算。
+      if (deadlineLimited) onDeadline()
     }
     action?.dispose()
   }

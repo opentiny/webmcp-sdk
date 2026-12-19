@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 const page = vi.hoisted(() => ({ url: vi.fn(), evaluate: vi.fn() }))
 vi.mock('../src/browser.js', () => ({
-  connectBrowser: vi.fn(async () => ({})),
+  connectBrowser: vi.fn(async () => ({ disconnect: vi.fn() })),
   getTargetPage: vi.fn(async () => page),
   injectIntoPage: vi.fn(),
   getPageTargetId: vi.fn(),
@@ -26,3 +26,26 @@ describe('batch 中途导航', () => {
     else expect(result).toMatchObject({ success: true, navigatedTo: 'http://after/' })
   })
 })
+
+it('复现：直接 run 遇到 batch 中途导航也不能宣称成功', async () => {
+  const { runCommand } = await import('../src/commands/run')
+  vi.useFakeTimers()
+  page.url.mockReturnValueOnce('http://before/').mockReturnValue('http://after/')
+  page.evaluate.mockRejectedValue(new Error('Execution context was destroyed'))
+  const pending = runCommand({ toolName: 'page-agent-tool', argsJson: '{"action":"batch"}' })
+  await vi.advanceTimersByTimeAsync(800)
+  expect(await pending).toMatchObject({ success: false, navigatedMidBatch: true })
+})
+
+it.each([{ isError: true, content: [{ text: 'partial' }] }, { success: false, navigatedMidBatch: true }])(
+  '复现：browser_tool_call 在 MCP 外层保留失败状态和完整回执',
+  async (payload) => {
+    const { registerCommonTools } = await import('../src/mcp/server')
+    const registerTool = vi.fn()
+    registerCommonTools({ registerTool } as any, { callTool: async () => payload } as any, false)
+    const call = registerTool.mock.calls.find(([name]) => name === 'browser_tool_call')![2]
+    const result = await call({ toolName: 'page-agent-tool', toolArgs: { action: 'batch' } })
+    expect(result.isError).toBe(true)
+    expect(JSON.parse(result.content[0].text)).toEqual(payload)
+  }
+)

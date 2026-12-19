@@ -1,8 +1,29 @@
 import {
+  composedParent,
   isSdkOverlayRecord,
   detectPageDialogElements,
   detectValidationErrorElements
 } from './dom'
+
+import { getFrameDocument } from '../a11y/frame'
+import { isHidden } from '../a11y/visibility'
+
+function activeRoot(root: Document | ShadowRoot, checkVisibility = true) {
+  if (!root.isConnected) return false
+  let doc: Document = root.ownerDocument ?? (root as Document)
+  while (doc !== document) {
+    const frame = doc.defaultView?.frameElement
+    if (!frame?.isConnected || getFrameDocument(frame) !== doc) return false
+    if (checkVisibility) {
+      if (!doc.body || isHidden(doc.body)) return false
+      for (let el: Element | null = frame; el && el !== frame.ownerDocument.body; el = composedParent(el)) {
+        if (isHidden(el)) return false
+      }
+    }
+    doc = frame.ownerDocument
+  }
+  return true
+}
 
 /** Observe node identities and visible-to-hidden transitions throughout async waits. */
 export function observeBatchInterruptions(stopOnValidationError: boolean) {
@@ -10,22 +31,35 @@ export function observeBatchInterruptions(stopOnValidationError: boolean) {
   let errors = new Set<Element>()
   let reason: 'dialog_opened' | 'validation_error' | undefined
   const roots = new Set<Document | ShadowRoot>([document])
-  const options = { childList: true, subtree: true, attributes: true }
+  const options = { childList: true, subtree: true, attributes: true, characterData: true }
   const discover = (node: Node) => {
     const visit = (el: Element) => {
-      const shadow = el.shadowRoot
-      if (!shadow || roots.has(shadow)) return
-      roots.add(shadow)
-      observer.observe(shadow, options)
-      discover(shadow)
+      const nested = el.shadowRoot ?? getFrameDocument(el)
+      if (!nested || roots.has(nested)) return
+      roots.add(nested)
+      observer.observe(nested, options)
+      discover(nested)
     }
-    if (node instanceof Element) visit(node)
+    if (node.nodeType === Node.ELEMENT_NODE) visit(node as Element)
     const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT)
     for (let el = walker.nextNode(); el; el = walker.nextNode()) visit(el as Element)
   }
   const scan = (baseline = false) => {
     if (reason) return reason
-    const active = [...roots].filter((root) => root === document || root.isConnected)
+    // 导航或移除 iframe 后，旧 Document 自身仍可能 isConnected。
+    // MutationObserver 不能单独取消一个根，只在根集合缩小时重置订阅。
+    let removed = false
+    for (const root of roots) {
+      if (!activeRoot(root, false)) {
+        roots.delete(root)
+        removed = true
+      }
+    }
+    if (removed) {
+      observer.disconnect()
+      for (const root of roots) observer.observe(root, options)
+    }
+    const active = [...roots].filter((root) => activeRoot(root))
     const currentDialogs = new Set(detectPageDialogElements(active).map((item) => item.el))
     if (!baseline && [...currentDialogs].some((el) => !dialogs.has(el))) reason = 'dialog_opened'
     dialogs = currentDialogs
@@ -47,7 +81,7 @@ export function observeBatchInterruptions(stopOnValidationError: boolean) {
       if (isSdkOverlayRecord(record)) continue
       changed = true
       for (const node of Array.from(record.addedNodes)) {
-        if (node instanceof Element && node.isConnected) discover(node)
+        if (node.nodeType === Node.ELEMENT_NODE && node.isConnected) discover(node)
       }
     }
     return changed
@@ -66,7 +100,7 @@ export function observeBatchInterruptions(stopOnValidationError: boolean) {
       }, 16)
     }
   })
-  observer.observe(document.body, options)
+  observer.observe(document, options)
   discover(document)
   scan(true)
   return {
@@ -77,9 +111,10 @@ export function observeBatchInterruptions(stopOnValidationError: boolean) {
       // attachShadow on an existing host produces no childList record.
       // Only explicit boundaries need to look for such hosts.
       for (const root of roots) {
-        if (!root.isConnected) continue
+        if (!activeRoot(root)) continue
         for (const el of Array.from(root.querySelectorAll('*'))) {
-          if (el.shadowRoot && !roots.has(el.shadowRoot)) discover(el)
+          const nested = el.shadowRoot ?? getFrameDocument(el)
+          if (nested && !roots.has(nested)) discover(el)
         }
       }
       return scan()

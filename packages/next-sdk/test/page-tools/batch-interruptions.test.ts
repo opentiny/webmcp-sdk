@@ -28,3 +28,19 @@ it('复现：属性高频变化不重复遍历 document，新增嵌套 ShadowRoo
     monitor.dispose()
   }
 })
+
+it.each(['iframe', 'document'])('复现：%s 空 alert 填入错误文案时中断', (scope) => {
+  const doc = scope === 'iframe' ? document.body.appendChild(document.createElement('iframe')).contentDocument! : document
+  const alert = doc.createElement('div')
+  alert.setAttribute('role', 'alert')
+  alert.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100)
+  doc.body.append(alert)
+  const monitor = observeBatchInterruptions(true)
+  try {
+    expect(monitor.check()).toBeUndefined()
+    alert.textContent = '格式错误'
+    expect(monitor.check()).toBe('validation_error')
+  } finally {
+    monitor.dispose()
+  }
+})

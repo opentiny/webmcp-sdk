@@ -279,22 +279,21 @@ function installRequestTracker() {
 
 const LOADING_INDICATOR_SELECTOR = '[aria-busy="true"], [role="progressbar"]'
 
+function visibleIndicatorKind(el: Element) {
+  if (!el.matches(LOADING_INDICATOR_SELECTOR) || el.matches('[role="progressbar"][aria-valuenow]')) return
+  for (let cur: Element | null = el; cur; cur = composedParent(cur)) {
+    const style = window.getComputedStyle(cur)
+    if (cur.matches('[hidden], [aria-hidden="true"]') || style.display === 'none' ||
+        style.visibility === 'hidden' || style.opacity === '0') return
+  }
+  return el.getAttribute('aria-busy') === 'true' ? 'aria-busy' : 'progressbar'
+}
+
 function visibleLoadingIndicators() {
   const found = new Map<Element, string>()
   deepQuerySelectorAll(LOADING_INDICATOR_SELECTOR).forEach((el) => {
-    const busy = el.getAttribute('aria-busy') === 'true'
-    if (!busy && el.hasAttribute('aria-valuenow')) return
-    for (let cur: Element | null = el; cur; cur = composedParent(cur)) {
-      const style = window.getComputedStyle(cur)
-      if (
-        cur.matches('[hidden], [aria-hidden="true"]') ||
-        style.display === 'none' ||
-        style.visibility === 'hidden' ||
-        style.opacity === '0'
-      )
-        return
-    }
-    found.set(el, busy ? 'aria-busy' : 'progressbar')
+    const kind = visibleIndicatorKind(el)
+    if (kind) found.set(el, kind)
   })
   return found
 }
@@ -302,7 +301,19 @@ function visibleLoadingIndicators() {
 function trackLoadingIndicators() {
   const baseline = visibleLoadingIndicators()
   const firstWait = new WeakMap<Element, number>()
-  return (started: number, maxWait: number) => {
+  // endOnly 在两个步骤间不调用 wait。跟踪旧指示的隐藏和移除，避免再次出现仍被视为基线。
+  const observer = new MutationObserver(() => {
+    for (const el of baseline.keys()) {
+      if (!el.isConnected || visibleIndicatorKind(el) !== baseline.get(el)) baseline.delete(el)
+    }
+    if (!baseline.size) observer.disconnect()
+  })
+  for (const el of baseline.keys()) {
+    for (let node: Element | null = el; node; node = composedParent(node)) {
+      observer.observe(node, { attributes: true, childList: true, attributeFilter: ['style', 'class', 'hidden', 'aria-hidden', 'role', 'aria-busy', 'aria-valuenow'] })
+    }
+  }
+  const sample = (started: number, maxWait: number) => {
     const visible = visibleLoadingIndicators()
     // Once a baseline indicator disappears or changes mode it can participate again.
     for (const [el, kind] of baseline) {
@@ -320,6 +331,7 @@ function trackLoadingIndicators() {
     }
     return { blocking, names: [...names] }
   }
+  return Object.assign(sample, { dispose: () => observer.disconnect() })
 }
 
 /** 等待结束时如果仍有动作期间发起的请求未完成，生成返回给模型的说明；全部完成则返回 undefined */
@@ -462,6 +474,7 @@ export function beginAction(optionsOrMaxWait: number | BeginActionOptions = 2000
     if (ended) return
     ended = true
     clearTimeout(abandonTimer)
+    indicators.dispose()
     stopObserving()
     endAction()
   }

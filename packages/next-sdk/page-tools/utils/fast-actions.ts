@@ -3,7 +3,7 @@ import { isEditingHost } from '../a11y/config'
 import { composedParent, dispatchComposedEvents, isDisabledControl } from './dom'
 import { pageElementFromPoint } from './scroll'
 
-export function assertActionable(el: HTMLElement): void {
+export function assertActionable(el: Element): void {
   if (!el.isConnected) throw new Error('目标元素已移除')
   if (isDisabledControl(el)) throw new Error('目标元素已禁用')
 }
@@ -39,11 +39,11 @@ export function fastClickElement(el: HTMLElement): void {
     if (cur === el) break
   }
   const inside = path.includes(el)
-  const target = inside && hit instanceof HTMLElement ? hit : el
+  const target = inside && hit ? hit : el
   const focusPath = inside ? path : [el]
-  const enterPath: HTMLElement[] = []
+  const enterPath: Element[] = []
   for (let cur: Element | null = target; cur; cur = composedParent(cur)) {
-    if (cur instanceof HTMLElement) enterPath.unshift(cur)
+    enterPath.unshift(cur)
   }
   assertActionable(target)
   const opts = {
@@ -54,13 +54,13 @@ export function fastClickElement(el: HTMLElement): void {
     bubbles: true,
     cancelable: true
   }
-  const pointer = (node: HTMLElement, type: string, extra = {}) =>
+  const pointer = (node: Element, type: string, extra = {}) =>
     node.dispatchEvent(
       new (typeof PointerEvent === 'function' ? PointerEvent : MouseEvent)(type, {
         ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...extra
       })
     )
-  const mouse = (node: HTMLElement, type: string, extra = {}) =>
+  const mouse = (node: Element, type: string, extra = {}) =>
     node.dispatchEvent(new MouseEvent(type, { ...opts, ...extra }))
   pointer(target, 'pointerover')
   for (const node of enterPath) pointer(node, 'pointerenter', { bubbles: false, cancelable: false, composed: false })
@@ -77,7 +77,8 @@ export function fastClickElement(el: HTMLElement): void {
   mouse(target, 'mouseup', { button: 0, buttons: 0 })
   assertActionable(target)
   window.dispatchEvent(new CustomEvent('PageAgent::ClickPointer'))
-  target.click()
+  if (target instanceof HTMLElement) target.click()
+  else mouse(target, 'click', { button: 0, detail: 1 })
 }
 
 export function fastFillElement(el: HTMLElement, text: string): void {
@@ -92,6 +93,7 @@ export function fastFillElement(el: HTMLElement, text: string): void {
       return
     }
     el.focus({ preventScroll: true })
+    assertActionable(el)
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
     Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, text)
     const event =
@@ -101,6 +103,8 @@ export function fastFillElement(el: HTMLElement, text: string): void {
     el.dispatchEvent(event)
   } else if (isEditingHost(el)) {
     el.focus({ preventScroll: true })
+    assertActionable(el)
+    if (!isEditingHost(el)) throw new Error('目标已不可编辑')
     const selection = el.ownerDocument.getSelection()
     selection?.selectAllChildren(el)
     let composedInput = false
@@ -129,6 +133,9 @@ export function fastSelectOptionElement(el: HTMLSelectElement, option: HTMLOptio
   assertActionable(el)
   indicate(el)
   el.focus({ preventScroll: true })
+  assertActionable(el)
+  if (option.closest('select') !== el || option.disabled || option.closest('optgroup[disabled]'))
+    throw new Error('选项已失效或禁用')
   option.selected = true
   dispatchComposedEvents(el, 'input', 'change')
   el.blur()
