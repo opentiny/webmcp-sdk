@@ -87,6 +87,11 @@ export class TerminalSessionManager {
     return this.outputPaused
   }
 
+  /** 是否还有会话（含 kill 失败后保留的），host 据此拒绝重启 */
+  hasSessions(): boolean {
+    return this.trackedSessionCount() > 0
+  }
+
   open(params: TerminalOpenParams = {}): { sessionId: string; cwd: string } {
     if (this.trackedSessionCount() >= this.maxSessions) {
       throw new TerminalSessionLimitError(

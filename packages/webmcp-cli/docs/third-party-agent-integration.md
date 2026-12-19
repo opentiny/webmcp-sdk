@@ -2,13 +2,13 @@
 
 ## 一、 背景与核心挑战
 
-为了使第三方 AI Agent（如 Claude Desktop、Cursor、Cline、OpenAI Operator、本地终端 Agent 等）能够直接控制并协同浏览器的自动化操作，Tiny Robot 引入了基于标准 **MCP（Model Context Protocol）** 与 **WebSocket 桥接** 的双模融合架构。
+为了使第三方 AI Agent（如 Claude Desktop、Cursor、Cline、OpenAI Operator、本地终端 Agent 等）能够直接控制并协同浏览器的自动化操作，Tiny Robot 引入了基于标准 **MCP（Model Context Protocol）** 与 **Native Messaging 本机组件** 的双模融合架构。
 
 在 Chrome Extension Manifest V3（MV3）环境下对接外部 Agent，面临以下四个核心架构挑战：
 
 1. **MV3 Service Worker 生命周期限制**：Chrome MV3 下 Background 变为 Service Worker，若无持续事件流或网络通信，最长 30 秒即被浏览器强制挂起销毁。
-2. **本地回环端口安全边界**：外部进程与扩展通信需经由本地回环端口（`127.0.0.1:18999`）。若无严格鉴权，恶意网页脚本可能通过跨域 WebSocket（CSWSH）侵入该端口，造成浏览器提权控制。
-3. **多浏览器实例与焦点竞争**：开发者常同时运行多个 Chromium 实例（如日常主力 Chrome 窗口与开发测试环境 `wxt dev` 独立 Profile 实例）。当多个实例同时加载扩展时，需精确感知用户正在操作的浏览器窗口，避免指令错发或焦点抢占。
+2. **本机通道的身份边界**：外部进程与扩展之间需要一个本机通道。若通道是任何进程都能抢占的端口，或连接角色由对方自报，本机其他程序就能冒充扩展或冒充本机服务。因此改用浏览器的 Native Messaging：本机组件由浏览器按清单启动，只与清单登记的扩展通信；外部客户端经只有当前用户可访问的本机 socket 连入，角色由所在通道决定。
+3. **多浏览器实例**：开发者常同时运行多个 Chromium 实例（如日常 Chrome 与 `wxt dev` 的独立 Profile）。每个启用了桥接的实例各有一个本机组件；有多个时客户端报错并列出候选，由调用方指定，避免指令落到错误的账号。
 4. **脚本注入安全风险**：传统的任意 `execute_script` 具有极高注入风险。系统需将能力约束在标准化、受控的 WebMCP 工具及端侧自主规划子代理（Sub-Agent）闭环内。
 
 ---
@@ -38,16 +38,17 @@ flowchart TB
             StaticResources["MCP Resources: 静态知识<br/>• skills://index: L1 技能清单索引<br/>• skills://name/detail: L2 SOP 规范"]
         end
 
-        BridgeClient["ExtensionBridgeClient (自适应通信与连接管理)<br/>• 优先连入 127.0.0.1:18999；缺省自动启动常驻 Daemon 兜底<br/>• 外部 RPC 请求平滑等待机制（最长 6s 等待扩展接入，杜绝秒报错误）<br/>• HMAC-SHA256 Challenge-Response 双向鉴权与协议版本协商<br/>• 预共享 Token 鉴权与磁盘文件热重载<br/>• 单一活跃扩展连接与平滑替换重连机制"]
+        BridgeClient["host-client (发现与连接)<br/>• 读取 ~/.robot-wxt/run/ 下的元数据，校验目录 0700、socket 0600<br/>• 多个浏览器时报错并列出候选，--browser 指定<br/>• MCP 首次调用时才连接，并固定浏览器实例<br/>• 断线时等待中的请求以 -32061 结束，不自动重试"]
+        NativeHost["native-host (浏览器启动的本机组件)<br/>• stdio 对扩展，本机 socket 对客户端<br/>• 改写请求 id 并路由响应与进度<br/>• 只执行来自扩展的 system/bash、terminal/*<br/>• 发往扩展的单帧不超过 1,000,000 字节"]
     end
 
     subgraph Layer3["Chrome 浏览器端侧扩展层 (tiny-robot-wxt)"]
         subgraph BrowserInstance["Chromium 浏览器实例 (活动窗口优先)"]
-            BG["Background Service Worker (原生 WebSocket Client 与系统内核路由)<br/>• 原生持有 WebSocket 活跃连接，Chrome 116+ 自动延长 SW 寿命<br/>• 20s PING 心跳保活与连接状态维护<br/>• Tabs 与 Skills 原生秒级处理<br/>• runtime.connect 长连接端口毫秒级感知 Sidepanel 存活，卸载时立即快速失败"]
+            BG["Background Service Worker (Native Messaging 端口与路由)<br/>• connectNative 端口存在期间 SW 不被回收<br/>• 只接受七个页面侧方法<br/>• Tabs 与 Skills 原生处理<br/>• runtime.connect 长连接端口感知 Sidepanel 存活，卸载时立即快速失败"]
 
             subgraph Sidepanel["Sidepanel 运行时环境 (Tiny Robot Runtime)"]
                 direction TB
-                BadgeControl["显式启停 Switch (WsBridgeStatusBadge)<br/>• 默认安全停用 (defaultEnabled: false)<br/>• 256 位高强度安全随机 Token 存储与一键复制配置"]
+                BadgeControl["桥接面板 (WsBridgeStatusBadge)<br/>• 默认停用 (defaultEnabled: false)<br/>• 复制安装命令、列出并断开已连接的客户端"]
                 WebmcpProxy["WebMCP Proxy (页面原子工具执行器)<br/>• 负责注入与调用页面端 WebMCP 工具"]
                 PageAgent["Tiny Robot PageAgent (自主子代理内核)<br/>• 基于 ToolLoopAgent 的端侧自主规划<br/>• A11y 树检索 (searchTree) 与精准 DOM 操作<br/>• 实时回传 notification/sub_agent_progress 进度"]
             end
@@ -68,7 +69,8 @@ flowchart TB
     ToolsSetAgent --> BridgeClient
     StaticResources --> BridgeClient
 
-    BridgeClient <==>|WebSocket 原生长连接与指令路由| BG
+    BridgeClient <==>|本机 socket| NativeHost
+    NativeHost <==>|Native Messaging stdio| BG
     BG <-->|runtime.connect 长连接端口 & 存活感知| Sidepanel
 
     Sidepanel -.->|原子工具执行| WebmcpProxy
@@ -82,32 +84,28 @@ flowchart TB
 
 ## 三、 核心机制实现详解
 
-### 1. Background 原生 WebSocket Client 与保活
+### 1. 本机组件由浏览器启动
 
-- **架构进化**：系统不再依赖过渡性的 Offscreen Document 跳板，由 Background Service Worker 原生运行 [`BackgroundWsBridgeClient`](../../robot-wxt/src/plugins/built-in/ws-bridge/ws-client.ts)。利用 Chrome 116+ 原生特性，活跃的 WebSocket 连接会自动延长 Service Worker 生命周期，配合每 20 秒一次轻量 PING 心跳，彻底突破 MV3 30 秒休眠限制。
-- **Sidepanel 存活毫秒级感知与未就绪拦截**：
-  Sidepanel 挂载时通过 `browser.runtime.connect({ name: 'ws-bridge-sidepanel' })` 建立专有长连接通道。Background 监听 `port.onDisconnect`，在侧边栏关闭/卸载瞬间毫秒级感知，并立即调用 `failPendingSidepanelRequests` 快速失败未决请求，消除 15 秒超时盲区。
-- **可拔插与显式启停保护**：
-  `ws-bridge` 作为内置插件登记于 `builtInPluginManifests`，配置 `toggleable: true` 且默认停用（`defaultEnabled: false`）。用户在侧边栏手动开启前，扩展绝不占用本地端口，也不发起外部网络探测，彻底杜绝未授权连接风险。
+- **安装**：用户在终端执行一次 `webmcp-cli --mode wxt install --extension-id <ID>`。命令把本机组件装到 `~/.robot-wxt/host/<版本>/`，写一个以绝对路径 node 启动它的包装脚本，并把 Native Messaging 清单（`com.opentiny.robot_wxt`）写入各浏览器的 `NativeMessagingHosts` 目录，`allowed_origins` 只列出登记的扩展 ID。
+- **启动与保活**：扩展启用桥接后调用 `connectNative`，浏览器按清单启动本机组件并核对扩展 ID。端口存在期间 Service Worker 不被回收，不需要心跳；扩展停用桥接或浏览器退出时，本机组件收到 stdin 结束，结束终端会话、删除 socket 与元数据后退出。
+- **Sidepanel 存活感知与未就绪拦截**：
+  Sidepanel 挂载时通过 `browser.runtime.connect({ name: 'ws-bridge-sidepanel' })` 建立专有长连接通道。Background 监听 `port.onDisconnect`，在侧边栏关闭时立即让未决请求失败（`-32050`）。
+- **默认停用**：`ws-bridge` 内置插件默认停用（`defaultEnabled: false`）。用户开启前，扩展不连接本机组件。
 
-### 2. 三重安全防线与免配置安全互信
+### 2. 角色由通道决定
 
-- **第一道防线（Origin 严格检查）**：
-  在 WebSocket 升级（HTTP Upgrade）阶段，服务端读取请求头 `Origin`。凡是来自普通网页的连接（`http://*` 或 `https://*`）一律返回 403 强行阻断；仅允许 `chrome-extension://*`、`moz-extension://*` 以及本地无 Origin 的 Node 进程接入。
-- **第二道防线（HMAC-SHA256 双向挑战认证与时序安全比对）**：
-  连接建立后，服务端下发 36 位随机 UUID（`challenge`）及随机十六进制盐值 `hmacSalt`。双端基于共享凭据计算 HMAC-SHA256 签名，服务端使用 `crypto.timingSafeEqual` 进行恒定时间验签比对，防止时序侧信道攻击（code 4001）。
-- **Token 安全持久化与热重载**：
-  - **磁盘热重载**：服务端验签时支持从 `~/.robot-wxt/bridge-token` 实时重载最新 Token，无需重启服务即可立即生效。
-  - **本地随机安全凭据**：扩展端首次启用桥接服务时自动生成 32 字节高强度随机 Token 并持久化存储，用户可在侧边栏查看、复制或重新生成。本地桥接服务对未提供有效 Token 的客户端强行阻断。
-- **第三道防线（协议版本协商）**：
-  认证报文中双端均携带 `protocolVersion`（当前 `1.1.0`）。Major 版本不一致时服务端主动关闭连接（code 4002），扩展侧同理检测并打印警告，杜绝新旧版本静默不兼容。
+- **扩展一侧**：只有浏览器核对过 ID 的扩展能连上 stdio。本机组件只执行这一侧发来的 `system/bash`、`system/pick_directory`、`terminal/*`。
+- **客户端一侧**：CLI 与 MCP server 连接 `~/.robot-wxt/run/<pid>.sock`（目录 0700、socket 0600，连接前客户端检查属主与权限）。客户端只能发页面请求；发送 `system/`、`terminal/`、`fs/` 开头的方法会收到 `-32600`，不执行、不转发。
+- **路由**：本机组件把客户端请求的 `id` 改写为 `<随机前缀>:<客户端编号>:<原 id>`，响应与 `notification/sub_agent_progress` 只送回发起的客户端。本机组件重启后前缀改变，旧请求迟到的响应被丢弃。
+- **信任边界**：同一操作系统用户的其他进程可以连接 socket，与读取本地凭据文件的边界相同。扩展面板列出已连接的客户端，并可逐个断开。
+- **协议版本**：握手双方携带 `protocolVersion`（当前 `2.0.0`），主版本不同时本机组件回 `hello_error` 并退出，扩展提示重新安装。
 
-### 3. CLI / MCP 智能拉起与请求平滑缓冲等待
+### 3. CLI / MCP 的连接方式
 
-- **后台常驻服务自动拉起**：
-  CLI 执行任意命令或 MCP Server 启动时，自动调用 `ensureBridgeDaemon`。若 18999 端口未运行，自动以守护进程拉起常驻服务，无需用户在终端手动执行额外启动命令。
-- **请求平滑等待机制**：
-  当外部请求到达本地桥接服务端时，若 Chrome 扩展因退避重试尚未连接，Daemon 自动挂起请求并平滑等待最多 6 秒。一旦扩展完成握手，立即唤醒并恢复请求执行，彻底解决关闭服务后重新执行命令因 0ms 检查引发的误报错。
+- **CLI 命令**：每条命令读取运行目录中的元数据，找到唯一的浏览器后连接；没有浏览器时立即返回 `-32063`，有多个时返回 `-32064` 并列出候选，用 `--browser` 或 `WEBMCP_BROWSER` 指定。本机组件在运行但 socket 拒绝当前进程连接（`EPERM` / `EACCES`，通常是 Agent 沙箱拦截）时返回 `-32066`，错误信息写明运行目录与放行设置。
+- **会话**：客户端在握手时带上会话标识，依次取 `--session`、`WEBMCP_SESSION`，以及 Codex、Claude Code、dsh 注入的 `CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`DSH_SESSION_ID`（加客户端前缀）；MCP server 都没取到时每个进程生成一个随机会话。本机组件把 `client: { id, name, session? }` 写入转给扩展的请求，扩展按会话隔离 Tab 与护栏授权。扩展在握手中声明会话能力；未声明时，显式指定的会话报 `-32067`，自动取得的会话提示后按共享会话继续。
+- **MCP server**：启动时不连接，浏览器晚于 Agent 打开也能初始化。第一次工具调用时连接并按扩展 `instanceId` 固定实例，之后该实例消失返回 `-32065`，不会改连其他浏览器。
+- **单帧上限**：浏览器限制发往扩展的单条消息为 1 MiB。本机组件发送前检查：请求过大回 `-32060`，bash 结果截断并标记 `truncated`，流式输出拆成多条。
 
 ### 4. 逻辑 targetTab 语义与无干扰浏览
 
@@ -118,77 +116,58 @@ flowchart TB
 
 ## 四、 消息传递时序图
 
-### 时序图 1：安全连接建立与 Challenge-Response 握手阶段
+### 时序图 1：本机组件启动与握手
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant CLI as webmcp-cli (WebSocket Server)
-    participant BG as Background Service Worker (WS Client)
-    participant SP as Sidepanel (运行时)
+    participant BG as Background Service Worker
+    participant Browser as 浏览器
+    participant Host as native-host
+    participant CLI as webmcp-cli (客户端)
 
-    Note over CLI,BG: 1. TCP 连接与 Origin 校验
-    BG->>CLI: HTTP Upgrade (Origin: chrome-extension://...)
-    alt 来源非法 (如普通网页 http://...)
-        CLI-->>BG: 403 Forbidden 拒绝握手并断开
-    else 来源合法扩展
-        CLI-->>BG: 101 Switching Protocols 握手成功
+    BG->>Browser: connectNative("com.opentiny.robot_wxt")
+    alt 清单不存在或未登记本扩展 ID
+        Browser-->>BG: onDisconnect: host not found / forbidden
+        Note over BG: 面板提示复制安装命令
+    else 清单有效
+        Browser->>Host: 按清单启动包装脚本，stdio 接到端口
+        BG->>Host: { type: "hello", protocolVersion: "2.0.0", instanceId, browser }
+        alt 主版本不同
+            Host-->>BG: { type: "hello_error" } 后退出
+        else 版本兼容
+            Host->>Host: 创建 ~/.robot-wxt/run/<pid>.sock 与 <pid>.json
+            Host-->>BG: { type: "hello_ok", capabilities }
+        end
     end
 
-    Note over CLI,BG: 2. Challenge-Response 认证
-    CLI->>BG: 下发挑战 BRIDGE_CHALLENGE { challenge: "uuid-xxxx", hmacSalt: "salt-xxxx", protocolVersion: "1.1.0" }
-    Note over CLI: 启动 5s 握手超时定时器
-    BG->>BG: 计算 HMAC-SHA256 (token, hmacSalt, challenge)
-    BG->>CLI: 应答凭据 BRIDGE_AUTH { clientType: "extension", challenge: "uuid-xxxx", hmac: "...", instanceId: "inst_1234" }
-
-    alt 凭据匹配 (支持磁盘文件 ~/.robot-wxt/bridge-token 热重载)
-        CLI->>CLI: 登记当前活跃扩展连接（平滑替换旧连接），标记已认证
-        CLI->>BG: BRIDGE_AUTH_OK
-        Note over BG: 启动 20s PING 保活心跳保持 SW 活跃
-        SP->>BG: runtime.connect 建立专有长连接通道
-    else 超时或凭据不匹配
-        CLI->>BG: 关闭连接 (Code 4001 Handshake timeout / HMAC failed)
-    end
+    CLI->>CLI: 读取 <pid>.json，校验目录与 socket 权限
+    CLI->>Host: { type: "hello", name: "claude-code" }
+    Host-->>CLI: { type: "hello_ok", extension }
+    Host->>BG: { type: "clients", clients: [...] }
 ```
 
 ---
 
-### 时序图 2：新扩展实例连入与旧连接平滑替换重连
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant OldExt as 旧扩展实例连接
-    participant NewExt as 新扩展实例连接
-    participant CLI as webmcp-cli (Bridge Server)
-
-    Note over CLI: 当前持有与旧实例的活跃长连接
-    NewExt->>CLI: 建立 WebSocket 连接并完成 HMAC 握手
-    CLI->>OldExt: 发送 Code 4000 (平滑替换断开)
-    Note over OldExt: 触发退避机制，30s 后尝试重连
-    CLI->>CLI: 活跃连接切换至新实例
-    CLI->>NewExt: BRIDGE_AUTH_OK
-    Note over CLI: 后续所有 RPC 请求透明转发至新扩展实例
-```
-
----
-
-### 时序图 3：子代理端侧自主执行与流式进度回传（以打开百度输入框填充为例）
+### 时序图 2：子代理端侧自主执行与流式进度回传（以打开百度输入框填充为例）
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Agent as 外部主 Agent (Claude / Cursor)
     participant CLI as webmcp-cli (MCP Server)
-    participant BG as Background Service Worker (WS Client)
+    participant Host as native-host
+    participant BG as Background Service Worker
     participant SP as Sidepanel (PageAgent 内核)
     participant Page as 目标页面 (百度)
 
     Agent->>CLI: tools/call: browser_sub_agent_run { instruction: "打开百度填充：我是超人" }<br/>_meta: { progressToken: "token-1" }
-    CLI->>BG: JSON-RPC 请求 { method: "sub_agent/run", id: "1", params: { ... } }
+    CLI->>Host: JSON-RPC 请求 { method: "sub_agent/run", id: 1, params: { ... } }
+    Host->>BG: 改写 id 为 "k9:3:1" 后转发
 
     alt Sidepanel 端口未连接或已卸载 (runtime.connect 毫秒级感知)
-        BG-->>CLI: 立即返回错误 {-32050, "Chrome 扩展尚未就绪，请确保 Chrome 扩展侧边栏已打开"}
+        BG-->>Host: 立即返回错误 {-32050, "Chrome 扩展尚未就绪，请确保 Chrome 扩展侧边栏已打开"}
+        Host-->>CLI: 还原 id 后转回
         CLI-->>Agent: 快速失败报错，无需等待 15/30 秒超时
     else Sidepanel 已就绪
         BG->>SP: WS_BRIDGE_SIDEPANEL_REQUEST
@@ -199,7 +178,8 @@ sequenceDiagram
 
         opt 流式进度推送 (带有 progressToken)
             SP->>BG: WS_BRIDGE_PROGRESS { step: 1, message: "已定位百度搜索输入框..." }
-            BG->>CLI: notification/sub_agent_progress (流式通知)
+            BG->>Host: notification/sub_agent_progress { requestId: "k9:3:1" }
+            Host->>CLI: 只发给 3 号客户端，requestId 还原为 1
             CLI-->>Agent: MCP 协议通知: notifications/progress { progress: 1, total: 8 }
         end
 
@@ -208,7 +188,8 @@ sequenceDiagram
         Page-->>SP: 确认 textbox 值为 "我是超人"
 
         SP-->>BG: WS_BRIDGE_SIDEPANEL_RESPONSE { success: true, data: "文本已成功填充到搜索框..." }
-        BG-->>CLI: JSON-RPC 成功响应
+        BG-->>Host: JSON-RPC 成功响应 { id: "k9:3:1" }
+        Host-->>CLI: 还原 id 为 1
         CLI-->>Agent: MCP 工具调用完成返回 (Task Completed)
     end
 ```
@@ -217,29 +198,30 @@ sequenceDiagram
 
 ## 五、 协议报文样例
 
-### 1. 握手与认证报文
+### 1. 握手报文
 
-- **服务端下发挑战**（新增 `hmacSalt`）：
+- **扩展 → 本机组件**（端口建立后第一条消息）：
   ```json
   {
-    "type": "BRIDGE_CHALLENGE",
-    "challenge": "a1b2c3d4-5678-90ab-cdef-1234567890ab",
-    "hmacSalt": "f3a8e2c1d90b4567ae21fc83",
-    "protocolVersion": "1.1.0"
-  }
-  ```
-- **扩展端应答凭据**（新增 `hmac` HMAC-SHA256 签名）：
-  ```json
-  {
-    "type": "BRIDGE_AUTH",
-    "clientType": "extension",
-    "challenge": "a1b2c3d4-5678-90ab-cdef-1234567890ab",
-    "hmac": "8f3a9b2e4c7d1e5f...<HMAC-SHA256 hex>",
-    "extensionId": "dejlnpapaimfodnoegpifcedblfbndle",
+    "type": "hello",
+    "protocolVersion": "2.0.0",
+    "extensionVersion": "1.4.0",
     "instanceId": "3f628c68-2b81-42cb-b46f-c1f0d3b6fcf0",
-    "protocolVersion": "1.1.0"
+    "browser": { "brands": ["Chromium", "Google Chrome", "Not=A?Brand"] }
   }
   ```
+- **本机组件 → 扩展**：
+  ```json
+  {
+    "type": "hello_ok",
+    "protocolVersion": "2.0.0",
+    "hostVersion": "0.2.0",
+    "capabilities": { "fs": false, "terminal": { "maxSessions": 12 }, "clientList": true }
+  }
+  ```
+- **客户端 → 本机组件**：`{ "type": "hello", "protocolVersion": "2.0.0", "name": "claude-code", "pid": 12345 }`，本机组件回 `hello_ok` 并附上扩展 `hello` 中的 `extensionVersion`、`instanceId`、`browser`。
+
+完整的消息表与错误码见 [`specs/REQ-20261214-wxt-native-messaging/requirements.md`](../specs/REQ-20261214-wxt-native-messaging/requirements.md)。
 
 ### 2. 工具调用请求与响应（JSON-RPC 2.0）
 

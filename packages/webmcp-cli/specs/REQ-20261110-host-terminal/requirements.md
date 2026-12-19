@@ -4,6 +4,7 @@
 
 - 状态：已交付
 - 主责包：`packages/webmcp-cli`
+- 部分取代：终端背压改按本机组件 stdout 的 `writableLength` 计算，阈值不变；见 `REQ-20261214-wxt-native-messaging`。
 - 关联 Issue：
 
 ## 背景
