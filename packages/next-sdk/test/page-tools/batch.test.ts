@@ -414,3 +414,33 @@ it('复现：iframe 移除后旧文档的 ref 不能继续在批处理中执行'
   const result = await execute({ action: 'batch', steps: [{ action: 'fill', index: ref(state, '收件人'), text: 'wrong' }] })
   expect(result.errorCode).toBe('REF_NOT_PRESENTED')
 })
+
+it.each(['frame', 'body', 'ancestor', 'blacklist', 'visible'])(
+  '复现：嵌套同源 iframe 的 expect 应检查外层可见性与黑名单（%s）',
+  async (mode) => {
+    document.body.innerHTML = '<section><iframe></iframe></section>'
+    const outer = document.querySelector('iframe')!
+    const inner = outer.contentDocument!.createElement('iframe')
+    outer.contentDocument!.body.append(inner)
+    inner.contentDocument!.body.innerHTML = '<input aria-label="收件人">'
+    const input = inner.contentDocument!.querySelector('input')!
+    const { execute } = captureTool({ a11yConfig: { blacklist: ['.blocked'] } })
+    const state = read(await execute({ action: 'browserState' }))
+    const index = ref(state, '收件人')
+    if (mode === 'frame') outer.hidden = true
+    if (mode === 'body') outer.contentDocument!.body.hidden = true
+    if (mode === 'ancestor') outer.parentElement!.setAttribute('aria-hidden', 'true')
+    if (mode === 'blacklist') outer.className = 'blocked'
+    const result = await execute({
+      action: 'batch',
+      steps: [{ action: 'fill', index, text: '测试', expect: { name: '收件人' } }]
+    })
+    if (mode === 'visible') {
+      expect(read(result).batch.status).toBe('completed')
+      expect(input.value).toBe('测试')
+    } else {
+      expect(result.errorCode).toBe('STEP_EXPECTATION_MISMATCH')
+      expect(input.value).toBe('')
+    }
+  }
+)

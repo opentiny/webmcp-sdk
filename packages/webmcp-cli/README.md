@@ -28,7 +28,8 @@ npm install -g .
 pnpm test
 
 # 浏览器 E2E（需本机 Chrome/Edge，或设置 CHROME_PATH；默认 headless）
-pnpm build:webmcp-cli
+pnpm -F @opentiny/webmcp-cli build
+# 测试入口会先构建 next-sdk 的浏览器 runtime
 pnpm test:browser
 ```
 

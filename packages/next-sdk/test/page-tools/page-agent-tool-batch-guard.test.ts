@@ -222,3 +222,20 @@ it('复现：脚本超时在事件入口也必须为失败并透传完整结果'
     vi.useRealTimers()
   }
 })
+
+it.each([
+  { action: 'click', index: 0, expect: {} },
+  { action: 'click', index: 0, expect: { name: '   ' } },
+  { action: 'click', index: 0, expect: { role: '\t' } },
+  { action: 'click', index: 0, expect: { nmae: '姓名' } },
+  { action: 'click', index: 0, expect: { role: 'textbox', nmae: '姓名' } },
+  { action: 'scroll', percent: 50, expect: { name: '姓名' } }
+])('复现：无效 expect 必须在两个入口执行首步前拒绝整批 %j', async (step) => {
+  const { execute, steps, state } = await ready()
+  const args = { action: 'batch', steps: [...steps, step] }
+  const direct = await execute(args)
+  expect(direct).toMatchObject({ isError: true, errorCode: 'INVALID_BATCH_INPUT' })
+  expect(read(direct).rev).toBe(state.rev)
+  expect(await eventCall(args)).toMatchObject({ success: false, errorCode: 'INVALID_BATCH_INPUT', result: direct })
+  expect(document.querySelector('input')!.value).toBe('')
+})

@@ -999,9 +999,13 @@ export function inspectPresentedRefSemantics(
     }
   }
   const absent = { role: '', name: '' }
-  // buildTree starts at the children of body, so the root itself is never pruned.
-  for (let ancestor = composedParent(source); ancestor && ancestor !== document.body; ancestor = composedParent(ancestor)) {
+  // 构树从当前文档 body 的子节点开始。子文档 body 由 getComposedChildren 检查，
+  // 回溯时从它跳到 iframe，继续检查外层祖先。
+  let ancestor = composedParent(source)
+  while (ancestor && ancestor !== document.body) {
     if (isHidden(ancestor) || blacklistSet.has(ancestor)) return absent
+    const doc = ancestor.ownerDocument
+    ancestor = ancestor === doc.body ? doc.defaultView?.frameElement ?? null : composedParent(ancestor)
   }
   const markerOnly = { allocate: () => -1, reset: () => {} }
   const vnode = buildVNode(

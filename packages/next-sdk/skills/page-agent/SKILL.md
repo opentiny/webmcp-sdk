@@ -61,7 +61,7 @@ import {
 - 动作前已常驻的加载指示和带 `aria-valuenow` 的确定进度条不会阻塞。新增或激活的可见加载指示在同一批内每个节点最多阻塞 2 秒。
 - `executeJavascript` 从开始执行起限时 30 秒，超时返回 `isError: true` 并释放队列。同步死循环无法由计时器打断，已经启动的异步操作可能继续执行。
 
-- 同一请求首次参与等待后最多阻塞 2 秒，超时后仍提示未完成，后续继续等待新请求和可见加载指示。expect 会检查祖先隐藏态和黑名单。禁用控件允许 hover 或 scroll，禁止 click、fill 和 select。
+- 同一请求首次参与等待后最多阻塞 2 秒，超时后仍提示未完成，后续继续等待新请求和可见加载指示。expect 会检查祖先隐藏态和黑名单。提供 `expect` 时只能包含 `role`、`name`，至少提供一项，每项必须含非空白字符。带 `expect` 的 `scroll` 必须指定 `index`。禁用控件允许 hover 或 scroll，禁止 click、fill 和 select。
 
 - **batch 等待/故障**：单次wait/settle上限2000ms且受整批deadline约束；等待未落定的说明进入步骤与顶层waitResult，单次上限不等于整批timeout。首个故障锁定，唯有会话取消可覆盖。投影blacklist穿透ShadowRoot并含来源自身；剪枝后不回退原始名称。跳过注册不推进代次，锁外输入失败也返回url/rev/sessionId。
 - **batch 编排**：`settlePolicy` smart/endOnly/each + 每步 after/none；绝对 timeoutMs（500–25000，默认 20000，含排队）贯穿等待。整批请求作用域支持 wait/touch/dispose，批内不推进 rev，批末只发布一次。目标失效/expect 不匹配/新弹窗或错误（含开放 ShadowRoot 中隐藏后重现）/URL变化即停；partial/timeout 带 full 快照与 batch、isError/error/errorCode，cancelled 不写新缓存。steps 回执禁止回显 text/敏感名称；高危提交单独调用。见 [`REQ-20261204-batch-steps-fast-exec`](../../specs/REQ-20261204-batch-steps-fast-exec/)。

@@ -116,7 +116,7 @@ Diff 格式示例如下：
 
 <batch_contract>
 - action: 'batch' 用 steps 数组顺序执行同屏已知的 click/fill/select/scroll/hover，默认最多 20 步（宿主可调至 50）。禁止嵌套 batch、executeJavascript、browserState、searchTree、clipboard。
-- 每步可带唯一 id、expect: { role?, name? } 和 settle: 'after' | 'none'。fill/select 需要 text，指针动作需要有效 index。只用实际获取的 #N，禁止盲猜尚未渲染的编号。按级联依赖分段；不可逆提交、支付、删除按钮必须独立调用，不与前置填表混批。
+- 每步可带唯一 id、expect: { role?, name? } 和 settle: 'after' | 'none'。提供 `expect` 时只能包含 `role`、`name`，至少提供一项，每项必须含非空白字符。带 `expect` 的 `scroll` 必须指定 `index`。fill/select 需要 text，指针动作需要有效 index。只用实际获取的 #N，禁止盲猜尚未渲染的编号。按级联依赖分段；不可逆提交、支付、删除按钮必须独立调用，不与前置填表混批。
 - 推荐携带最新 browserState 的 sessionId 与 expectedRev。批次等待页面共享锁后才验证版本；INVALID_BATCH_INPUT / STALE_BATCH_CONTEXT 不执行动作。
 - settlePolicy 默认 smart：fill 仅让出事件循环，其余动作轻量等待；each 每步完整等待，endOnly 延至批末；after 强制完整等待。timeoutMs 默认 20000（500–25000，包含排队）。同页工具串行，只有 clipboard 免锁。
 - 返回顶层快照和 batch（status、completedCount、steps、failedStep、remainingStepIds）。批末只发布一次状态，rev +1。partial/timeout 为 isError: true + full 快照；cancelled 为 SESSION_RESET + 轻量 batch，不污染新会话。

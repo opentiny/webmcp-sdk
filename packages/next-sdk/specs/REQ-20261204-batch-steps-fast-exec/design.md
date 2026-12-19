@@ -82,9 +82,9 @@ export interface PageAgentToolConfig {
 
 ```typescript
 const stepExpectSchema = z.object({
-  role: z.string().min(1).optional(),
-  name: z.string().min(1).optional()
-})
+  role: z.string().regex(/\S/).optional(),
+  name: z.string().regex(/\S/).optional()
+}).strict()
 
 const stepCommonFields = {
   id: z.string().min(1).optional(),
@@ -122,7 +122,7 @@ export const batchStepSchema = z.discriminatedUnion('action', [
 **双入口统一运行时校验（消除 `registerTool.execute` 与 `PAGE_AGENT_TOOL_CALL_EVENT` 偏差）**：
 - 校验拆分为两个阶段，均在公共执行入口 `executePageAgentTool()` 中统一触发（无论来自 `document.modelContext.executeTool` 还是 `PAGE_AGENT_TOOL_CALL_EVENT` 均走同一路径）：
   1. **入队前（锁外）无状态结构校验 `validateBatchInputStructure(raw)`**：
-     - 用 `inputSchema.safeParse(raw)` 校验结构与字段类型；
+     - 用 `inputSchema.safeParse(raw)` 校验结构与字段类型。提供 `expect` 时只能包含 `role`、`name`，至少提供一项，每项必须含非空白字符。带 `expect` 的 `scroll` 必须指定 `index`。
      - 当 `action === 'batch'` 时，校验 `Array.isArray(steps) && steps.length > 0`、`steps.length <= HARD_MAX_STEPS_PER_BATCH`、`timeoutMs` 合法范围，以及 `scroll` 子步必须提供 `down` / `right` / `percent` 之一；
      - 不通过则直接零副作用返回 `INVALID_BATCH_INPUT`（不入队、不碰 DOM、不推进 `rev`）。
   2. **获锁后（锁内、任何 DOM 副作用前）有状态上下文与动态限额核验**：
@@ -491,3 +491,5 @@ DOM 静默与批次可见态监听过滤 SDK 自身遮罩/高亮层的 MutationR
 批处理共用一个动作窗口。步骤和批末等待调用 `wait()`，在返回前统一调用 `feedback(waitResult)` 收集提示与写请求，最后通过 `dispose()` 释放。与单步一样，提示写入 `announcements` 和 `announcementsMore`，仅 diff 无变化且存在写请求时附加 `actionNote`。
 
 批处理取 ref 时沿用单步的当前文档检查。fast 在元素所属文档中命中目标并派发局部坐标，绘制光标时通过 `frameOffset` 加上各层 iframe 偏移。单节点语义投影按快照的 document.body 范围解析黑名单，避免漏掉外部关联标签中的排除项。
+
+按快照遍历规则回溯呈现来源。遇到子文档 body 时检查其隐藏态，再从对应 frameElement 继续向上，直到 SDK 所在文档的 body（不含）。黑名单沿用构树时的解析范围。浏览器测试入口在运行 Vitest 前构建 SDK runtime，避免依赖上次构建的 dist。

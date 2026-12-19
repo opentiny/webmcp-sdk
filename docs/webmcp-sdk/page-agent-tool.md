@@ -105,7 +105,7 @@ registerPageAgentTool({
 | `steps` | 非空，默认最多 20 步，可配置到 50；只允许 click/fill/select/scroll/hover，禁止嵌套 batch、脚本、状态与剪切板动作 |
 | 步骤 `id` | 可选非空字符串；默认 s1、s2…；归一化后必须唯一 |
 | 步骤 `index` / `text` | click/fill/select/hover 需要非负整数 index；fill/select 需要字符串 text（允许空字符串）；scroll 至少提供 down/right/percent 之一 |
-| 步骤 `expect` | role 忽略大小写精确匹配；name 去首尾空白后，忽略大小写匹配当前安全名称的子串 |
+| 步骤 `expect` | 提供 `expect` 时只能包含 `role`、`name`，至少提供一项，每项必须含非空白字符。带 `expect` 的 `scroll` 必须指定 `index`。role 忽略大小写精确匹配；name 去首尾空白后，忽略大小写匹配当前安全名称的子串。同源 iframe 内的目标也会检查外层 iframe 及其祖先是否已被快照剪枝 |
 | `settlePolicy` | smart（默认）/ endOnly / each |
 | 步骤 `settle` | after 强制完整等待；none 延至批末 |
 | `timeoutMs` | 整数 500–25000，默认 20000；从调用到达时计时，包含排队，统一绝对截止时间贯穿全部等待 |

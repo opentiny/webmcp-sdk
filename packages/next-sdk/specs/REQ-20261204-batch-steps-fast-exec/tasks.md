@@ -125,3 +125,6 @@ F002为受控deadline/调度边界复现，不宣称已自然真实时钟复现�
 ### 合并 dev 后的兼容性验证
 
 - [x] 验证批末复用完整等待时的提示、多选下拉框文字优先、外部标签黑名单、同源 iframe 移除及 fast 坐标与输入框原型。用例位于 `test/page-tools/batch.test.ts` 和 `test/page-tools/fast-actions.test.ts`。
+
+- [x] 验证嵌套同源 iframe 隐藏、外层黑名单和可见对照组。验证在仅构建 CLI 后运行 pnpm test:browser 会生成最新 runtime 并执行两套 E2E。
+- [x] 覆盖空对象、空白字段、未知字段和无编号滚动断言的双入口零副作用校验。

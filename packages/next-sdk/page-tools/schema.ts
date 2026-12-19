@@ -1,8 +1,13 @@
 import { z } from 'zod'
 
+const stepExpectSchema = z.object({
+  role: z.string().regex(/\S/).optional(),
+  name: z.string().regex(/\S/).optional()
+}).strict()
+
 const stepCommonFields = {
   id: z.string().min(1).optional(),
-  expect: z.object({ role: z.string().min(1).optional(), name: z.string().min(1).optional() }).optional(),
+  expect: stepExpectSchema.optional().describe('须有 index，提供 role 或 name 至少一项，均不可为空白'),
   settle: z.enum(['after', 'none']).optional()
 }
 const stepIndex = z.number().int().min(0)
@@ -136,13 +141,11 @@ export function validateBatchInputStructure(raw: unknown) {
   const args = parsed.data
   if (args.action === 'batch') {
     if (!args.steps?.length) return undefined
-    if (
-      args.steps.some(
-        (step) =>
-          step.action === 'scroll' && step.down === undefined && step.right === undefined && step.percent === undefined
-      )
-    )
-      return undefined
+    for (const step of args.steps) {
+      if (step.expect && (step.index === undefined || (!step.expect.role && !step.expect.name))) return undefined
+      if (step.action === 'scroll' && step.down === undefined && step.right === undefined && step.percent === undefined)
+        return undefined
+    }
     const ids = args.steps.map((step, i) => step.id ?? `s${i + 1}`)
     if (new Set(ids).size !== ids.length) return undefined
   }
