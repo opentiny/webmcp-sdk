@@ -186,6 +186,12 @@ function formatLogResult(result: any): string {
 function writeLog(commandName: string, args: any, result: any, error?: any) {
   try {
     const baseDir = process.env.WEBMCP_WORKSPACE || path.join(os.homedir(), '.webmcp_chrome_profile')
+    // 日志不得保存展开前后的页面参数、快照及可能回显输入的异常。
+    if (commandName === 'run' && args?.toolName === 'page-agent-tool') {
+      args = { toolName: args.toolName }
+      result = { failed: Boolean(error || result?.isError || result?.success === false) }
+      error = undefined
+    }
     const logDir = path.join(baseDir, 'logs')
     if (!fs.existsSync(logDir)) {
       fs.mkdirSync(logDir, { recursive: true })
@@ -302,6 +308,10 @@ program
       })
       writeLog('run', { ...rawArgs, finalArgsJson }, result)
       console.log(formatLogResult(result))
+      if (toolName === 'page-agent-tool' && JSON.parse(finalArgsJson)?.action === 'batch' &&
+          (result?.isError === true || result?.success === false)) {
+        process.exitCode = 1
+      }
     } catch (error: unknown) {
       handleCommandError(error, 'run', { ...rawArgs, finalArgsJson })
     }

@@ -28,7 +28,8 @@ npm install -g .
 pnpm test
 
 # 浏览器 E2E（需本机 Chrome/Edge，或设置 CHROME_PATH；默认 headless）
-pnpm build:webmcp-cli
+pnpm -F @opentiny/webmcp-cli build
+# 测试入口会先构建 next-sdk 的浏览器 runtime
 pnpm test:browser
 ```
 
@@ -152,3 +153,9 @@ webmcp-cli tabs open "https://github.com/opentiny/tiny-vue"
 webmcp-cli tabs switch 2EA73ED323E46E5E108D4E46DA4E4AA7
 webmcp-cli tabs back
 ```
+
+### 批处理回执与日志
+
+直接 CDP 调用和适配器在批次中途导航、无法取得回执时返回 `success: false` 和 `navigatedMidBatch: true`。请在新页面读取状态并确认已执行的步骤，避免重复提交。MCP 的 `browser_tool_call` 保留 JSON 回执，并对失败结果设置外层 `isError: true`。
+
+CLI 的 `run page-agent-tool` 持久日志只记录工具名和失败标记。终端仍会输出执行结果。直接 CDP 执行 batch 返回 isError 或 success=false 时，进程退出码为 1。已有日志不会被追溯清除。

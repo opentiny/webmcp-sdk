@@ -1,6 +1,6 @@
 import type { RefMap } from './a11y-tree'
 import type { PageAgentToolErrorCode, PageAgentToolErrorResult } from './context'
-import { inputSchema, type PageAgentToolInput, type PageAgentToolRawInput } from './schema'
+import { type PageAgentToolInput, type PageAgentToolRawInput } from './schema'
 import { PageController } from '@page-agent/page-controller'
 
 export const PAGE_AGENT_TOOL_CALL_EVENT = 'page-agent-tool-call'
@@ -83,7 +83,7 @@ export function setupPageAgentToolEventBridge(
     }
 
     try {
-      const data = inputSchema.parse(detail.data)
+      const data = detail.data as PageAgentToolInput
       const result = await executePageAgentTool(data)
       if (isPageAgentToolErrorResult(result)) {
         dispatchPageAgentToolResult({

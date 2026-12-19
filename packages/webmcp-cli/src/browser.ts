@@ -230,7 +230,7 @@ interface BrowserInfo {
   name: string
 }
 
-function getDefaultBrowserPath(): BrowserInfo | null {
+export function getDefaultBrowserPath(): BrowserInfo | null {
   // CI / 本地可显式指定可执行文件（browser-actions/setup-chrome 会输出 chrome-path）
   const envPath =
     process.env.CHROME_PATH ||

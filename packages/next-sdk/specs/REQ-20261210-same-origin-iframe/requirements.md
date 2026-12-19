@@ -36,7 +36,7 @@
 
 - 跨源 iframe 的内容。页面脚本读不到，需要浏览器扩展按 frame 注入。
 - 动作后的等待只覆盖当前文档：iframe 内页面发起的请求不计入等待，DOM 稳定检测只观察当前文档。iframe 内的异步结果没有出现在 Diff 中时，需要再调用 `browserState`。
-- `dialogs` / `validationErrors` / `tooltips` 的检测、只在 `:hover` 时声明手势的样式表扫描、`whitelist` / `blacklist` 选择器的解析，仍只作用于当前文档。
+- 批处理中断监听会检查活动同源 iframe 内的弹窗与校验错误。快照附加字段 `dialogs` / `validationErrors` / `tooltips` 的检测、只在 `:hover` 时声明手势的样式表扫描、`whitelist` / `blacklist` 选择器的解析，仍只作用于当前文档。
 - `scroll` 不跨 iframe 查找可滚动容器（见 `REQ-20261126-scroll-inner-container`）。
 
 ## 用户故事与验收标准

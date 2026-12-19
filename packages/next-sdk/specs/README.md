@@ -21,6 +21,7 @@
 | Spec                                                                                      | 说明                                                                                                        |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | [`REQ-20261215-display-url-omission`](./REQ-20261215-display-url-omission/) | 发给模型的请求地址与 iframe `src` 以 `…` 标出省略的查询串、hash、用户信息与路径参数；无法解析的地址不输出原文；工具说明要求不用这些地址发请求或导航 |
+| [`REQ-20261204-batch-steps-fast-exec`](./REQ-20261204-batch-steps-fast-exec/)             | （已交付）`page-agent-tool` 顺序批处理（`action: 'batch'`）与高速执行通道（`executionMode: 'fast'`）         |
 | [`REQ-20261214-action-feedback`](./REQ-20261214-action-feedback/) | `click` / `fill` / `select` / `scroll` 的结果列出动作期间出现的提示文案（`announcements`）；`diff` 无变化且动作发出过写请求时附加 `actionNote` |
 | [`REQ-20261210-blacklist-text-in-names`](./REQ-20261210-blacklist-text-in-names/) | 配置 `blacklist` 时，黑名单元素的文字与 `title` 不进入祖先、关联控件的名称及序列化时上提的文字 |
 | [`REQ-20261210-insecure-context-bypass`](./REQ-20261210-insecure-context-bypass/) | 非安全上下文（纯 HTTP）无条件注入 JS polyfill：初始化窗口内影子化 `isSecureContext`，结束后恢复；成功后 warn 明文风险 |

@@ -3,7 +3,7 @@
  * 依赖：已执行 `pnpm build`；CI 可通过 CHROME_PATH 指定 Chrome。
  */
 import { spawnSync } from 'child_process'
-import { existsSync, mkdtempSync, rmSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync, readFileSync, readdirSync } from 'fs'
 import http from 'http'
 import os from 'os'
 import path from 'path'
@@ -189,5 +189,21 @@ describe('webmcp-cli browser e2e', () => {
       typeof text === 'string' &&
       ((text.trim().startsWith('{') && text.includes('"url"')) || text.includes('浏览器状态'))
     expect(hasArrayContent || looksLikeBrowserState).toBe(true)
+  })
+
+  it('复现：page-agent-tool 的批处理参数及解析错误不写入持久日志', () => {
+    const secret = 'log-marker-590'
+    // 复现：失败回执保留在 stdout，同时 shell 必须收到非零退出码。
+    const args = JSON.stringify({ action: 'batch', steps: [{ action: 'fill', index: 9999, text: secret }] })
+    const failed = spawnSync(process.execPath, [binPath, 'run', 'page-agent-tool', args, '-t', openedTabId], {
+      env: cliEnv, encoding: 'utf-8', timeout: 30_000
+    })
+    expect(failed.status).toBe(1)
+    expect(extractJson(failed.stdout)).toMatchObject({ isError: true, errorCode: 'REF_NOT_PRESENTED' })
+    expect(() => runCli(['run', 'page-agent-tool', '{' + secret])).toThrow()
+    const dir = path.join(workspace, 'logs')
+    const logs = readdirSync(dir).map(name => readFileSync(path.join(dir, name), 'utf8')).join('')
+    expect(logs).toContain('page-agent-tool')
+    expect(logs).not.toContain(secret)
   })
 })

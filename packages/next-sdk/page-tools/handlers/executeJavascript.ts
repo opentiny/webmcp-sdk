@@ -17,8 +17,23 @@ function compileScript(script: string): () => Promise<unknown> {
 
 export async function handleExecuteJavascript(args: any, ctx: ActionContext) {
   if (!args.script) return ctx.errContent('脚本执行异常: 缺少javascript代码')
-  const result = await compileScript(args.script)()
-  return {
-    content: [{ type: 'text' as const, text: `脚本执行结果: ${JSON.stringify(result)}` }]
+  const run = compileScript(args.script)
+  const expired = Symbol('timeout')
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<typeof expired>((resolve) => {
+    timer = setTimeout(() => resolve(expired), 30_000)
+  })
+  try {
+    // Timing out releases the queue. It cannot preempt JS or cancel page side effects.
+    const result = await Promise.race([run(), timeout])
+    if (result === expired) {
+      const error = 'executeJavascript 执行超时（30 秒），脚本可能仍在运行'
+      return { isError: true as const, error, content: [{ type: 'text' as const, text: error }] }
+    }
+    return {
+      content: [{ type: 'text' as const, text: `脚本执行结果: ${JSON.stringify(result)}` }]
+    }
+  } finally {
+    clearTimeout(timer)
   }
 }

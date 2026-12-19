@@ -1,0 +1,87 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -536,20 +536,70 @@
+ 		root.addEventListener("reset", onReset, true);
+ 		root.addEventListener("submit", onSubmit, true);
+ 	}
+-	function sync() {
+-		observeRoot(document);
+-		for (const root of observers.keys()) if (root instanceof ShadowRoot && !Reflect.get(Node.prototype, "isConnected", root.host)) stopObservingRoot(root);
+-		const candidates = /* @__PURE__ */ new Set();
+-		const selected = /* @__PURE__ */ new Map();
+-		const selectedByName = /* @__PURE__ */ new Map();
+-		for (const root of observers.keys()) for (const element of root.querySelectorAll("*")) {
+-			const shadowRoot = getOpenShadowRoot(element);
+-			if (shadowRoot) observeRoot(shadowRoot);
+-			if (!(element instanceof HTMLFormElement) || !formHasAttribute(element, "toolname") || !formHasAttribute(element, "tooldescription") || !isFormConnected(element)) continue;
+-			const form = element;
+-			candidates.add(form);
++	const forms = new Map();
++	function sync(records) {
++		if (!active || !document.defaultView || typeof Element === "undefined") return;
++		const dirty = new Set();
++		let external = false;
++		function mark(element) {
++			// A disabled fieldset also affects forms inside it, including changes to the first legend.
++			if (element instanceof HTMLFieldSetElement) {
++				for (const nested of element.querySelectorAll("form")) dirty.add(nested);
++			}
++			const form = Reflect.apply(Element.prototype.closest, element, ["form"]);
++			if (form) dirty.add(form);
++			// Controls may belong to a form outside their subtree.
++			if (Reflect.apply(Element.prototype.closest, element, ["[form],label[for]"])) external = true;
++			const group = Reflect.apply(Element.prototype.closest, element, ["label,fieldset"]);
++			if (group) for (const control of group.querySelectorAll("[form]")) {
++				if (control.form instanceof HTMLFormElement) dirty.add(control.form);
++			}
++		}
++		function discover(node) {
++			if (node.nodeType === 1) {
++				mark(node);
++				const root = getOpenShadowRoot(node);
++				if (root && !observers.has(root)) {
++					observeRoot(root);
++					discover(root);
++				}
++			}
++			const walker = document.createTreeWalker(node, 1);
++			for (let el = walker.nextNode(); el; el = walker.nextNode()) {
++				if (el instanceof HTMLFormElement) dirty.add(el);
++				if (Reflect.apply(Element.prototype.matches, el, ["[form],label[for]"])) external = true;
++				const root = getOpenShadowRoot(el);
++				if (root && !observers.has(root)) {
++					observeRoot(root);
++					discover(root);
++				}
++			}
++		}
++		if (!records) {
++			observeRoot(document);
++			discover(document);
++		} else for (const record of records) {
++			const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
++			if (target) mark(target);
++			if (["form", "for", "id"].includes(record.attributeName)) external = true;
++			for (const node of record.addedNodes) if (node.nodeType === 1) discover(node);
++			for (const node of record.removedNodes) if (node.nodeType === 1 && (Reflect.apply(Element.prototype.matches, node, ["[form],label[for]"]) || Reflect.apply(Element.prototype.querySelector, node, ["[form],label[for]"]))) external = true;
++		}
++		for (const root of observers.keys()) if (root !== document && !root.host.isConnected) stopObservingRoot(root);
++		for (const form of forms.keys()) if (external || !isFormConnected(form)) dirty.add(form);
++		if (!dirty.size) return;
++		for (const form of dirty) {
++			if (!isFormConnected(form) || !formHasAttribute(form, "toolname") || !formHasAttribute(form, "tooldescription") || getFormAttribute(form, "toolname") === "page-agent-tool") {
++				forms.delete(form);
++				continue;
++			}
+ 			const definition = toolDefinition(form);
+-			const fingerprint = JSON.stringify(definition);
++			forms.set(form, { definition, fingerprint: JSON.stringify(definition) });
++		}
++		const candidates = forms;
++		const selected = new Map();
++		const selectedByName = new Map();
++		for (const [form, { definition, fingerprint }] of forms) {
+ 			const blockedFingerprint = blockedDefinitions.get(form);
+ 			if (blockedFingerprint === fingerprint) continue;
+ 			const retryingChangedDefinition = blockedFingerprint !== void 0;

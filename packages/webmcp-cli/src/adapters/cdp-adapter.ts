@@ -1,3 +1,4 @@
+import { navigationResult } from '../commands/run.js'
 /**
  * CdpBrowserAdapter
  *
@@ -130,7 +131,7 @@ export class CdpBrowserAdapter implements BrowserAdapter {
         await new Promise((resolve) => setTimeout(resolve, 800))
         const newUrl = page.url()
         if (newUrl && newUrl !== urlBefore) {
-          return { success: true, message: `工具 ${toolName} 执行完成，页面已导航至 ${newUrl}`, navigatedTo: newUrl }
+          return navigationResult(toolName, args.action, newUrl)
         }
       }
       throw evalError

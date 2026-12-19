@@ -83,3 +83,7 @@
 - [x] 对应自动化测试已在 `tasks.md` 列出并实现（含中文 `复现：` 回归场景）
 - [x] `page-agent-prompt.md`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md` 已更新
 - [x] `pnpm -F @opentiny/next-sdk test` 与 `pnpm -F @opentiny/next-sdk build` 通过
+
+## batch / fast 扩展（2026-12-04）
+
+状态快照新增可选 `sessionId` 与 `batch`。页面共享协调器在注册/resetSession 时生成唯一 sessionId，endTurn 保留标识但令在途调用失效。batch 与单步 DOM/状态/脚本读取共用串行队列；锁内校验 expectedRev 与 sessionId，失败不推进 rev。批内原语不更新缓存，只在批末发布一次快照（rev +1，diff 的 baseRev 指向批前快照；既有熔断仍适用）。排队期间独立计时，会话已失效时优先返回 SESSION_RESET，其他情况到期返回 BATCH_TIMEOUT（仅附 url、rev、sessionId，无快照和 batch），不释放前序锁，过期任务永久跳过。若获锁回调先运行，按会话、限额、上下文、截止时间顺序校验，前序任务推进 rev 时可先返回 STALE_BATCH_CONTEXT。执行开始后 partial/timeout 请求 full 并附 batch，失效 ref 也返回现场。快照采集失败保留 batch 并标记 snapshotUnavailable；cancelled 不访问新会话缓存。完整协议见 [batch / fast Spec](../REQ-20261204-batch-steps-fast-exec/design.md)。
