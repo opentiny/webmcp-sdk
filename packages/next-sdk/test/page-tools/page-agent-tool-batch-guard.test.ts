@@ -257,3 +257,30 @@ it.each([
   expect(await eventCall(args)).toMatchObject({ success: false, errorCode: 'INVALID_BATCH_INPUT', result: direct })
   expect(document.querySelector('input')!.value).toBe('')
 })
+
+it('复现：短批次在前序脚本持锁时准时返回，不能解锁队列或事后执行', async () => {
+  const { execute, steps, state } = await ready()
+  vi.useFakeTimers()
+  const script = execute({ action: 'executeJavascript', script: 'return new Promise(resolve => setTimeout(resolve, 1500))' })
+  const writes = vi.fn()
+  document.querySelector('input')!.oninput = writes
+  const timeout = vi.fn()
+  const next = vi.fn()
+  const args = { action: 'batch', steps, timeoutMs: 500 }
+  const pending = execute(args).then(timeout)
+  const event = eventCall(args)
+  const readNext = execute({ action: 'browserState' }).then(next)
+  await vi.advanceTimersByTimeAsync(499)
+  expect(timeout).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(timeout).toHaveBeenCalledOnce()
+  const result = timeout.mock.calls[0][0]
+  expect(read(result)).toMatchObject({ errorCode: 'BATCH_TIMEOUT', rev: state.rev, sessionId: state.sessionId })
+  expect(read(result)).not.toHaveProperty('batch')
+  expect(await event).toMatchObject({ success: false, errorCode: 'BATCH_TIMEOUT', result })
+  expect(next).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1000)
+  await Promise.all([script, pending, readNext])
+  expect(next).toHaveBeenCalledOnce()
+  expect(writes).not.toHaveBeenCalled()
+})

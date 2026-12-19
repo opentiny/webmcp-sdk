@@ -24,7 +24,20 @@ it('复现：声明式表单不能抢占 page-agent-tool，无关属性变化不
     document.querySelector('fieldset')!.disabled = true
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(await schema()).not.toHaveProperty('city')
-    document.getElementById('ok')!.remove()
+    // 复现：外层 fieldset 的 disabled 改变内部 form 的隐式关联控件。
+    const form = document.getElementById('ok')!
+    const wrapper = document.body.appendChild(document.createElement('fieldset'))
+    wrapper.append(form)
+    form.innerHTML = '<input name="region">'
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(await schema()).toHaveProperty('region')
+    wrapper.disabled = true
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(await schema()).not.toHaveProperty('region')
+    wrapper.disabled = false
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(await schema()).toHaveProperty('region')
+    form.remove()
     await Promise.resolve()
     expect((await tools()).some((t: any) => t.name === 'other')).toBe(false)
   } finally {

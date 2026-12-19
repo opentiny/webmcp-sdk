@@ -308,6 +308,10 @@ program
       })
       writeLog('run', { ...rawArgs, finalArgsJson }, result)
       console.log(formatLogResult(result))
+      if (toolName === 'page-agent-tool' && JSON.parse(finalArgsJson)?.action === 'batch' &&
+          (result?.isError === true || result?.success === false)) {
+        process.exitCode = 1
+      }
     } catch (error: unknown) {
       handleCommandError(error, 'run', { ...rawArgs, finalArgsJson })
     }

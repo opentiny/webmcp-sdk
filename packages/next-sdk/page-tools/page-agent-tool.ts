@@ -351,7 +351,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         sessionId
       })
     const ctx = createInvocationContext(sessionGeneration)
-    const run = async () => {
+    const run = async (expired = false) => {
       if (ctx.isStale!()) {
         if (args.action === 'batch')
           return createCodedErrorResult('SESSION_RESET', '排队批次所属会话已失效', {
@@ -370,12 +370,33 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         return createSessionResetErrorResult(location.href)
       }
       if (args.action === 'batch') {
+        if (expired)
+          return createCodedErrorResult('BATCH_TIMEOUT', '批次排队已超时', {
+            url: location.href,
+            rev: stateCache.getCurrentRev(),
+            sessionId
+          })
         const invalid = validateBatchContext(args, ctx, startedAt)
         if (invalid) return invalid
       }
       return executeUnlocked(args, ctx, startedAt)
     }
-    return args.action === 'clipboard' ? run() : enqueuePageExecution(run)
+    if (args.action === 'clipboard') return run()
+    if (args.action !== 'batch') return enqueuePageExecution(run)
+
+    // 只提前结束调用方的等待。队列仍串行等待前序操作，轮到已过期的批次时直接跳过。
+    const deadline = startedAt + (args.timeoutMs ?? 20_000)
+    return new Promise<Awaited<ReturnType<typeof run>>>((resolve, reject) => {
+      let expired = false
+      const timer = setTimeout(() => {
+        expired = true
+        resolve(run(true))
+      }, Math.max(0, deadline - Date.now()))
+      void enqueuePageExecution(async () => {
+        clearTimeout(timer)
+        if (!expired) resolve(await run())
+      }).catch(reject)
+    })
   }
 
   async function executeUnlocked(args: PageAgentToolInput, ctx: ActionContext, startedAt: number) {

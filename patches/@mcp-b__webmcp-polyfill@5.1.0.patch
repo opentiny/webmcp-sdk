@@ -1,7 +1,7 @@
 diff --git a/dist/index.js b/dist/index.js
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -536,20 +536,66 @@
+@@ -536,20 +536,70 @@
  		root.addEventListener("reset", onReset, true);
  		root.addEventListener("submit", onSubmit, true);
  	}
@@ -23,6 +23,10 @@ diff --git a/dist/index.js b/dist/index.js
 +		const dirty = new Set();
 +		let external = false;
 +		function mark(element) {
++			// A disabled fieldset also affects forms inside it, including changes to the first legend.
++			if (element instanceof HTMLFieldSetElement) {
++				for (const nested of element.querySelectorAll("form")) dirty.add(nested);
++			}
 +			const form = Reflect.apply(Element.prototype.closest, element, ["form"]);
 +			if (form) dirty.add(form);
 +			// Controls may belong to a form outside their subtree.

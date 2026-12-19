@@ -162,8 +162,7 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
                   throw new Error('批次中断')
                 }
               },
-              markDispatched,
-              () => interrupt('timeout')
+              markDispatched
             )
             if ('content' in result) throw new Error('滚动失败')
             // Container descriptions may contain page text; batch receipts use a fixed summary.

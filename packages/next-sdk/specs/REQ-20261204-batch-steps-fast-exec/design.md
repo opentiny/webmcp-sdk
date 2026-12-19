@@ -129,7 +129,7 @@ export const batchStepSchema = z.discriminatedUnion('action', [
      - 核验 `isStale()`（代次与注册代次是否已失效 → 返回 `SESSION_RESET`）；
      - 核验 `steps.length <= Math.min(getPageAgentToolConfig().maxStepsPerBatch, HARD_MAX_STEPS_PER_BATCH)`（防止排队期间配置变更 → 返回 `INVALID_BATCH_INPUT`）；
      - 核验 `sessionId` 与 `expectedRev`（与锁内当前最新 `sessionId` 和 `stateCache.getCurrentRev()` 比对，防止两个携带相同 `expectedRev` 的并发批次后者越过校验执行过期操作 → 不匹配则零副作用返回 `STALE_BATCH_CONTEXT`）；
-     - 核验剩余 `deadline`（若排队阶段已超时 → 零副作用返回 `BATCH_TIMEOUT`）。
+     - 核验剩余 `deadline`（前述校验通过后若排队阶段已超时 → 零副作用返回 `BATCH_TIMEOUT`）。
 
 ### 3. 返回结构、错误码与 MCP 外壳 / 事件桥映射协议（`context.ts`）
 
@@ -456,7 +456,7 @@ DOM 静默与批次可见态监听过滤 SDK 自身遮罩/高亮层的 MutationR
 
 ## 严格审查后的补充契约
 
-- batch 的原生平滑滚动在等待超时/取消时以当前坐标的 instant scrollTo 同步停止，finally 收尾后才释放共享锁。计数在原生滚动指令已派发时推进，等待中断仍计为已生效一步；所有滚动等待支持取消轮询。
+- batch 方向滚动按帧推进，计数在首帧指令已派发时推进，等待中断仍计为已生效一步；所有滚动等待支持取消轮询。
 - `expect` 按实际呈现 ref 的语义检查：工具发布快照/searchTree 时通过内部 collector 记录注册实例私有的弱引用 ref 目标→语义来源，实时检查该来源仍与目标有组合树祖先关系；只对相关子树做只读投影，以固定 -1 交互标记复用原 serializer（不分配稳定 ref、不触碰会话分配器/快照）。同源 Static-Lift 和合并回退名称因此与快照完全一致，动态角色/文本变化仍可识别。
 - 阻塞节点身份检测可包含无展示文案节点：匹配选择器、几何/可见性与展示文本阈值分离。旧节点短文案/长文案切换不再视为隐藏；实际隐藏、移除或退出匹配后重现仍中断。对外 detectPageDialog/detectValidationErrors 继续保留原文案阈值。
 - 可见加载指示排除自身或组合树祖先 opacity:0，透明加载指示不消耗网络等待预算。
@@ -496,6 +496,10 @@ DOM 静默与批次可见态监听过滤 SDK 自身遮罩/高亮层的 MutationR
 
 ### 检视修订
 
-呈现检查复用快照的名称换行规范与悬浮样式范围。中断监控按活动同源文档及开放影子根维护候选，等待域跟踪初始指示离开可见态。快照构造失败时保留首个错误或返回 BATCH_INTERRUPTED，附 snapshotUnavailable 与脱敏 batch，不伪造快照。滚动清理共享绝对截止时间。批内原生平滑滚动最多为清理预留 100ms，若动画到预留边界仍未结束，停止动画并在预算内排空已排队的帧，报告超时。
+呈现检查复用快照的名称换行规范与悬浮样式范围。中断监控按活动同源文档及开放影子根维护候选，等待域跟踪初始指示离开可见态。快照构造失败时保留首个错误或返回 BATCH_INTERRUPTED，附 snapshotUnavailable 与脱敏 batch，不伪造快照。滚动清理共享绝对截止时间。批内方向滚动由 SDK 按帧推进，每帧检查取消和截止时间，使用 instant 写入单帧位置，不在合成线程保留后续动画。
 
 CLI 复用同一导航结果函数，日志在落盘前仅保留工具名和结果状态。browser_tool_call 将 isError 或 success=false 映射到 MCP 外层。E2E 复用 CLI 浏览器发现。通过 pnpm 对内置 polyfill 补丁保留工具名并使用增量发现，SDK 构建后同步 WXT。
+
+- 排队期间独立计时，会话已失效时优先返回 SESSION_RESET，其他情况到期返回 BATCH_TIMEOUT（仅附 url、rev、sessionId，无快照和 batch），不释放前序锁，过期任务永久跳过。若获锁回调先运行，按会话、限额、上下文、截止时间顺序校验，前序任务推进 rev 时可先返回 STALE_BATCH_CONTEXT。
+- 直接 CDP 的 batch 失败时保留标准输出回执并以非零状态退出。
+- 内置 polyfill 在外层 fieldset 禁用或恢复时刷新后代表单。

@@ -179,7 +179,7 @@ describe('batch + fast 真实浏览器', () => {
   })
 })
 
-it.each(['timeout', 'cancel'])('复现：smooth scroll %s 返回后不能残留动画，派发计数必须准确', async (reason) => {
+it.each(['timeout', 'cancel', 'blocked'])('复现：smooth scroll %s 返回后不能残留动画，派发计数必须准确', async (reason) => {
   await page.goto(origin)
   await page.addScriptTag({ path: resolve('../next-sdk/dist/runtime.js') })
   await register()
@@ -188,6 +188,11 @@ it.each(['timeout', 'cancel'])('复现：smooth scroll %s 返回后不能残留�
     window.scrollTo({ top: 0, behavior: 'instant' })
   })
   const result = await page.evaluate(async (reason) => {
+    // 复现：主线程繁忙，恢复时已经错过整批截止时间。
+    if (reason === 'blocked') {
+      const start = performance.now()
+      setTimeout(() => { while (performance.now() - start < 600) { /* simulate a long page task */ } }, 325)
+    }
     if (reason === 'cancel') setTimeout(() => (window as any).toolHandle.resetSession(), 100)
     const response = await (window as any).runTool({
       action: 'batch',
@@ -198,9 +203,19 @@ it.each(['timeout', 'cancel'])('复现：smooth scroll %s 返回后不能残留�
     await new Promise((resolve) => setTimeout(resolve, 200))
     return { response, before, after: scrollY }
   }, reason)
-  expect(result.response.errorCode).toBe(reason === 'timeout' ? 'BATCH_TIMEOUT' : 'SESSION_RESET')
+  expect(result.response.errorCode).toBe(reason === 'cancel' ? 'SESSION_RESET' : 'BATCH_TIMEOUT')
   expect(JSON.parse(result.response.content[0].text).batch.completedCount).toBe(1)
   expect(result.after).toBe(result.before)
+})
+
+it('复现：批内方向滚动在预算内到达指定位置', async () => {
+  await page.goto(origin)
+  await page.addScriptTag({ path: resolve('../next-sdk/dist/runtime.js') })
+  await register()
+  await page.evaluate(() => { document.body.style.height = '4000px' })
+  const result = await call({ action: 'batch', steps: [{ action: 'scroll', down: true, pixels: 380 }] })
+  expect(result.snapshot.batch.status).toBe('completed')
+  expect(await page.evaluate(() => scrollY)).toBe(380)
 })
 
 it('复现：合并 ref 和 Static-Lift expect 均使用实际呈现语义', async () => {
