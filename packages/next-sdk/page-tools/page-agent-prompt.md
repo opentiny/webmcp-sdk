@@ -123,7 +123,7 @@ Diff 格式示例如下：
 - 新弹窗/校验错误（含旧节点隐藏后重现）、URL 变化、目标失效、expect 不匹配、取消或超时都会停止后续步骤。partial、timeout、cancelled 后先读现场；DOM 已生效步骤不会回滚，不要整批盲目重放。
 - 默认 executionMode: 'simulated'，设为 'fast' 可去除动画硬等待。完整等待为 30ms 登记 + 150ms DOM 静默；新出现或激活的可见 aria-busy/progressbar 时在预算内继续等。无加载指示且超过静默窗口才发生的防抖不盲等，after 也不保证捕获任意延迟副作用。
 - 动作前已常驻的加载指示和带 `aria-valuenow` 的确定进度条不会阻塞。新增或激活的可见加载指示在同一批内每个节点最多阻塞 2 秒。
-- `executeJavascript` 从开始执行起限时 30 秒，超时返回 `isError: true` 并释放队列。执行期间同页 page-agent-tool-call 事件除 clipboard 外立即返回失败，不排队。同步死循环无法由计时器打断，已经启动的异步操作可能继续执行。
+- `executeJavascript` 从开始执行起限时 30 秒，超时返回 `isError: true` 并释放队列。仅在脚本调用持锁期间，同页 page-agent-tool-call 事件除 clipboard 外立即返回失败。超时释放锁后事件可再次入队。同步死循环无法由计时器打断，已经启动的异步操作可能继续执行。
 
 - 同一请求首次参与等待后最多阻塞 2 秒，超时后仍提示未完成，后续继续等待新请求和可见加载指示。expect 会检查祖先隐藏态和黑名单。禁用控件允许 hover 或 scroll，禁止 click、fill 和 select。
 

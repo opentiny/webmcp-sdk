@@ -192,6 +192,13 @@ describe('webmcp-cli browser e2e', () => {
   })
 
   it('复现：page-agent-tool 的批处理参数及解析错误不写入持久日志', () => {
+    // 复现：抛错脚本不能仅打印异常后以 0 退出。
+    const script = JSON.stringify({ action: 'executeJavascript', script: 'throw new Error("x")' })
+    const thrown = spawnSync(process.execPath, [binPath, 'run', 'page-agent-tool', script, '-t', openedTabId], {
+      env: cliEnv, encoding: 'utf-8', timeout: 30_000
+    })
+    expect(thrown.status).toBe(1)
+    expect(extractJson(thrown.stdout)).toMatchObject({ isError: true, error: expect.stringContaining('x') })
     const secret = 'log-marker-590'
     // 复现：失败回执保留在 stdout，同时 shell 必须收到非零退出码。
     const args = JSON.stringify({ action: 'batch', steps: [{ action: 'fill', index: 9999, text: secret }] })

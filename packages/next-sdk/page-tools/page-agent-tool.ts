@@ -419,7 +419,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
           getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
           break
         case 'executeJavascript':
-          if (getPageAgentToolConfig().enableExecuteJavascript) {
+          if (getPageAgentToolConfig().enableExecuteJavascript && args.script) {
             showMaskFor('observe')
             coordinator.scriptRunning = true
             try {
@@ -429,7 +429,8 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
             }
             getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
           } else {
-            ret = { content: [{ type: 'text' as const, text: '当前环境禁用 executeJavascript 工具' }] }
+            const error = args.script ? '当前环境禁用 executeJavascript 工具' : '脚本执行异常: 缺少javascript代码'
+            return { isError: true as const, error, content: [{ type: 'text' as const, text: error }] }
           }
           break
         case 'searchTree':
@@ -482,14 +483,22 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
       }
       return ret
     } catch (error) {
-      // 仅对指针/输入类 DOM 交互异常包装为带最新整页状态的错误返回；
-      // scroll（可在无 index 时滚动窗口）与只读/脚本类动作保持原样抛错以兼容既有调用约定
+      // 仅对指针/输入类 DOM 交互异常包装为带最新整页状态的错误返回
       if (isPointerInputAction(args.action)) {
         return ctx.actionError(
           `${REF_ACTION_LABELS[args.action]}执行异常: ${error instanceof Error ? error.message : String(error)}`
         )
       }
       getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+      if (args.action === 'executeJavascript') {
+        let message = '脚本执行异常'
+        try {
+          message = `异常: ${String(error)}`
+        } catch {
+          // 脚本可抛出无法转换为字符串的对象。
+        }
+        return { isError: true as const, error: message, content: [{ type: 'text' as const, text: message }] }
+      }
       throw error
     } finally {
       if (args.action !== 'clipboard') {
@@ -551,6 +560,8 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
       { signal: abortController.signal }
     )
   ).catch((err: unknown) => {
+    // 注册失败时释放可能已取得的同名表单占用。
+    abortController.abort()
     const detail =
       err instanceof DOMException
         ? `${err.name}${err.message ? `: ${err.message}` : ''} (DOMException)`

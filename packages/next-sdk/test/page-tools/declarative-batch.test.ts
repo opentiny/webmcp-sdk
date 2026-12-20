@@ -7,7 +7,17 @@ it('复现：声明式表单不能抢占 page-agent-tool，无关属性变化不
   const tools = () => (document as any).modelContext.getTools()
   const names = (await tools()).map((t: any) => t.name)
   expect(names).toContain('other')
-  expect(names).not.toContain('page-agent-tool')
+  // 复现：仅初始化 polyfill 的页面仍能发现同名表单。SDK 注册期间优先使用 SDK，注销后恢复表单。
+  expect(names).toContain('page-agent-tool')
+  const current = async () => (await tools()).filter((t: any) => t.name === 'page-agent-tool')
+  expect(await current()).toMatchObject([{ description: 'conflict' }])
+  const { registerPageAgentTool } = await import('../../page-tools/page-agent-tool')
+  registerPageAgentTool()
+  registerPageAgentTool()
+  expect((await current())[0].inputSchema.properties).toHaveProperty('steps')
+  ;(window as any).__pageAgentToolAbortController.abort()
+  await Promise.resolve()
+  expect(await current()).toMatchObject([{ description: 'conflict' }])
   const query = vi.spyOn(document, 'querySelectorAll')
   try {
     document.querySelector('div')!.className = 'unrelated'

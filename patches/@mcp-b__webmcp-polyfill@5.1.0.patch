@@ -1,7 +1,15 @@
 diff --git a/dist/index.js b/dist/index.js
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -536,20 +536,71 @@
+@@ -497,6 +497,7 @@
+ 	});
+ }
+ /** Installs the DOM-backed half of the draft Declarative WebMCP API. */
++const pageAgentClaims = new WeakMap();
+ function installDeclarativeForms(document, context) {
+ 	let active = true;
+ 	const registrations = /* @__PURE__ */ new Map();
+@@ -536,20 +537,84 @@
  		root.addEventListener("reset", onReset, true);
  		root.addEventListener("submit", onSubmit, true);
  	}
@@ -18,7 +26,19 @@ diff --git a/dist/index.js b/dist/index.js
 -			const form = element;
 -			candidates.add(form);
 +	const forms = new Map();
-+	function sync(records) {
++	let pageAgentSignal;
++	// Temporarily yield the declarative name to the SDK. Re-select on abort,
++	// after the imperative registration has removed itself from the context.
++	pageAgentClaims.set(context, (signal) => {
++		pageAgentSignal = signal;
++		sync([], true);
++		signal.addEventListener("abort", () => queueMicrotask(() => {
++			if (pageAgentSignal !== signal) return;
++			pageAgentSignal = undefined;
++			sync([], true);
++		}), { once: true });
++	});
++	function sync(records, ownerChanged) {
 +		if (!active || !document.defaultView || typeof Element === "undefined") return;
 +		const dirty = new Set();
 +		let external = false;
@@ -69,9 +89,9 @@ diff --git a/dist/index.js b/dist/index.js
 +		}
 +		for (const root of observers.keys()) if (root !== document && !root.host.isConnected) stopObservingRoot(root);
 +		for (const form of forms.keys()) if (external || !isFormConnected(form)) dirty.add(form);
-+		if (!dirty.size) return;
++		if (!dirty.size && ownerChanged !== true) return;
 +		for (const form of dirty) {
-+			if (!isFormConnected(form) || !formHasAttribute(form, "toolname") || !formHasAttribute(form, "tooldescription") || getFormAttribute(form, "toolname") === "page-agent-tool") {
++			if (!isFormConnected(form) || !formHasAttribute(form, "toolname") || !formHasAttribute(form, "tooldescription")) {
 +				forms.delete(form);
 +				continue;
 +			}
@@ -83,6 +103,33 @@ diff --git a/dist/index.js b/dist/index.js
 +		const selected = new Map();
 +		const selectedByName = new Map();
 +		for (const [form, { definition, fingerprint }] of forms) {
++			if (pageAgentSignal && definition.name === "page-agent-tool") continue;
  			const blockedFingerprint = blockedDefinitions.get(form);
  			if (blockedFingerprint === fingerprint) continue;
  			const retryingChangedDefinition = blockedFingerprint !== void 0;
+@@ -643,6 +708,7 @@
+ 	sync();
+ 	return () => {
+ 		active = false;
++		pageAgentClaims.delete(context);
+ 		restoreFormSubmit();
+ 		restoreAttachShadow();
+ 		for (const root of observers.keys()) stopObservingRoot(root);
+@@ -717,11 +783,16 @@
+ 	async registerTool(tool, options = {}) {
+ 		validateWebMcpAccess(this.#ownerDocument);
+ 		const signal = options?.signal;
+-		const normalized = normalizeToolDescriptor(tool, this.#tools);
++		const claim = tool?.name === "page-agent-tool" && signal && signal === this.#ownerDocument.defaultView?.__pageAgentToolAbortController?.signal ? pageAgentClaims.get(this) : undefined;
++		const normalized = normalizeToolDescriptor(tool, claim ? new Map() : this.#tools);
+ 		signal?.throwIfAborted();
+ 		validatePotentiallyTrustworthyOrigins(options?.exposedTo);
+ 		signal?.throwIfAborted();
+ 		if (options?.exposedTo?.length) throw new this.#domException("Cross-document tool exposure requires native WebMCP", "NotSupportedError");
++		if (claim) {
++			claim(signal);
++			if (this.#tools.has(normalized.name)) throw createInvalidStateError(`Tool already registered: ${normalized.name}`);
++		}
+ 		this.#tools.set(normalized.name, normalized);
+ 		if (signal) {
+ 			const abort = () => {

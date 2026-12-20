@@ -354,3 +354,12 @@ it('复现：endOnly 末步移除 body 后批末等待失败仍可核对已派�
     document.documentElement.append(body)
   }
 })
+
+it.each(['throw new Error("x")', 'await Promise.reject("x")', 'throw Object.create(null)', 'const =', ''])(
+  '复现：独立脚本失败在注册入口和事件桥均返回错误标记 %s', async (script) => {
+    const { execute } = captureTool()
+    const args = { action: 'executeJavascript', script }
+    expect(await execute(args)).toMatchObject({ isError: true, error: expect.any(String) })
+    expect(await eventCall(args)).toMatchObject({ success: false, result: { isError: true } })
+  }
+)
