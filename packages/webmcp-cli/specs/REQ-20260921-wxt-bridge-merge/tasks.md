@@ -25,3 +25,5 @@ node .github/scripts/pr-gate.mjs --title "feat(webmcp-cli): 合并 WXT 扩展桥
 ```
 
 - [x] 验证 WXT 截止时间传递、过期任务跳过及批次失败退出码。
+
+- [x] 回归脚本超时退出码和 WXT 错误日志。

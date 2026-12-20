@@ -9,7 +9,7 @@ import { resolve } from 'path'
 import { getFileBaseDir } from './expand-file-refs'
 import { prepareRunArgsJson } from './parse-run-args'
 import { stateCommand } from './commands/state'
-import { isBatchFailure, runCommand } from './commands/run'
+import { isPageExecutionFailure, runCommand } from './commands/run'
 import { setClipboard } from './commands/clipboard'
 import {
   tabsOpenCommand,
@@ -187,8 +187,8 @@ function writeLog(commandName: string, args: any, result: any, error?: any) {
   try {
     const baseDir = process.env.WEBMCP_WORKSPACE || path.join(os.homedir(), '.webmcp_chrome_profile')
     // 日志不得保存展开前后的页面参数、快照及可能回显输入的异常。
-    if (commandName === 'run' && args?.toolName === 'page-agent-tool') {
-      args = { toolName: args.toolName }
+    if (commandName === 'wxt:run' || (commandName === 'run' && args?.toolName === 'page-agent-tool')) {
+      args = { toolName: args?.toolName }
       result = { failed: Boolean(error || result?.isError || result?.success === false) }
       error = undefined
     }
@@ -308,7 +308,7 @@ program
       })
       writeLog('run', { ...rawArgs, finalArgsJson }, result)
       console.log(formatLogResult(result))
-      if (isBatchFailure(toolName, JSON.parse(finalArgsJson)?.action, result)) process.exitCode = 1
+      if (isPageExecutionFailure(toolName, JSON.parse(finalArgsJson)?.action, result)) process.exitCode = 1
     } catch (error: unknown) {
       handleCommandError(error, 'run', { ...rawArgs, finalArgsJson })
     }
@@ -506,6 +506,10 @@ async function handleWxtMode(args: string[]): Promise<void> {
     else { commandArgs.push(args[i]) }
   }
 
+  // 在启动 daemon 之前校验 run，格式错误不触发连接或页面操作。
+  const toolName = command === 'run' ? commandArgs.find((a) => !a.startsWith('-')) : undefined
+  const argsStr = toolName ? commandArgs.slice(commandArgs.indexOf(toolName) + 1).find((a) => !a.startsWith('-')) : undefined
+  const toolArgs = argsStr ? JSON.parse(argsStr) : {}
   const { ensureBridgeDaemon } = await import('./bridge/daemon.js')
   const isJson = commandArgs.includes('--json')
   await ensureBridgeDaemon({ token, port: wsPort, silent: isJson })
@@ -524,12 +528,9 @@ async function handleWxtMode(args: string[]): Promise<void> {
         break
       }
       case 'run': {
-        const toolName = commandArgs.find((a) => !a.startsWith('-'))
-        const argsStr = commandArgs.slice(commandArgs.indexOf(toolName!) + 1).find((a) => !a.startsWith('-'))
         if (!toolName) { console.error('[错误] 请提供工具名称'); process.exit(1) }
-        const toolArgs = argsStr ? JSON.parse(argsStr) : {}
         const result = await adapter.callTool(toolName, toolArgs)
-        if (isBatchFailure(toolName, toolArgs?.action, result)) process.exitCode = 1
+        if (isPageExecutionFailure(toolName, toolArgs?.action, result)) process.exitCode = 1
         console.log(JSON.stringify(result, null, 2))
         break
       }

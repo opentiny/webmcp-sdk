@@ -248,7 +248,9 @@ export function findClippingAncestor(el: Element | null, vertical: boolean): Ele
 export async function dispatchWheel(
   target: Element,
   delta: { deltaX?: number; deltaY?: number },
-  wait: () => Promise<unknown> = waitForDomSettled
+  wait: () => Promise<unknown> = waitForDomSettled,
+  beforeDispatch?: () => void,
+  onDispatched?: () => void
 ): Promise<{ prevented: boolean; mutated: boolean }> {
   let mutated = false
   const check = (records: MutationRecord[]) => {
@@ -257,23 +259,28 @@ export async function dispatchWheel(
   const observer = new MutationObserver(check)
   const options = { subtree: true, childList: true, attributes: true, characterData: true }
   const { body } = target.ownerDocument
-  observer.observe(body, options)
-  // body 子树的观察不进入 shadow root；自绘列表的行组件可能只改自己的 shadow DOM，所以每个 open shadow root 都要观察
-  for (const el of deepQuerySelectorAll('*', body)) if (el.shadowRoot) observer.observe(el.shadowRoot, options)
-  const rect = target.getBoundingClientRect()
-  const event = new WheelEvent('wheel', {
-    ...delta,
-    deltaMode: 0,
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-    clientX: rect.left + rect.width / 2,
-    clientY: rect.top + rect.height / 2
-  })
-  target.dispatchEvent(event)
-  await wait()
-  // disconnect 会丢弃尚未投递给回调的记录
-  check(observer.takeRecords())
-  observer.disconnect()
-  return { prevented: event.defaultPrevented, mutated }
+  try {
+    observer.observe(body, options)
+    // body 子树的观察不进入 shadow root；自绘列表的行组件可能只改自己的 shadow DOM，所以每个 open shadow root 都要观察
+    for (const el of deepQuerySelectorAll('*', body)) if (el.shadowRoot) observer.observe(el.shadowRoot, options)
+    const rect = target.getBoundingClientRect()
+    const event = new WheelEvent('wheel', {
+      ...delta,
+      deltaMode: 0,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2
+    })
+    beforeDispatch?.()
+    target.dispatchEvent(event)
+    onDispatched?.()
+    await wait()
+    // disconnect 会丢弃尚未投递给回调的记录
+    check(observer.takeRecords())
+    return { prevented: event.defaultPrevented, mutated }
+  } finally {
+    observer.disconnect()
+  }
 }

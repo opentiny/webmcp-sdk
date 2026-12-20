@@ -298,3 +298,59 @@ it('复现：WXT 请求截止后不再启动排队中的单步脚本或批次', 
   expect(await batch).toMatchObject({ errorCode: 'BATCH_TIMEOUT' })
   expect(document.querySelector('input')!.value).toBe('')
 })
+
+it('复现：脚本等待同页事件桥不能自锁或超时后补写', async () => {
+  const { execute } = await ready()
+  vi.useFakeTimers()
+  const nested = vi.fn(() => eventCall({ action: 'executeJavascript', script: "document.querySelector('input').value='late'" }))
+  vi.stubGlobal('nestedPageCall', nested)
+  try {
+    const outer = execute({ action: 'executeJavascript', script: 'await globalThis.nestedPageCall()' })
+    await vi.advanceTimersByTimeAsync(30001)
+    expect(await outer).not.toHaveProperty('isError')
+    expect(await nested.mock.results[0].value).toMatchObject({ success: false })
+    expect(document.querySelector('input')!.value).toBe('')
+    expect((await eventCall({ action: 'browserState' })).success).toBe(true)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('复现：wheel 命中计算期间预算耗尽，不派发且不计为已执行', async () => {
+  const { execute, steps } = await ready()
+  const el = document.querySelector('input')!
+  const wheel = vi.fn()
+  el.addEventListener('wheel', wheel)
+  let now = Date.now()
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
+  vi.stubGlobal('WheelEvent', class extends WheelEvent {
+    constructor(type: string, init: WheelEventInit) {
+      super(type, init)
+      now += 501
+    }
+  })
+  try {
+    const result = await execute({ action: 'batch', timeoutMs: 500, steps: [{ action: 'scroll', index: steps[0].index, down: true }] })
+    expect(read(result).batch).toMatchObject({ status: 'timeout', completedCount: 0 })
+    expect(wheel).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('复现：endOnly 末步移除 body 后批末等待失败仍可核对已派发回执', async () => {
+  const body = document.body
+  body.innerHTML = '<select aria-label="城市"><option>A</option><option>B</option></select>'
+  const { execute } = captureTool()
+  const index = ref(read(await execute({ action: 'browserState' })), '城市')
+  const select = document.querySelector('select')!
+  select.onchange = () => body.remove()
+  try {
+    const result = await execute({ action: 'batch', settlePolicy: 'endOnly', steps: [{ action: 'select', index, text: 'B' }] })
+    expect(select.value).toBe('B')
+    expect(result).toMatchObject({ isError: true, errorCode: 'BATCH_INTERRUPTED' })
+    expect(read(result).batch).toMatchObject({ status: 'partial', completedCount: 1, remainingStepIds: [], steps: [{ status: 'succeeded' }] })
+  } finally {
+    document.documentElement.append(body)
+  }
+})

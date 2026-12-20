@@ -505,3 +505,6 @@ CLI 复用同一导航结果函数，日志在落盘前仅保留工具名和结�
 - 内置 polyfill 在外层 fieldset 禁用或恢复时刷新后代表单。
 
 - WXT 桥在发出 page-agent-tool 请求时将响应截止时间写入可选 dispatchDeadlineMs（Unix 毫秒）。SDK 获锁时拒绝已过期的单步操作，批次取该时间与自身截止时间的较早者。已启动的单步脚本仍按原有规则执行，无法撤销副作用。WXT 与 CDP 均为批次失败回执设置退出码 1。
+
+- CDP 和 WXT 的 page-agent-tool 批次及独立脚本返回失败时退出 1，WXT run 的异常日志不记录输入和异常栈。
+- 执行脚本期间，同页 page-agent-tool-call 事件（clipboard 除外）立即拒绝，避免脚本等待自己释放锁。直接注册入口继续排队。批内原生滚动与滚轮均在实际派发后计数。批末等待失败返回部分回执，保留步骤和首个错误，快照不可用时标记 snapshotUnavailable。

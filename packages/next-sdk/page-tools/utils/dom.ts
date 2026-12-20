@@ -69,6 +69,7 @@ export function deepQuerySelectorAll(selector: string, root: Document | Element 
 // 再构建 A11y 树，确保动态插入的内容（如 ng-star-inserted 校验提示）被捕获。
 export function waitForDomSettled(timeout = 600, settleTime = 150, shouldStop = () => false): Promise<void> {
   if (shouldStop()) return Promise.resolve()
+  if (!document.body) return Promise.reject(new Error('页面 body 已卸载'))
   return new Promise<void>((resolve) => {
     let settled = false
     let settleTimer: ReturnType<typeof setTimeout> | undefined

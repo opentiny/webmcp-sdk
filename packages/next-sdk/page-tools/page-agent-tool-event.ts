@@ -1,3 +1,4 @@
+import { getExecutionCoordinator } from './utils/execution-coordinator'
 import type { RefMap } from './a11y-tree'
 import type { PageAgentToolErrorCode, PageAgentToolErrorResult } from './context'
 import { type PageAgentToolInput, type PageAgentToolRawInput } from './schema'
@@ -84,6 +85,15 @@ export function setupPageAgentToolEventBridge(
 
     try {
       const data = detail.data as PageAgentToolInput
+      // 同页脚本可能正在 await 该事件的回复，此时入队会等待自己持有的锁。
+      if (data?.action !== 'clipboard' && getExecutionCoordinator().scriptRunning) {
+        const error = 'executeJavascript 正在执行，事件调用未入队，请在脚本结束后重试'
+        dispatchPageAgentToolResult({
+          requestId,
+          data: { success: false, error, result: { isError: true, error, content: [{ type: 'text', text: error }] } }
+        })
+        return
+      }
       const result = await executePageAgentTool(data)
       if (isPageAgentToolErrorResult(result)) {
         dispatchPageAgentToolResult({

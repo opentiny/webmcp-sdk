@@ -2,6 +2,7 @@ interface PageAgentExecutionCoordinator {
   activeRegistrationId: number
   sessionSeq: number
   queueTail: Promise<void>
+  scriptRunning?: boolean
 }
 const fallback: PageAgentExecutionCoordinator = { activeRegistrationId: 0, sessionSeq: 0, queueTail: Promise.resolve() }
 declare global {

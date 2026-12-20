@@ -51,3 +51,5 @@ export interface BrowserAdapter {
 - **Token 路径兼容**：沿用 `~/.robot-wxt/bridge-token`，保证现有已安装 Tiny Robot 扩展的用户无感知平滑连接。
 
 - WXT 桥在发出 page-agent-tool 请求时将响应截止时间写入可选 dispatchDeadlineMs（Unix 毫秒）。SDK 获锁时拒绝已过期的单步操作，批次取该时间与自身截止时间的较早者。已启动的单步脚本仍按原有规则执行，无法撤销副作用。WXT 与 CDP 均为批次失败回执设置退出码 1。
+
+- CDP 和 WXT 的 page-agent-tool 批次及独立脚本返回失败时退出 1，WXT run 的异常日志不记录输入和异常栈。

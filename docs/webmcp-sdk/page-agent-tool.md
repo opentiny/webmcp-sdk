@@ -85,7 +85,7 @@ registerPageAgentTool({
 
 WXT 可传入 dispatchDeadlineMs（Unix 毫秒），获锁时已过期的单步操作不会启动，批次取其与自身截止时间的较早者。已启动的单步脚本无法撤销。
 
-排队期间独立计时，会话已失效时优先返回 SESSION_RESET，其他情况到期返回 BATCH_TIMEOUT（仅附 url、rev、sessionId，无快照和 batch），不释放前序锁，过期任务永久跳过。若获锁回调先运行，按会话、限额、上下文、截止时间顺序校验，前序任务推进 rev 时可先返回 STALE_BATCH_CONTEXT。执行中超时或 partial 通常附 full 快照。若 snapshotUnavailable 为 true，仅凭 batch 回执不能判断业务结果，先重新获取 browserState。
+执行脚本时，同页 page-agent-tool-call 事件（clipboard 除外）立即失败，请等脚本结束后再发起。直接注册入口仍串行排队。批末等待异常保留已派发步骤的回执。排队期间独立计时，会话已失效时优先返回 SESSION_RESET，其他情况到期返回 BATCH_TIMEOUT（仅附 url、rev、sessionId，无快照和 batch），不释放前序锁，过期任务永久跳过。若获锁回调先运行，按会话、限额、上下文、截止时间顺序校验，前序任务推进 rev 时可先返回 STALE_BATCH_CONTEXT。执行中超时或 partial 通常附 full 快照。若 snapshotUnavailable 为 true，仅凭 batch 回执不能判断业务结果，先重新获取 browserState。
 
 先用 `browserState` 或 `searchTree` 获取真实编号，再将同屏已知步骤按顺序合并：
 

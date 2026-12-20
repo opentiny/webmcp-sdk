@@ -421,7 +421,12 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         case 'executeJavascript':
           if (getPageAgentToolConfig().enableExecuteJavascript) {
             showMaskFor('observe')
-            ret = await handleExecuteJavascript(args, ctx)
+            coordinator.scriptRunning = true
+            try {
+              ret = await handleExecuteJavascript(args, ctx)
+            } finally {
+              coordinator.scriptRunning = false
+            }
             getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
           } else {
             ret = { content: [{ type: 'text' as const, text: '当前环境禁用 executeJavascript 工具' }] }

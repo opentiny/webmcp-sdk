@@ -51,10 +51,12 @@ it.each([{ isError: true, content: [{ text: 'partial' }] }, { success: false, na
 )
 
 it('复现：WXT 与 CDP 对 batch 失败回执使用相同的退出状态', async () => {
-  const { isBatchFailure } = await import('../src/commands/run')
-  const failed = (result: unknown) => isBatchFailure('page-agent-tool', 'batch', result)
+  const { isPageExecutionFailure } = await import('../src/commands/run')
+  const failed = (result: unknown) => isPageExecutionFailure('page-agent-tool', 'batch', result)
   expect(failed({ isError: true })).toBe(true)
   expect(failed({ success: false })).toBe(true)
   expect(failed({ success: true })).toBe(false)
-  expect(isBatchFailure('other', 'batch', { isError: true })).toBe(false)
+  // 复现：独立脚本超时也必须使 shell 停止后续操作。
+  expect(isPageExecutionFailure('page-agent-tool', 'executeJavascript', { isError: true })).toBe(true)
+  expect(isPageExecutionFailure('other', 'batch', { isError: true })).toBe(false)
 })

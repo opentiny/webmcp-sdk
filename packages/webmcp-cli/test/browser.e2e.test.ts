@@ -201,9 +201,12 @@ describe('webmcp-cli browser e2e', () => {
     expect(failed.status).toBe(1)
     expect(extractJson(failed.stdout)).toMatchObject({ isError: true, errorCode: 'REF_NOT_PRESENTED' })
     expect(() => runCli(['run', 'page-agent-tool', '{' + secret])).toThrow()
+    // 复现：WXT 在解析错误时也不得持久化原始参数或异常。
+    expect(() => runCli(['--mode', 'wxt', 'run', 'page-agent-tool', secret])).toThrow()
     const dir = path.join(workspace, 'logs')
     const logs = readdirSync(dir).map(name => readFileSync(path.join(dir, name), 'utf8')).join('')
     expect(logs).toContain('page-agent-tool')
+    expect(logs).toContain('COMMAND: wxt:run')
     expect(logs).not.toContain(secret)
   })
 })

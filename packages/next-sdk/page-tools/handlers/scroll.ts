@@ -95,7 +95,7 @@ export async function performScroll(
       scrollTarget.scrollBy({ top: args.down ? pixels : -pixels, behavior })
     }
 
-    onDispatched()
+    if (!wheelOnly) onDispatched()
     // instant 已同步更新位置，未移动时浏览器不会派发 scrollend。
     const nativeWait = Math.min(2000, Math.max(0, deadlineMs - Date.now()))
     const position = getScrollInfo(scrollTarget)
@@ -127,6 +127,7 @@ export async function performScroll(
       Math.abs(moved.scrollX - before.scrollX) < 1
     ) {
       const hit = indexEl ?? pageElementFromPoint(window.innerWidth / 2, window.innerHeight / 2)
+      if (!hit && wheelOnly && settleAction) throw new Error('没有可派发滚轮的目标')
       if (hit) {
         const clip = findClippingAncestor(hit, vertical)
         const size = clip
@@ -142,7 +143,9 @@ export async function performScroll(
         const { prevented, mutated } = await dispatchWheel(
           hit,
           vertical ? { deltaY: delta } : { deltaX: delta },
-          settle
+          settle,
+          check,
+          wheelOnly ? onDispatched : undefined
         )
         check()
         // 命中的常是区域里的一行文字，同时写出所在的裁剪区域，便于模型定位

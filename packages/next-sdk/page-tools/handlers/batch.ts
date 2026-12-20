@@ -211,9 +211,12 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
       if (summary.status !== 'completed') break
     }
     if (summary.status === 'completed' && !lastWasFullSettle) {
-      waitResult = await rootScope.wait()
-      const reason = checkpoint()
-      if (reason) interrupt(reason)
+      try {
+        waitResult = await rootScope.wait()
+      } catch {
+        // 页面可能在末步后卸载 body。已派发的动作仍须返回逐步回执。
+        interrupt(checkpoint() ?? 'step_failed')
+      }
     }
     // Final guard is synchronous with snapshot publication; cancellation never touches a new cache.
     const reason = checkpoint()

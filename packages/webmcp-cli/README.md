@@ -158,4 +158,4 @@ webmcp-cli tabs back
 
 直接 CDP 调用和适配器在批次中途导航、无法取得回执时返回 `success: false` 和 `navigatedMidBatch: true`。请在新页面读取状态并确认已执行的步骤，避免重复提交。MCP 的 `browser_tool_call` 保留 JSON 回执，并对失败结果设置外层 `isError: true`。
 
-CLI 的 `run page-agent-tool` 持久日志只记录工具名和失败标记。终端仍会输出执行结果。CDP 和 WXT 执行 batch 返回 isError=true 或 success=false 时，进程退出码为 1。WXT 为 page-agent-tool 传递请求截止时间 dispatchDeadlineMs（Unix 毫秒），配套新版 SDK 在获锁时跳过已超时的操作，无法撤销已开始的脚本。已有日志不会被追溯清除。
+CLI 的 `run page-agent-tool` 持久日志只记录工具名和失败标记。终端仍会输出执行结果。WXT run 出错时日志省略参数和异常栈。CDP 和 WXT 执行 batch 或 executeJavascript 返回 isError=true 或 success=false 时，进程退出码为 1。WXT 为 page-agent-tool 传递请求截止时间 dispatchDeadlineMs（Unix 毫秒），配套新版 SDK 在获锁时跳过已超时的操作，无法撤销已开始的脚本。已有日志不会被追溯清除。
