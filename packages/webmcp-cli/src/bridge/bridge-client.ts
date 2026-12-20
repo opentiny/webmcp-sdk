@@ -972,6 +972,15 @@ export class ExtensionBridgeClient extends EventEmitter {
     const effectiveTimeoutMs = timeoutMs ?? (method === 'sub_agent/run' ? 180_000 : REQUEST_TIMEOUT_MS)
     const id = String(++this.idCounter)
     const requestParams: Record<string, unknown> = { ...params }
+    if (method === BRIDGE_METHODS.TOOL_CALL && params.toolName === 'page-agent-tool') {
+      // 从客户端开始计时，转发和页面排队均计入请求预算。
+      const args = (params.toolArgs ?? {}) as Record<string, unknown>
+      const deadline = Date.now() + effectiveTimeoutMs
+      requestParams.toolArgs = {
+        ...args,
+        dispatchDeadlineMs: typeof args.dispatchDeadlineMs === 'number' ? Math.min(args.dispatchDeadlineMs, deadline) : deadline
+      }
+    }
     if (progressToken != null) {
       requestParams.progressToken = progressToken
     }

@@ -20,10 +20,14 @@ import { performSelect } from './select'
 import { performHover } from './hover'
 import { performScroll } from './scroll'
 
+export function batchDeadline(args: PageAgentToolInput, startedAt: number) {
+  return Math.min(startedAt + (args.timeoutMs ?? 20_000), args.dispatchDeadlineMs ?? Infinity)
+}
+
 /** Called inside the page lock, before masks, observers, tracking or other DOM work. */
 export function validateBatchContext(args: PageAgentToolInput, ctx: ActionContext, startedAt: number) {
   const steps = args.steps!
-  const deadlineMs = startedAt + (args.timeoutMs ?? 20_000)
+  const deadlineMs = batchDeadline(args, startedAt)
   const preError = (code: PageAgentToolErrorCode, error: string) =>
     createCodedErrorResult(code, error, {
       url: location.href,
@@ -44,7 +48,7 @@ export function validateBatchContext(args: PageAgentToolInput, ctx: ActionContex
 
 export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, startedAt: number) {
   const steps = args.steps!
-  const deadlineMs = startedAt + (args.timeoutMs ?? 20_000)
+  const deadlineMs = batchDeadline(args, startedAt)
   const ids = steps.map((step, i) => step.id ?? `s${i + 1}`)
   const summary: BatchExecutionSummary = {
     batchId: args.batchId ?? `batch-${startedAt}`,

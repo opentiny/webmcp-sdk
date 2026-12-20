@@ -23,3 +23,5 @@ pnpm test
 pnpm -F @opentiny/webmcp-cli test
 node .github/scripts/pr-gate.mjs --title "feat(webmcp-cli): 合并 WXT 扩展桥接模式与双向通信能力" --changed-files-file <(git status -s)
 ```
+
+- [x] 验证 WXT 截止时间传递、过期任务跳过及批次失败退出码。

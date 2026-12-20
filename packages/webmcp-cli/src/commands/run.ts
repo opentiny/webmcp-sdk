@@ -1,5 +1,10 @@
 import { connectBrowser, getTargetPage, injectIntoPage } from '../browser'
 
+export function isBatchFailure(toolName: string, action: unknown, result: unknown): boolean {
+  if (toolName !== 'page-agent-tool' || action !== 'batch' || !result || typeof result !== 'object') return false
+  return ('isError' in result && result.isError === true) || ('success' in result && result.success === false)
+}
+
 export function navigationResult(toolName: string, action: unknown, navigatedTo: string) {
   if (toolName === 'page-agent-tool' && action === 'batch') {
     return {

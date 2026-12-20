@@ -18,6 +18,15 @@ it('复现：声明式表单不能抢占 page-agent-tool，无关属性变化不
     expect((await tools()).find((t: any) => t.name === 'other').inputSchema.properties).toHaveProperty('city')
     // 复现：外部控件隐式 label 的字符变化和 fieldset 禁用都会更新表单定义。
     const schema = async () => (await tools()).find((t: any) => t.name === 'other').inputSchema.properties
+    // 复现：插入同 ID 子树后，外部控件不再归属于原表单，移除后恢复。
+    const duplicate = document.createElement('section')
+    duplicate.innerHTML = '<div id="ok"></div>'
+    document.body.prepend(duplicate)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(await schema()).not.toHaveProperty('city')
+    duplicate.remove()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(await schema()).toHaveProperty('city')
     document.querySelector('label')!.firstChild!.nodeValue = 'NewCity'
     await new Promise(resolve => setTimeout(resolve, 0))
     expect((await schema()).city.description).toBe('NewCity')

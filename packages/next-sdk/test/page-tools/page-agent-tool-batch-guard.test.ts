@@ -284,3 +284,17 @@ it('复现：短批次在前序脚本持锁时准时返回，不能解锁队列�
   expect(next).toHaveBeenCalledOnce()
   expect(writes).not.toHaveBeenCalled()
 })
+
+it('复现：WXT 请求截止后不再启动排队中的单步脚本或批次', async () => {
+  const { execute, steps } = await ready()
+  vi.useFakeTimers()
+  const lock = execute({ action: 'executeJavascript', script: 'return new Promise(resolve => setTimeout(resolve, 1500))' })
+  const dispatchDeadlineMs = Date.now() + 500
+  const script = execute({ action: 'executeJavascript', script: "document.querySelector('input').value = 'late'", dispatchDeadlineMs })
+  const batch = execute({ action: 'batch', steps, dispatchDeadlineMs })
+  await vi.advanceTimersByTimeAsync(1500)
+  await lock
+  expect(await script).toMatchObject({ isError: true, error: expect.stringContaining('未执行') })
+  expect(await batch).toMatchObject({ errorCode: 'BATCH_TIMEOUT' })
+  expect(document.querySelector('input')!.value).toBe('')
+})

@@ -132,6 +132,17 @@ describe('ExtensionBridgeClient (WebSocketServer 模式)', () => {
     vi.useRealTimers()
   })
 
+  it('复现：WXT 工具调用携带与响应超时相同的绝对截止时间', async () => {
+    const args = { action: 'click', index: 1 }
+    const deadline = Date.now() + 500
+    const pending = client.call('tool/call', { toolName: 'page-agent-tool', toolArgs: args }, 500)
+    const sent = JSON.parse(mockSocket.sentMessages[0])
+    mockSocket.reply({ jsonrpc: '2.0', id: sent.id, result: {} })
+    await pending
+    expect(sent.params.toolArgs).toEqual({ ...args, dispatchDeadlineMs: deadline })
+    expect(args).not.toHaveProperty('dispatchDeadlineMs')
+  })
+
   it('发送 JSON-RPC 请求并正确匹配响应', async () => {
     const callPromise = client.call('browser/state', {})
 

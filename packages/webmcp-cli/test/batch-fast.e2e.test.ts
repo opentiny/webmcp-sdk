@@ -188,6 +188,8 @@ it.each(['timeout', 'cancel', 'blocked'])('复现：smooth scroll %s 返回后�
     window.scrollTo({ top: 0, behavior: 'instant' })
   })
   const result = await page.evaluate(async (reason) => {
+    // 真实的滚动加载让等待跨过截止时间。
+    document.addEventListener('scrollend', () => void fetch('/slow'), { once: true })
     // 复现：主线程繁忙，恢复时已经错过整批截止时间。
     if (reason === 'blocked') {
       const start = performance.now()
@@ -212,10 +214,16 @@ it('复现：批内方向滚动在预算内到达指定位置', async () => {
   await page.goto(origin)
   await page.addScriptTag({ path: resolve('../next-sdk/dist/runtime.js') })
   await register()
-  await page.evaluate(() => { document.body.style.height = '4000px' })
+  await page.evaluate(() => {
+    document.body.style.height = '4000px'
+    document.documentElement.style.scrollBehavior = 'smooth'
+    document.addEventListener('scrollend', () => void fetch('/api'))
+  })
   const result = await call({ action: 'batch', steps: [{ action: 'scroll', down: true, pixels: 380 }] })
   expect(result.snapshot.batch.status).toBe('completed')
   expect(await page.evaluate(() => scrollY)).toBe(380)
+  // 复现：逐帧 instant 滚动会在一次操作中重复触发加载。
+  expect(await page.evaluate(() => performance.getEntriesByName(location.origin + '/api').length)).toBe(1)
 })
 
 it('复现：合并 ref 和 Static-Lift expect 均使用实际呈现语义', async () => {

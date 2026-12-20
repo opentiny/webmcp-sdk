@@ -18,20 +18,6 @@ function positionPercent(info: { pixelsAbove: number; pixelsBelow: number }): nu
   return range > 0 ? Math.round((info.pixelsAbove / range) * 100) : 0
 }
 
-// 后台标签页可能暂停动画帧，定时器保证仍可检查取消和截止时间。
-function nextScrollFrame(deadline: number) {
-  return new Promise<void>((resolve) => {
-    const frame = requestAnimationFrame(() => {
-      clearTimeout(timer)
-      resolve()
-    })
-    const timer = setTimeout(() => {
-      cancelAnimationFrame(frame)
-      resolve()
-    }, Math.min(50, Math.max(0, deadline - Date.now())))
-  })
-}
-
 export async function performScroll(
   args: any,
   ctx: ActionContext,
@@ -91,30 +77,11 @@ export async function performScroll(
   const before = getScrollInfo(scrollTarget)
   const action = settleAction ? undefined : beginAction()
   const wheelOnly = percent === undefined && scrollTarget === window && !pageCanMove
-  const controlled = settleAction && percent === undefined && !wheelOnly
+  // 批内只写一次，避免原生动画超时后漂移或逐帧写入触发多次 scrollend。
+  const behavior = settleAction ? 'instant' : 'smooth'
   try {
-    if (controlled) {
-      // 原生 smooth 在主线程阻塞时仍可能继续滚动，批次改为逐帧检查后写入。
-      const available = vertical
-        ? forward ? before.pixelsBelow : before.pixelsAbove
-        : forward ? before.pixelsRight : before.pixelsLeft
-      const pixels = args.pixels ?? (vertical ? Math.round((args.numPages ?? 1) * pageSize) : 300)
-      const distance = Math.min(pixels, Math.max(0, available)) * (forward ? 1 : -1)
-      const duration = distance ? Math.min(650, Math.max(120, Math.sqrt(Math.abs(distance)) * 8)) : 0
-      const start = performance.now()
-      let dispatched = false
-      for (;;) {
-        if (duration) await nextScrollFrame(deadlineMs)
-        check()
-        const progress = duration ? Math.min(1, (performance.now() - start) / duration) : 1
-        const offset = distance * (1 - (1 - progress) ** 3)
-        const position = vertical ? { top: before.scrollY + offset } : { left: before.scrollX + offset }
-        scrollTarget.scrollTo({ ...position, behavior: 'instant' })
-        if (!dispatched) onDispatched()
-        dispatched = true
-        if (progress === 1) break
-      }
-    } else if (percent !== undefined) {
+    check()
+    if (percent !== undefined) {
       // 长列表的目标位置可能在几万像素之外，直接跳转，不播放平滑滚动动画。
       // 不传 behavior 时按 auto 处理，会沿用目标 CSS 的 scroll-behavior: smooth。
       // 目标位置按到上边缘的距离换算，再折回 scrollTop：向上溢出的容器 scrollTop 取值范围是 [-范围, 0]
@@ -122,18 +89,18 @@ export async function performScroll(
       scrollTarget.scrollTo({ top: Math.round(before.scrollY + offset - before.pixelsAbove), behavior: 'instant' })
     } else if (!wheelOnly && args.right !== undefined) {
       const pixels = args.pixels ?? 300
-      scrollTarget.scrollBy({ left: args.right ? pixels : -pixels, behavior: 'smooth' })
+      scrollTarget.scrollBy({ left: args.right ? pixels : -pixels, behavior })
     } else if (!wheelOnly) {
       const pixels = args.pixels ?? Math.round((args.numPages ?? 1) * pageSize)
-      scrollTarget.scrollBy({ top: args.down ? pixels : -pixels, behavior: 'smooth' })
+      scrollTarget.scrollBy({ top: args.down ? pixels : -pixels, behavior })
     }
 
-    if (!controlled) onDispatched()
-    // 等待滚动动画完成后再采集状态（scrollend + 超时兜底）。
-    // percent 的 instant 跳转同步更新位置：位置变化时仍等 scrollend，让虚拟列表在 scroll 事件里渲染出新行；
-    // 位置没变时浏览器不派发 scrollend，直接采集，不等满超时
+    onDispatched()
+    // instant 已同步更新位置，未移动时浏览器不会派发 scrollend。
     const nativeWait = Math.min(2000, Math.max(0, deadlineMs - Date.now()))
-    if (!controlled && !wheelOnly && (percent === undefined || Math.abs(getScrollInfo(scrollTarget).scrollY - before.scrollY) >= 1))
+    const position = getScrollInfo(scrollTarget)
+    const movedImmediately = position.scrollY !== before.scrollY || position.scrollX !== before.scrollX
+    if (!wheelOnly && ((!settleAction && percent === undefined) || movedImmediately))
       await waitForScrollEnd(scrollTarget, nativeWait, () => {
         try {
           check()

@@ -49,3 +49,12 @@ it.each([{ isError: true, content: [{ text: 'partial' }] }, { success: false, na
     expect(JSON.parse(result.content[0].text)).toEqual(payload)
   }
 )
+
+it('复现：WXT 与 CDP 对 batch 失败回执使用相同的退出状态', async () => {
+  const { isBatchFailure } = await import('../src/commands/run')
+  const failed = (result: unknown) => isBatchFailure('page-agent-tool', 'batch', result)
+  expect(failed({ isError: true })).toBe(true)
+  expect(failed({ success: false })).toBe(true)
+  expect(failed({ success: true })).toBe(false)
+  expect(isBatchFailure('other', 'batch', { isError: true })).toBe(false)
+})

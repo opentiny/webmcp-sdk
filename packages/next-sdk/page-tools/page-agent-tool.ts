@@ -30,7 +30,7 @@ import { detectPageDialog, detectValidationErrors, detectVisibleTooltips } from 
 import { DEFAULT_PAGE_AGENT_TOOL_CONFIG, getPageAgentToolConfig, setPageAgentToolConfig } from './tool-config'
 
 import { enqueuePageExecution, getExecutionCoordinator, newSessionId } from './utils/execution-coordinator'
-import { handleBatch, validateBatchContext } from './handlers/batch'
+import { batchDeadline, handleBatch, validateBatchContext } from './handlers/batch'
 import { handleBrowserState } from './handlers/browserState'
 import { handleClick } from './handlers/click'
 import { handleFill } from './handlers/fill'
@@ -379,13 +379,17 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         const invalid = validateBatchContext(args, ctx, startedAt)
         if (invalid) return invalid
       }
+      if (args.action !== 'batch' && Date.now() >= (args.dispatchDeadlineMs ?? Infinity)) {
+        const error = '传输请求已超时，排队操作未执行'
+        return { isError: true as const, error, content: [{ type: 'text' as const, text: error }] }
+      }
       return executeUnlocked(args, ctx, startedAt)
     }
     if (args.action === 'clipboard') return run()
     if (args.action !== 'batch') return enqueuePageExecution(run)
 
     // 只提前结束调用方的等待。队列仍串行等待前序操作，轮到已过期的批次时直接跳过。
-    const deadline = startedAt + (args.timeoutMs ?? 20_000)
+    const deadline = batchDeadline(args, startedAt)
     return new Promise<Awaited<ReturnType<typeof run>>>((resolve, reject) => {
       let expired = false
       const timer = setTimeout(() => {

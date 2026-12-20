@@ -9,7 +9,7 @@ import { resolve } from 'path'
 import { getFileBaseDir } from './expand-file-refs'
 import { prepareRunArgsJson } from './parse-run-args'
 import { stateCommand } from './commands/state'
-import { runCommand } from './commands/run'
+import { isBatchFailure, runCommand } from './commands/run'
 import { setClipboard } from './commands/clipboard'
 import {
   tabsOpenCommand,
@@ -308,10 +308,7 @@ program
       })
       writeLog('run', { ...rawArgs, finalArgsJson }, result)
       console.log(formatLogResult(result))
-      if (toolName === 'page-agent-tool' && JSON.parse(finalArgsJson)?.action === 'batch' &&
-          (result?.isError === true || result?.success === false)) {
-        process.exitCode = 1
-      }
+      if (isBatchFailure(toolName, JSON.parse(finalArgsJson)?.action, result)) process.exitCode = 1
     } catch (error: unknown) {
       handleCommandError(error, 'run', { ...rawArgs, finalArgsJson })
     }
@@ -532,6 +529,7 @@ async function handleWxtMode(args: string[]): Promise<void> {
         if (!toolName) { console.error('[错误] 请提供工具名称'); process.exit(1) }
         const toolArgs = argsStr ? JSON.parse(argsStr) : {}
         const result = await adapter.callTool(toolName, toolArgs)
+        if (isBatchFailure(toolName, toolArgs?.action, result)) process.exitCode = 1
         console.log(JSON.stringify(result, null, 2))
         break
       }

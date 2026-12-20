@@ -1,7 +1,7 @@
 diff --git a/dist/index.js b/dist/index.js
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -536,20 +536,70 @@
+@@ -536,20 +536,71 @@
  		root.addEventListener("reset", onReset, true);
  		root.addEventListener("submit", onSubmit, true);
  	}
@@ -39,6 +39,7 @@ diff --git a/dist/index.js b/dist/index.js
 +		function discover(node) {
 +			if (node.nodeType === 1) {
 +				mark(node);
++				if (Reflect.apply(Element.prototype.hasAttribute, node, ["id"])) external = true;
 +				const root = getOpenShadowRoot(node);
 +				if (root && !observers.has(root)) {
 +					observeRoot(root);
@@ -48,7 +49,7 @@ diff --git a/dist/index.js b/dist/index.js
 +			const walker = document.createTreeWalker(node, 1);
 +			for (let el = walker.nextNode(); el; el = walker.nextNode()) {
 +				if (el instanceof HTMLFormElement) dirty.add(el);
-+				if (Reflect.apply(Element.prototype.matches, el, ["[form],label[for]"])) external = true;
++				if (Reflect.apply(Element.prototype.matches, el, ["[form],label[for],[id]"])) external = true;
 +				const root = getOpenShadowRoot(el);
 +				if (root && !observers.has(root)) {
 +					observeRoot(root);
@@ -64,7 +65,7 @@ diff --git a/dist/index.js b/dist/index.js
 +			if (target) mark(target);
 +			if (["form", "for", "id"].includes(record.attributeName)) external = true;
 +			for (const node of record.addedNodes) if (node.nodeType === 1) discover(node);
-+			for (const node of record.removedNodes) if (node.nodeType === 1 && (Reflect.apply(Element.prototype.matches, node, ["[form],label[for]"]) || Reflect.apply(Element.prototype.querySelector, node, ["[form],label[for]"]))) external = true;
++			for (const node of record.removedNodes) if (node.nodeType === 1 && (Reflect.apply(Element.prototype.matches, node, ["[form],label[for],[id]"]) || Reflect.apply(Element.prototype.querySelector, node, ["[form],label[for],[id]"]))) external = true;
 +		}
 +		for (const root of observers.keys()) if (root !== document && !root.host.isConnected) stopObservingRoot(root);
 +		for (const form of forms.keys()) if (external || !isFormConnected(form)) dirty.add(form);

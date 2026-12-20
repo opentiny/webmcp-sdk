@@ -65,6 +65,7 @@ export const inputSchema = z.object({
     .enum(['smart', 'endOnly', 'each'])
     .optional()
     .describe('批内等待策略，默认smart；endOnly仅批末等待，each每步完整等待'),
+  dispatchDeadlineMs: z.number().int().nonnegative().optional().describe('传输层请求截止时间（Unix 毫秒），过期不启动操作'),
   timeoutMs: z
     .number()
     .int()
