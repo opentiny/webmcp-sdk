@@ -81,6 +81,15 @@ describe('parseWxtRunArgs 解析 WXT 模式 run 的参数', () => {
     expect(parseWxtRunArgs(['--tab', '1024', 'page-agent-tool', json])).toEqual(expected)
   })
 
+  it('复现：--tab=<id> 写法被静默丢弃，命令落到默认 Tab；应与 --tab <id> 等价，且不受全局 --json 影响', () => {
+    expect(parseWxtRunArgs(['page-agent-tool', json, '--tab=1024', '--json'])).toEqual({
+      toolName: 'page-agent-tool',
+      argsJson: json,
+      tabId: 1024,
+    })
+    expect(() => parseWxtRunArgs(['page-agent-tool', json, '--tab='])).toThrow(/--tab/)
+  })
+
   it('不带 --tab 时 tabId 为空，交给扩展选择会话的目标 Tab', () => {
     expect(parseWxtRunArgs(['page-agent-tool', json])).toEqual({ toolName: 'page-agent-tool', argsJson: json })
   })
