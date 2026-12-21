@@ -4,7 +4,7 @@
 
 - 状态：已完成
 - 主责包：`packages/webmcp-cli`
-- 部分取代：扩展连接改为 Native Messaging 后，背压按本机组件 stdout 的 `writableLength` 计算，不再有「重连后按新 socket 同步」；见 `REQ-20261214-wxt-native-messaging`。
+- 部分取代：扩展连接改为 Native Messaging 后，背压按本机组件 stdout 的 `writableLength` 计算，不再有「重连后按新 socket 同步」；握手改用协议 `2.0.0` 的 `hello` / `hello_ok`，下文的 `BRIDGE_AUTH_OK`、协议 `1.3.0` 与 `terminal.multiSession` 已不再使用，扩展从 `hello_ok.capabilities.terminal.maxSessions` 得知并发上限。见 `REQ-20261214-wxt-native-messaging` §3、§4。
 - 关联前序 Spec：`REQ-20261110-host-terminal`（扩展取代其中单终端会话自动替换旧会话的限制）
 
 ## 背景

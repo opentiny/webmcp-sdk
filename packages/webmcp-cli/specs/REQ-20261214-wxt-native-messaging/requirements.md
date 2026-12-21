@@ -133,7 +133,7 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
 ### 9. 客户端
 
 - **连接前校验**（macOS、Linux）：运行目录属主是当前用户、是目录、权限不宽于 0700；socket 在运行目录内、属主是当前用户、是 socket、权限不宽于 0600。否则拒绝连接。
-- **发现与选择**：只认 PID 存活、socket 可连通且已写元数据的 host，按 `instanceId` 去重（保留最新启动的）。目标来自 `--browser <值>` 或环境变量 `WEBMCP_BROWSER`，按 `instanceId`（完整或前缀）或浏览器品牌名（不区分大小写的子串，忽略 `Chromium` 与 GREASE 品牌）匹配：
+- **发现与选择**：只认 PID 存活、socket 可连通且已写元数据的 host，按 `instanceId` 去重（保留最新启动的）。目标来自 `--browser <值>` 或环境变量 `WEBMCP_BROWSER`，按 `instanceId`（完整值，或至少 4 个字符的前缀）或浏览器品牌名（不区分大小写的子串；品牌取去掉 GREASE 品牌与 `Chromium` 后的第一个，只剩 `Chromium` 时用 `Chromium`）匹配。前缀至少 4 个字符，避免 `ed` 这类短串同时命中 `instanceId` 前缀与品牌名：
   - 没有任何 host：`-32063`。
   - 没有可连通的 host，且至少一个 socket 的连接返回 `EPERM` 或 `EACCES`（Agent 沙箱拦截 Unix socket 时的表现）：`-32066`，错误信息写明运行目录，以及 Claude Code（`sandbox.network.allowUnixSockets`）与 Codex（`sandbox_workspace_write.network_access`）的放行设置。
   - 指定了目标：唯一匹配则使用；没有匹配报 `-32065`，多个匹配报 `-32064`，不改选。

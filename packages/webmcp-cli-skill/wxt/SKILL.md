@@ -80,7 +80,7 @@ webmcp-cli --mode wxt agent run --tab 1024 "审批当前页面的加班申请，
 
 外部 Agent 只能看到和操作自己用 `tabs open` 打开的 Tab，看不到用户自己打开的 Tab。`tabs open` 返回 `tabId`，之后的 `state`、`run` 一律带上 `--tab <tabId>`。同一个 Agent 会话里的子代理共用这些 Tab，不带 `--tab` 时请求会落到本会话最近打开或切换到的 Tab，并行操作时容易打到别的子代理的页面。
 
-不同 Agent 会话互相看不到对方的 Tab。CLI 自动读取 Claude Code、Codex 等客户端提供的会话 ID；需要手动区分时用 `--session <标识>` 或环境变量 `WEBMCP_SESSION`，当前会话可用 `doctor` 查看。
+扩展支持会话隔离时，不同 Agent 会话互相看不到对方的 Tab；扩展不支持时，自动取得的会话提示一次后与其他会话共用 Tab，显式指定的会话报 `-32067`。CLI 自动读取 Claude Code、Codex 等客户端提供的会话 ID；需要手动区分时用 `--session <标识>` 或环境变量 `WEBMCP_SESSION`，当前会话可用 `doctor` 查看。
 
 ```bash
 # 打开页面，返回 tabId
@@ -149,7 +149,7 @@ webmcp-cli --mode wxt run page-agent-tool '{"action": "fill", "index": 15, "text
 webmcp-cli --mode wxt run page-agent-tool '{"action": "select", "index": 8, "text": "研发部"}'
 
 # 滚动
-webmcp-cli --mode wxt run page-agent-tool '{"action": "scroll", "direction": "down", "amount": 400}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "scroll", "down": true, "pixels": 400}'
 
 # 在指定标签页上操作：--tab 写在 JSON 之后
 webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}' --tab 1024
