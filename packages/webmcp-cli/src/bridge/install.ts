@@ -2,6 +2,7 @@
  * install / doctor：把 host 安装到 ~/.robot-wxt/host/<版本>/，写包装脚本与 Native Messaging 清单。
  */
 
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -39,6 +40,12 @@ export interface RestartResult {
   detail?: string
 }
 
+/** 包装脚本变化时通知全部 host；否则只通知版本与包装脚本所指版本不同的 host */
+export interface RestartTarget {
+  version: string
+  wrapperChanged: boolean
+}
+
 export interface InstallOptions {
   extensionIds: string[]
   userDataDir?: string
@@ -47,12 +54,14 @@ export interface InstallOptions {
   refreshEnvOnly?: boolean
   /** 以下供测试注入 */
   installPackage?: (spec: string, prefix: string) => Promise<void>
-  restartHosts?: () => Promise<RestartResult[]>
+  restartHosts?: (target: RestartTarget) => Promise<RestartResult[]>
   env?: NodeJS.ProcessEnv
 }
 
 export interface InstallReport {
   version: string
+  /** --refresh-env：只保存了环境快照 */
+  envOnly?: boolean
   /** 已安装更高版本且未加 --force 时为 true，此时只合并清单 */
   keptNewerVersion?: string
   wrapperChanged: boolean
@@ -61,21 +70,43 @@ export interface InstallReport {
   envSnapshot: string
 }
 
+/** 数字串按数值比较，不经 Number，避免超过安全整数时失真 */
+function compareNumeric(a: string, b: string): number {
+  if (a.length !== b.length) return a.length - b.length
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+/** SemVer 2.0.0 §11 的优先级：预发布标识逐段比较，数字段按数值且低于字母数字段，构建元数据不参与 */
 export function compareVersions(a: string, b: string): number {
   const parse = (v: string) => {
-    const [core, pre] = v.split('-', 2)
-    return { parts: core.split('.').map((n) => parseInt(n, 10) || 0), pre }
+    const withoutBuild = v.split('+', 1)[0]
+    const dash = withoutBuild.indexOf('-')
+    const core = dash === -1 ? withoutBuild : withoutBuild.slice(0, dash)
+    const pre = dash === -1 ? [] : withoutBuild.slice(dash + 1).split('.')
+    return { parts: core.split('.').map((n) => n.replace(/^0+(?=\d)/, '')), pre }
   }
   const left = parse(a)
   const right = parse(b)
   for (let i = 0; i < 3; i++) {
-    const diff = (left.parts[i] ?? 0) - (right.parts[i] ?? 0)
+    const diff = compareNumeric(left.parts[i] ?? '0', right.parts[i] ?? '0')
     if (diff !== 0) return diff
   }
-  if (left.pre === right.pre) return 0
-  if (!left.pre) return 1
-  if (!right.pre) return -1
-  return left.pre < right.pre ? -1 : 1
+  if (left.pre.length === 0 || right.pre.length === 0) return right.pre.length - left.pre.length
+  for (let i = 0; i < Math.min(left.pre.length, right.pre.length); i++) {
+    const x = left.pre[i]
+    const y = right.pre[i]
+    const xNumeric = /^\d+$/.test(x)
+    const yNumeric = /^\d+$/.test(y)
+    if (xNumeric && yNumeric) {
+      const diff = compareNumeric(x, y)
+      if (diff !== 0) return diff
+    } else if (xNumeric !== yNumeric) {
+      return xNumeric ? -1 : 1
+    } else if (x !== y) {
+      return x < y ? -1 : 1
+    }
+  }
+  return left.pre.length - right.pre.length
 }
 
 function wrapperPath(): string {
@@ -185,10 +216,17 @@ async function npmInstall(spec: string, prefix: string): Promise<void> {
   )
 }
 
-/** 通知运行中的 host 重启，让浏览器重新拉起新版本 */
-export async function restartRunningHosts(): Promise<RestartResult[]> {
+/** 通知运行中的 host 重启，让浏览器重新拉起包装脚本所指的版本 */
+export async function restartRunningHosts(target: RestartTarget): Promise<RestartResult[]> {
   const results: RestartResult[] = []
-  for (const candidate of await discoverHosts()) {
+  let candidates
+  try {
+    candidates = await discoverHosts()
+  } catch (err) {
+    return [{ host: '运行中的本机组件', outcome: 'failed', detail: err instanceof Error ? err.message : String(err) }]
+  }
+  for (const candidate of candidates) {
+    if (!target.wrapperChanged && candidate.metadata.hostVersion === target.version) continue
     const host = describeCandidate(candidate)
     let connection: HostConnection | null = null
     try {
@@ -226,7 +264,7 @@ export async function runInstall(options: InstallOptions): Promise<InstallReport
     restarts: [],
     envSnapshot: snapshotFile
   }
-  if (options.refreshEnvOnly) return report
+  if (options.refreshEnvOnly) return { ...report, envOnly: true }
 
   if (options.extensionIds.length === 0) throw new Error('请用 --extension-id 指定扩展 ID')
   for (const id of options.extensionIds) {
@@ -264,14 +302,16 @@ export async function runInstall(options: InstallOptions): Promise<InstallReport
     report.manifests.push(file)
   }
 
-  if (report.wrapperChanged) {
-    report.restarts = await (options.restartHosts ?? restartRunningHosts)()
-  }
+  report.restarts = await (options.restartHosts ?? restartRunningHosts)({
+    version: report.keptNewerVersion ?? version,
+    wrapperChanged: report.wrapperChanged
+  })
   return report
 }
 
 export function formatInstallReport(report: InstallReport): string {
   const lines: string[] = []
+  if (report.envOnly) return `已保存终端环境：${report.envSnapshot}`
   if (report.keptNewerVersion) {
     lines.push(
       `已安装更高版本 ${report.keptNewerVersion}，未改动（当前 CLI ${report.version}）。如需降级，加 --force。`
@@ -288,6 +328,15 @@ export function formatInstallReport(report: InstallReport): string {
   }
   if (report.manifests.length > 0) lines.push('浏览器扩展会在 30 秒内自动重新检测；也可以在扩展面板点击「重新检测」。')
   return lines.join('\n')
+}
+
+/** 进程的命令行；取不到时返回空串 */
+function processCommand(pid: number): string {
+  try {
+    return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).trim()
+  } catch {
+    return ''
+  }
 }
 
 /** doctor：只读检查，不结束旧守护进程 */
@@ -342,7 +391,12 @@ export async function runDoctor(options: { userDataDir?: string; session?: Resol
   const legacyPidFile = path.join(robotWxtHome(), 'daemon.pid')
   const legacyPid = parseInt(fs.existsSync(legacyPidFile) ? fs.readFileSync(legacyPidFile, 'utf8').trim() : '', 10)
   if (isProcessAlive(legacyPid)) {
-    lines.push(`旧版 WebSocket 守护进程仍在运行（PID ${legacyPid}），已不再使用，可执行 kill ${legacyPid} 停止`)
+    // PID 文件可能在重启后残留，PID 已被其他进程复用：按命令行确认是旧守护进程才建议结束
+    if (/--mode wxt (daemon|server)\b/.test(processCommand(legacyPid))) {
+      lines.push(`旧版 WebSocket 守护进程仍在运行（PID ${legacyPid}），已不再使用，可执行 kill ${legacyPid} 停止`)
+    } else {
+      lines.push(`旧版守护进程的 PID 文件已过期（PID ${legacyPid} 不是守护进程），可删除 ${legacyPidFile}`)
+    }
   }
   return lines.join('\n')
 }

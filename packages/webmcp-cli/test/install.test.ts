@@ -3,7 +3,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import packageJson from '../package.json'
-import { runInstall, type InstallOptions } from '../src/bridge/install.js'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { compareVersions, formatInstallReport, runDoctor, runInstall, type InstallOptions } from '../src/bridge/install.js'
+import { startReadyHost, stopAllHosts } from './helpers/native-host-harness.js'
 
 const EXT_A = 'a'.repeat(32)
 const EXT_B = 'b'.repeat(32)
@@ -34,6 +36,14 @@ function install(overrides: Partial<InstallOptions> = {}) {
 const manifestPath = () => path.join(userDataDir, 'NativeMessagingHosts', 'com.opentiny.robot_wxt.json')
 const readManifest = () => JSON.parse(fs.readFileSync(manifestPath(), 'utf8'))
 const wrapperFile = () => path.join(home, 'host', 'native-host')
+const runDir = () => path.join(home, 'run')
+
+function stateAfter(exited: Promise<number>, ms: number): Promise<'exited' | 'running'> {
+  return Promise.race([
+    exited.then(() => 'exited' as const),
+    new Promise<'running'>((resolve) => setTimeout(() => resolve('running'), ms))
+  ])
+}
 
 beforeEach(() => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'wmi-'))
@@ -44,6 +54,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  stopAllHosts()
   vi.unstubAllEnvs()
 })
 
@@ -87,14 +98,45 @@ describe('install 安装本机组件', () => {
     expect(fs.readFileSync(wrapperFile(), 'utf8')).toContain('native-host')
   })
 
-  it('包装脚本变化时通知运行中的 host 重启，未变化时不通知', async () => {
-    const restartHosts = vi.fn(async () => [])
-    await install({ restartHosts })
-    expect(restartHosts).toHaveBeenCalledTimes(1)
+  it('包装脚本变化时通知运行中的 host 重启，即使版本相同', async () => {
+    const host = await startReadyHost(runDir(), { hostVersion: packageJson.version })
 
-    await install({ restartHosts })
-    expect(restartHosts).toHaveBeenCalledTimes(1)
+    const report = await install({ restartHosts: undefined })
+
+    expect(report.restarts).toMatchObject([{ outcome: 'restarted' }])
+    await expect(host.exited).resolves.toBe(0)
+  })
+
+  it('包装脚本未变且 host 已是安装的版本时不通知', async () => {
+    await install()
+    const host = await startReadyHost(runDir(), { hostVersion: packageJson.version })
+
+    const report = await install({ restartHosts: undefined })
+
+    expect(report.restarts).toEqual([])
+    expect(await stateAfter(host.exited, 100)).toBe('running')
     expect(installed).toHaveLength(1)
+  })
+
+  it('复现：上次 install 写完包装脚本后中断，重跑时包装脚本未变，仍在运行旧版本的 host 没有收到重启通知', async () => {
+    await install()
+    const host = await startReadyHost(runDir(), { hostVersion: '0.0.1' })
+
+    const report = await install({ restartHosts: undefined })
+
+    expect(report.restarts).toMatchObject([{ outcome: 'restarted' }])
+    await expect(host.exited).resolves.toBe(0)
+  })
+
+  it('复现：发现运行中的 host 出错时整个 install 报失败；应保留已完成的安装，把错误记为一次通知失败', async () => {
+    fs.mkdirSync(runDir(), { recursive: true, mode: 0o755 })
+    fs.chmodSync(runDir(), 0o755)
+
+    const report = await install({ restartHosts: undefined })
+
+    expect(readManifest().path).toBe(wrapperFile())
+    expect(report.restarts).toMatchObject([{ outcome: 'failed', detail: expect.stringContaining('权限') }])
+    expect(formatInstallReport(report)).toContain('重启失败')
   })
 
   it('保存终端环境：只保留 PATH、LANG、LC_*，PATH 去掉 npx 临时目录与 node_modules/.bin', async () => {
@@ -118,8 +160,72 @@ describe('install 安装本机组件', () => {
     expect(fs.existsSync(manifestPath())).toBe(false)
   })
 
+  it('复现：未安装的机器上执行 --refresh-env 也输出「本机组件已安装」；应只报告环境快照', async () => {
+    const output = formatInstallReport(await install({ refreshEnvOnly: true, extensionIds: [] }))
+
+    expect(output).not.toContain('已安装')
+    expect(output).toContain(path.join(home, 'host', 'env.json'))
+  })
+
   it('拒绝格式不正确的扩展 ID', async () => {
     await expect(install({ extensionIds: ['not-an-id'] })).rejects.toThrow(/扩展 ID 格式不正确/)
     expect(fs.existsSync(manifestPath())).toBe(false)
+  })
+})
+
+describe('compareVersions 按 SemVer 判断新旧', () => {
+  it('复现：已装 0.2.0-alpha.2 时安装 alpha.10 被当成降级；预发布标识应逐段比较，数字段按数值', () => {
+    // SemVer 2.0.0 §11 给出的优先级示例，从低到高
+    const ordered = [
+      '1.0.0-alpha',
+      '1.0.0-alpha.1',
+      '1.0.0-alpha.beta',
+      '1.0.0-beta',
+      '1.0.0-beta.2',
+      '1.0.0-beta.11',
+      '1.0.0-rc.1',
+      '1.0.0'
+    ]
+    for (let i = 0; i < ordered.length - 1; i++) {
+      expect(compareVersions(ordered[i], ordered[i + 1]), `${ordered[i]} < ${ordered[i + 1]}`).toBeLessThan(0)
+      expect(compareVersions(ordered[i + 1], ordered[i]), `${ordered[i + 1]} > ${ordered[i]}`).toBeGreaterThan(0)
+    }
+    expect(compareVersions('0.2.0-alpha.10', '0.2.0-alpha.2')).toBeGreaterThan(0)
+    expect(compareVersions('1.0.0-alpha-beta.1', '1.0.0-alpha-beta.1')).toBe(0)
+    expect(compareVersions('1.0.0+build.5', '1.0.0+build.9')).toBe(0)
+  })
+})
+
+describe('doctor 检查旧守护进程', () => {
+  const children: ChildProcess[] = []
+  afterEach(() => {
+    for (const child of children.splice(0)) child.kill('SIGKILL')
+  })
+
+  function startProcess(args: string[]): number {
+    const child = spawn(args[0], args.slice(1), { stdio: 'ignore' })
+    children.push(child)
+    return child.pid!
+  }
+
+  function writeLegacyPid(pid: number) {
+    fs.mkdirSync(home, { recursive: true })
+    fs.writeFileSync(path.join(home, 'daemon.pid'), String(pid))
+  }
+
+  it('PID 文件指向旧守护进程时提示可以 kill', async () => {
+    const pid = startProcess([process.execPath, '-e', 'setTimeout(() => {}, 30000)', 'bin.js', '--mode', 'wxt', 'daemon'])
+    writeLegacyPid(pid)
+
+    expect(await runDoctor()).toContain(`kill ${pid}`)
+  })
+
+  it('复现：重启电脑后 PID 文件残留、该 PID 被无关进程占用时，doctor 仍建议 kill；应说明 PID 文件已过期', async () => {
+    const pid = startProcess(['sleep', '30'])
+    writeLegacyPid(pid)
+
+    const output = await runDoctor()
+    expect(output).not.toContain(`kill ${pid}`)
+    expect(output).toContain('已过期')
   })
 })

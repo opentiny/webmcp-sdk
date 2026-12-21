@@ -150,14 +150,14 @@ webmcp-cli --mode wxt install --refresh-env
 - 把当前版本装到 `~/.robot-wxt/host/<版本>/`（`npm install --prefix`，默认包规格为 `@opentiny/webmcp-cli@<当前版本>`；`--package` 供本地验证指定 tarball）。不指向 npx 缓存。
 - 写包装脚本 `~/.robot-wxt/host/native-host`：以安装时的 node 绝对路径执行该版本的 `dist/bin.js --mode wxt native-host`。
 - 把清单 `com.opentiny.robot_wxt.json` 写入 Chrome、Chromium、Edge 的用户级 `NativeMessagingHosts` 目录（只写浏览器数据目录已存在的；都不存在时写 Chrome 的）。`--user-data-dir` 时只写 `<目录>/NativeMessagingHosts/`。`allowed_origins` 与已有清单合并。
-- 已安装版本高于当前版本时不改包装脚本，只合并清单；`--force` 才降级。
-- 包装脚本内容变化后，向运行中的每个 host 发 `host/restart`；返回 `-32062` 的 host 在下次重连时使用新版本。
-- 保存当前终端的 `PATH`、`LANG`、`LC_*` 到 `~/.robot-wxt/host/env.json`，`PATH` 去掉含 `/_npx/` 或 `node_modules/.bin` 的项。`--refresh-env` 只做这一步。
+- 已安装版本高于当前版本时不改包装脚本，只合并清单；`--force` 才降级。版本按 SemVer 2.0.0 的优先级比较（预发布标识逐段比较，数字段按数值）。
+- 包装脚本内容变化时，向运行中的每个 host 发 `host/restart`；未变化时，只向版本与包装脚本所指版本不同的 host 发送（上次安装中断后重跑时补发）。返回 `-32062` 的 host 在下次重连时使用新版本。发现 host 出错不影响安装结果，在输出中记为一次通知失败。
+- 保存当前终端的 `PATH`、`LANG`、`LC_*` 到 `~/.robot-wxt/host/env.json`，`PATH` 去掉含 `/_npx/` 或 `node_modules/.bin` 的项。`--refresh-env` 只做这一步，输出也只报告环境快照。
 - 环境变量 `ROBOT_WXT_HOME` 可替换 `~/.robot-wxt`，`install` 把它写进包装脚本，供隔离验证。
 
 ### 11. `doctor`
 
-输出：安装的版本与包装脚本指向的 node、入口是否存在；各清单的位置、`path` 与 `allowed_origins`；环境快照的保存时间；运行中的 host 及扩展信息；当前会话及其取值来源（§13）；旧守护进程（`~/.robot-wxt/daemon.pid`）是否仍在运行。不结束旧守护进程。
+输出：安装的版本与包装脚本指向的 node、入口是否存在；各清单的位置、`path` 与 `allowed_origins`；环境快照的保存时间；运行中的 host 及扩展信息；当前会话及其取值来源（§13）；旧守护进程（`~/.robot-wxt/daemon.pid`）是否仍在运行：按进程命令行确认是旧守护进程才提示可以结束；该 PID 已被其他进程复用时说明 PID 文件已过期。不结束任何进程。
 
 ### 12. 删除
 
@@ -187,7 +187,7 @@ webmcp-cli --mode wxt install --refresh-env
 10. 当有多个 host 且未指定目标时，客户端应该报 `-32064` 并列出候选；指定的目标不存在时报 `-32065`，不改选。
 11. 当客户端等待响应期间 host 退出时，请求应该以 `-32061` 结束且不自动重试。
 12. 当浏览器在 MCP server 之后启动时，MCP 初始化应该成功，首次工具调用报 `-32063`，host 出现后的调用成功；固定实例消失后报 `-32065`。
-13. `install` 应该合并已有清单的 `allowed_origins`、不隐式降级，保存的 `PATH` 不含 `/_npx/` 与 `node_modules/.bin` 项。
+13. `install` 应该合并已有清单的 `allowed_origins`、不隐式降级（`0.2.0-alpha.10` 高于 `0.2.0-alpha.2`），保存的 `PATH` 不含 `/_npx/` 与 `node_modules/.bin` 项；包装脚本未变时仍通知运行旧版本的 host 重启。
 14. 当 host 在运行而 socket 拒绝当前进程连接时，客户端应该报 `-32066`（不是 `-32063`），错误信息包含运行目录。
 15. 客户端应该依次取 `--session`、`WEBMCP_SESSION`、`CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`DSH_SESSION_ID`，自动取得的值加客户端前缀；都没有时 CLI 不带会话，MCP server 每个进程生成不同的随机会话；显式值不合法时报 `-32602`。
 16. 当扩展在 `hello` 中声明 `capabilities.session: true` 时，host 转给扩展的请求应该带 `client`，其中 `name`、`session` 取自客户端 `hello`。
