@@ -11,6 +11,7 @@ import {
   parseWxtRunArgs,
   prepareRunArgsJson,
   quoteUnquotedStringValues,
+  takeOption,
 } from '../src/parse-run-args'
 import { expandFileRefs } from '../src/expand-file-refs'
 
@@ -97,5 +98,37 @@ describe('parseWxtRunArgs 解析 WXT 模式 run 的参数', () => {
   it('--tab 缺少值或不是数字时报错，不调用工具', () => {
     expect(() => parseWxtRunArgs(['page-agent-tool', json, '--tab'])).toThrow(/--tab/)
     expect(() => parseWxtRunArgs(['page-agent-tool', json, '--tab', 'abc'])).toThrow(/--tab/)
+  })
+
+  it('复现：沿用 CDP 模式的 -t 或写错成 --tabs 时选项被忽略，Tab 号被当成参数，动作落到默认 Tab；应报未知选项', () => {
+    expect(() => parseWxtRunArgs(['page-agent-tool', '-t', '5', json])).toThrow(/未知选项 -t/)
+    expect(() => parseWxtRunArgs(['page-agent-tool', '--tabs', '5', json])).toThrow(/未知选项 --tabs/)
+    expect(() => parseWxtRunArgs(['page-agent-tool', '-f', 'args.json'])).toThrow(/未知选项 -f/)
+  })
+
+  it('复现：JSON 未加引号被 shell 拆开时只取第一段；应报多余的参数。参数必须是 JSON 对象', () => {
+    expect(() => parseWxtRunArgs(['page-agent-tool', '{"action":', '"click"}'])).toThrow(/多余的参数/)
+    expect(() => parseWxtRunArgs(['page-agent-tool', '5'])).toThrow(/JSON 对象/)
+    expect(() => parseWxtRunArgs(['page-agent-tool', '[1]'])).toThrow(/JSON 对象/)
+    expect(() => parseWxtRunArgs(['page-agent-tool', '{bad'])).toThrow(/JSON/)
+  })
+})
+
+describe('takeOption 取出 --name <值> 形式的选项', () => {
+  it('支持 --name <值> 与 --name=<值>，其余参数原样保留；以单个 - 开头的值照常取用', () => {
+    expect(takeOption(['state', '--session', 'task-a', '--tab', '1'], '--session')).toEqual({
+      values: ['task-a'],
+      rest: ['state', '--tab', '1']
+    })
+    expect(takeOption(['--session=task-a', 'state'], '--session')).toEqual({ values: ['task-a'], rest: ['state'] })
+    expect(takeOption(['--session', '-a', 'state'], '--session').values).toEqual(['-a'])
+  })
+
+  it('复现：--session 写在命令末尾没有值时被静默忽略，命令落到共享会话；应报缺少值', () => {
+    expect(() => takeOption(['state', '--session'], '--session')).toThrow(/--session 需要一个值/)
+  })
+
+  it('复现：--extension-id --force 把下一个选项当成值；后面紧跟 -- 开头的参数时应报缺少值', () => {
+    expect(() => takeOption(['--extension-id', '--force'], '--extension-id')).toThrow(/--extension-id 需要一个值/)
   })
 })

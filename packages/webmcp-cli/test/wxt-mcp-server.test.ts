@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -6,9 +6,16 @@ import { registerWxtMcpServer } from '../src/mcp/server.js'
 import { autoRespond, makeRunDir, startReadyHost, stopAllHosts } from './helpers/native-host-harness.js'
 
 const cleanups: Array<() => void | Promise<void>> = []
+// 开发者本机设置的会话变量会让 MCP server 带上显式会话，测试用的 host 不声明会话能力时请求被拒
+beforeEach(() => {
+  for (const name of ['WEBMCP_SESSION', 'CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID', 'DSH_SESSION_ID']) {
+    vi.stubEnv(name, undefined)
+  }
+})
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!()
   stopAllHosts()
+  vi.unstubAllEnvs()
 })
 
 async function startMcp(runDir: string) {

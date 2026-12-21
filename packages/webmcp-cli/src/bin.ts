@@ -7,7 +7,7 @@ import pc from 'picocolors'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { getFileBaseDir } from './expand-file-refs'
-import { parseWxtRunArgs, prepareRunArgsJson } from './parse-run-args'
+import { parseWxtRunArgs, prepareRunArgsJson, takeOption } from './parse-run-args'
 import { stateCommand } from './commands/state'
 import { runCommand } from './commands/run'
 import { setClipboard } from './commands/clipboard'
@@ -418,18 +418,6 @@ if (CLI_MODE === 'wxt') {
 } else {
   // CDP 模式（默认）：走 Commander 原有逻辑，完全向后兼容
   program.parse(FILTERED_ARGV)
-}
-
-/** 取出 `--name <值>` 形式的选项，返回值与剩余参数 */
-function takeOption(args: string[], name: string): { values: string[]; rest: string[] } {
-  const values: string[] = []
-  const rest: string[] = []
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === name && args[i + 1] !== undefined) values.push(args[++i])
-    else if (args[i].startsWith(`${name}=`)) values.push(args[i].slice(name.length + 1))
-    else rest.push(args[i])
-  }
-  return { values, rest }
 }
 
 async function handleWxtMode(argv: string[]): Promise<void> {

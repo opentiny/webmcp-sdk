@@ -193,7 +193,10 @@ export function prepareRunArgsJson(args: string[], fileContent: string | undefin
   return parseArgsJson(expanded)
 }
 
-/** 拆分 WXT 模式 `run` 的参数：`--tab <id>` / `--tab=<id>` 可出现在任意位置，其余按位置取工具名与 JSON */
+/**
+ * 拆分 WXT 模式 `run` 的参数：`--tab <id>` / `--tab=<id>` 可出现在任意位置，其余按位置取工具名与 JSON 对象。
+ * 其他选项与多余的位置参数报错，避免写错的选项被忽略后动作落到默认 Tab。
+ */
 export function parseWxtRunArgs(args: string[]): { toolName?: string; argsJson?: string; tabId?: number } {
   const positional: string[] = []
   let tabId: number | undefined
@@ -203,10 +206,50 @@ export function parseWxtRunArgs(args: string[]): { toolName?: string; argsJson?:
       const value = arg === '--tab' ? args[++i] : arg.slice('--tab='.length)
       if (!value || !/^\d+$/.test(value)) throw new Error('--tab 需要数字 Tab ID，例如 --tab 1024')
       tabId = Number(value)
-    } else if (!arg.startsWith('-')) {
+    } else if (arg === '--json') {
+      // 全局输出选项，run 的结果本来就是 JSON
+    } else if (arg.startsWith('-')) {
+      throw new Error(`未知选项 ${arg}：WXT 模式的 run 只支持 --tab <id>，参数写成内联 JSON`)
+    } else {
       positional.push(arg)
     }
   }
-  const [toolName, argsJson] = positional
+  const [toolName, argsJson, ...extra] = positional
+  if (extra.length > 0) {
+    throw new Error(`多余的参数 ${extra.join(' ')}：JSON 参数需要用引号包成一个参数`)
+  }
+  if (argsJson !== undefined) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(argsJson)
+    } catch (err) {
+      throw new Error(`参数不是有效的 JSON：${err instanceof Error ? err.message : String(err)}`)
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('参数必须是 JSON 对象，例如 \'{"action": "click", "index": 3}\'')
+    }
+  }
   return { toolName, argsJson, ...(tabId === undefined ? {} : { tabId }) }
+}
+
+/**
+ * 取出 `--name <值>` / `--name=<值>` 形式的选项，返回值与剩余参数。
+ * 缺值或后面紧跟 `--` 开头的参数时报错；以 `--` 开头的值要写成 `--name=<值>`。
+ */
+export function takeOption(args: string[], name: string): { values: string[]; rest: string[] } {
+  const values: string[] = []
+  const rest: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === name) {
+      const value = args[i + 1]
+      if (value === undefined || value.startsWith('--')) throw new Error(`${name} 需要一个值`)
+      values.push(value)
+      i++
+    } else if (args[i].startsWith(`${name}=`)) {
+      values.push(args[i].slice(name.length + 1))
+    } else {
+      rest.push(args[i])
+    }
+  }
+  return { values, rest }
 }

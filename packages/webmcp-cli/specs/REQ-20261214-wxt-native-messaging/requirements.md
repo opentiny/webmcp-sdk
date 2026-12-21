@@ -138,6 +138,7 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
   - 指定了目标：唯一匹配则使用；没有匹配报 `-32065`，多个匹配报 `-32064`，不改选。
   - 未指定、只有一个 host：使用它；有多个：报 `-32064`，错误信息列出各候选的品牌与 `instanceId`。
 - **断线**：连接断开时所有等待中的请求以 `-32061` 结束，客户端不自动重试。
+- **命令行参数**：`--browser`、`--session`、`--extension-id`、`--user-data-dir`、`--package` 缺值，或后面紧跟以 `--` 开头的参数时报错（以 `--` 开头的值写成 `--name=<值>`）。`run` 只接受 `--tab <id>` / `--tab=<id>` 与全局的 `--json`，其他选项、多余的位置参数、无效 JSON 与非对象 JSON 都报错，不调用工具。
 - **MCP server**：启动时不连接 host，直接完成初始化与工具注册。第一次工具调用时发现并固定实例（按 `instanceId`），之后实例消失报 `-32065`，不改选；固定之前找不到 host 报 `-32063`，下次调用重新发现。客户端名称取 MCP 客户端在 `initialize` 中声明的名称。
 
 ### 10. 安装
@@ -168,7 +169,7 @@ webmcp-cli --mode wxt install --refresh-env
 扩展按会话隔离外部 Agent 打开的 Tab、目标 Tab 与护栏授权，扩展侧契约见 TinyRobot 扩展的外部会话范围 Spec。本节规定客户端与 host 的部分。
 
 - **取值顺序**：`--session <标识>`、环境变量 `WEBMCP_SESSION`（显式）；`CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`DSH_SESSION_ID`（Agent 客户端注入，自动），自动取得的值加前缀 `codex:`、`claude-code:`、`dsh:`；MCP server 都没取到时每个进程生成 `mcp:<UUID>`；CLI 都没取到时不带会话，归入扩展的共享会话。
-- **格式**：1–128 个字符，只含字母、数字与 `.` `_` `:` `-`。显式值不合法时报 `-32602`；自动取得的值不合法时跳过，取下一个来源。host 收到不合法的 `session` 时按未带处理。
+- **格式**：1–128 个字符，只含字母、数字与 `.` `_` `:` `-`。显式值不合法时报 `-32602`（`--session` 给出空值也算不合法，`WEBMCP_SESSION` 为空视为未设置）；自动取得的值不合法时跳过，取下一个来源。host 收到不合法的 `session` 时按未带处理。
 - **host**：记录扩展 `hello` 的 `capabilities.session`，写入发给客户端的 `hello_ok.capabilities.session`；转给扩展的每个页面请求写入 `client: { id, name, session? }`，`id` 为 host 分配的客户端编号，`name`、`session` 取自客户端 `hello`，覆盖请求中的同名字段。
 - **能力缺失**：客户端带了会话而 `hello_ok.capabilities.session` 不为 `true` 时，显式会话报 `-32067`、断开且不发请求；自动取得的会话在 stderr 提示一次，照常发送请求（扩展按共享会话处理）。
 - 嵌套启动时子进程会继承外层客户端的会话变量，按上述顺序取值可能取到外层的标识；会话隔离只防误操作，接受这一偏差，由 `doctor` 显示取值来源。

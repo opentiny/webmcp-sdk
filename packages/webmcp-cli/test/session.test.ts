@@ -34,6 +34,14 @@ describe('resolveSession 取会话标识', () => {
     })
   })
 
+  it('复现：--session "$VAR" 在 VAR 为空时被当成未指定，改用自动会话；显式给出的空值应报 -32602。WEBMCP_SESSION 为空视为未设置', () => {
+    expect(() => resolveSession({ flag: '', env: agentEnv })).toThrow(/-32602/)
+    expect(resolveSession({ env: { WEBMCP_SESSION: '', ...agentEnv } })).toMatchObject({
+      session: 'codex:thread-1',
+      explicit: false
+    })
+  })
+
   it('没有显式值时依次取 Codex、Claude Code、dsh 注入的会话变量，并加客户端前缀', () => {
     expect(resolveSession({ env: agentEnv })).toEqual({ session: 'codex:thread-1', source: 'CODEX_THREAD_ID', explicit: false })
     expect(resolveSession({ env: { CLAUDE_CODE_SESSION_ID: 'cc-1', DSH_SESSION_ID: 'dsh-1' } })).toEqual({

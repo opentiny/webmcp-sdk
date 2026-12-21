@@ -33,7 +33,8 @@ export function resolveSession(
     ['WEBMCP_SESSION', env.WEBMCP_SESSION]
   ]
   for (const [source, value] of explicitValues) {
-    if (!value) continue
+    // 环境变量为空视为未设置；--session 给出空值按不合法处理
+    if (value === undefined || (value === '' && source !== '--session')) continue
     if (!SESSION_PATTERN.test(value)) {
       throw new BridgeError(
         BRIDGE_ERROR_CODE.INVALID_PARAMS,
