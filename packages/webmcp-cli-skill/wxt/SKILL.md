@@ -152,8 +152,9 @@ webmcp-cli --mode wxt run page-agent-tool '{"action": "fill", "index": 15, "text
 # 下拉选择：text 填选项的显示文字
 webmcp-cli --mode wxt run page-agent-tool '{"action": "select", "index": 8, "text": "研发部"}'
 
-# 滚动
-webmcp-cli --mode wxt run page-agent-tool '{"action": "scroll", "direction": "down", "amount": 400}'
+# 页面滚动：down 为 true 向下、false 向上；numPages 为页数（0.5 = 半页，1.0 = 一页）
+# 按像素滚动时把 numPages 换成 pixels，down 或 right 仍要提供
+webmcp-cli --mode wxt run page-agent-tool '{"action": "scroll", "down": true, "numPages": 0.5}'
 
 # 在指定标签页上操作：--tab 写在 JSON 之后
 webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}' --tab 1024
