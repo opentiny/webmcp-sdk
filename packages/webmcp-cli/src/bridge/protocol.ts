@@ -18,7 +18,7 @@ export const INBOUND_FRAME_LIMIT = 64 * 1024 * 1024
 
 /** JSON-RPC 业务错误码定义 */
 export const BRIDGE_ERROR_CODE = {
-  /** 请求执行超时 */
+  /** 等待响应超时：客户端自己的超时，或 host 的路由保留时间到期 */
   REQUEST_TIMEOUT: -32000,
   /** 命令执行超时 */
   EXECUTION_TIMEOUT: -32001,
@@ -38,7 +38,7 @@ export const BRIDGE_ERROR_CODE = {
   REQUEST_TOO_LARGE: -32060,
   /** 等待响应时与 host 的连接断开，操作是否已执行未知 */
   CONNECTION_LOST: -32061,
-  /** 有活跃终端或运行中的 bash，拒绝 host/restart */
+  /** 有活跃终端、运行中的 bash 或等待扩展响应的页面请求，拒绝 host/restart */
   HOST_BUSY: -32062,
   /** 没有可用的 host */
   BROWSER_NOT_CONNECTED: -32063,

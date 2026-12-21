@@ -4,7 +4,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { HostConnection, discoverHosts, type HostCandidate } from '../src/bridge/host-client.js'
 import { FrameDecoder, encodeFrame } from '../src/bridge/frame.js'
-import { HOST_TO_EXTENSION_FRAME_LIMIT } from '../src/bridge/protocol.js'
+import { HOST_TO_EXTENSION_FRAME_LIMIT, PROTOCOL_VERSION } from '../src/bridge/protocol.js'
 import type { ExecBashParams, ExecBashResult } from '../src/bridge/bash-executor.js'
 import type { HostPty } from '../src/bridge/pty-backend.js'
 import { makeRunDir, startHost, startReadyHost, stopAllHosts } from './helpers/native-host-harness.js'
@@ -142,7 +142,7 @@ describe('native-host 路由客户端请求', () => {
     const bobCall = bob.call('browser/state', {}, { onProgress: (p) => bobProgress.push(p) })
     const aliceRequest = await extension.next((frame) => frame.method === 'sub_agent/run')
     const bobRequest = await extension.next((frame) => frame.method === 'browser/state')
-    expect(aliceRequest.id).toMatch(/^[0-9a-f]+:\d+:1$/)
+    expect(aliceRequest.id).toMatch(/^[0-9a-f]+:\d+:\d+$/)
     expect(aliceRequest.id).not.toBe(bobRequest.id)
 
     extension.send({
@@ -169,6 +169,38 @@ describe('native-host 路由客户端请求', () => {
 
     extension.send({ jsonrpc: '2.0', id: `deadbeef:${clientNo}:${originalId}`, result: { stale: true } })
     await expect(call).rejects.toMatchObject({ code: -32000 })
+  })
+
+  it('复现：扩展一直不回复时，客户端超时后 host 仍保留路由直到客户端断开；host 应在保留上限到期时回 -32000 并删除路由', async () => {
+    const runDir = makeRunDir()
+    const { extension } = await startReadyHost(runDir, { routeTimeoutMs: 100 })
+    const client = await connect(runDir)
+
+    const call = client.call('browser/state', {}, { timeoutMs: 3000 })
+    await extension.next((frame) => frame.method === 'browser/state')
+
+    await expect(call).rejects.toMatchObject({ code: -32000, detail: expect.stringContaining('等待扩展响应超时') })
+    await expect(client.control('host/restart')).resolves.toEqual({ ok: true })
+  })
+
+  it('复现：同一连接并发使用 1 与 "1" 作为请求 id 时路由互相覆盖；两个请求应各自收到响应且 id 类型不变', async () => {
+    const runDir = makeRunDir()
+    const { extension } = await startReadyHost(runDir)
+    const [candidate] = await discoverHosts({ runDir })
+    const raw = rawClient(candidate.metadata.socketPath)
+    raw.send({ type: 'hello', protocolVersion: PROTOCOL_VERSION, name: 'raw', pid: 1 })
+    await raw.waitFor((frame) => frame.type === 'hello_ok')
+
+    raw.send({ jsonrpc: '2.0', id: 1, method: 'browser/state', params: { n: 'number' } })
+    raw.send({ jsonrpc: '2.0', id: '1', method: 'browser/state', params: { n: 'string' } })
+    const numberRequest = await extension.next((frame) => frame.params?.n === 'number')
+    const stringRequest = await extension.next((frame) => frame.params?.n === 'string')
+    expect(numberRequest.id).not.toBe(stringRequest.id)
+    extension.send({ jsonrpc: '2.0', id: stringRequest.id, result: 'string' })
+    extension.send({ jsonrpc: '2.0', id: numberRequest.id, result: 'number' })
+
+    expect(await raw.waitFor((frame) => frame.id === 1)).toMatchObject({ result: 'number' })
+    expect(await raw.waitFor((frame) => frame.id === '1')).toMatchObject({ result: 'string' })
   })
 
   it('改写后超过 1,000,000 字节的请求只回该客户端 -32060，其他客户端照常使用', async () => {
@@ -273,7 +305,10 @@ describe('native-host 重启与退出', () => {
     const installer = await connect(runDir, 'installer')
 
     await expect(installer.control('host/restart')).rejects.toMatchObject({ code: -32062 })
-    await expect(installer.call('browser/tabs', {}, { timeoutMs: 100 })).rejects.toMatchObject({ code: -32000 })
+    const tabs = installer.call('browser/tabs', {})
+    const tabsRequest = await extension.next((frame) => frame.method === 'browser/tabs')
+    extension.send({ jsonrpc: '2.0', id: tabsRequest.id, result: { tabs: [] } })
+    await expect(tabs).resolves.toEqual({ tabs: [] })
 
     extension.send({
       jsonrpc: '2.0',
@@ -284,6 +319,43 @@ describe('native-host 重启与退出', () => {
     await extension.next((frame) => frame.id === 't2')
     await expect(installer.control('host/restart')).resolves.toEqual({ ok: true })
     expect(await exited).toBe(0)
+  })
+
+  it('复现：有等待扩展响应的页面请求时 host/restart 仍会退出，请求以 -32061 结束；应回 -32062，请求完成后再重启', async () => {
+    const runDir = makeRunDir()
+    const { extension, exited } = await startReadyHost(runDir)
+    const agent = await connect(runDir, 'agent')
+    const installer = await connect(runDir, 'installer')
+
+    const call = agent.call('sub_agent/run', { instruction: 'x' })
+    const request = await extension.next((frame) => frame.method === 'sub_agent/run')
+    await expect(installer.control('host/restart')).rejects.toMatchObject({ code: -32062 })
+
+    extension.send({ jsonrpc: '2.0', id: request.id, result: { done: true } })
+    await expect(call).resolves.toEqual({ done: true })
+    await expect(installer.control('host/restart')).resolves.toEqual({ ok: true })
+    expect(await exited).toBe(0)
+  })
+
+  it('复现：未完成 hello 或不带 id 的 host/restart 也会让 host 退出；应只接受握手后带 id 的请求', async () => {
+    const runDir = makeRunDir()
+    const { exited } = await startReadyHost(runDir)
+    const [candidate] = await discoverHosts({ runDir })
+
+    const stranger = rawClient(candidate.metadata.socketPath)
+    stranger.send({ type: 'host/restart', id: 9 })
+    expect(await stranger.waitFor((frame) => frame.id === 9)).toMatchObject({ error: { code: -32600 } })
+
+    const noId = rawClient(candidate.metadata.socketPath)
+    noId.send({ type: 'hello', protocolVersion: PROTOCOL_VERSION, name: 'raw', pid: 1 })
+    await noId.waitFor((frame) => frame.type === 'hello_ok')
+    noId.send({ type: 'host/restart' })
+
+    const state = await Promise.race([
+      exited.then(() => 'exited'),
+      new Promise((resolve) => setTimeout(() => resolve('running'), 200))
+    ])
+    expect(state).toBe('running')
   })
 
   it('stdin 关闭时删除 socket 与元数据并退出，同时结束终端会话', async () => {

@@ -323,7 +323,7 @@ export function formatInstallReport(report: InstallReport): string {
   lines.push(`已保存终端环境：${report.envSnapshot}`)
   for (const restart of report.restarts) {
     if (restart.outcome === 'restarted') lines.push(`已通知 ${restart.host} 切换到新版本`)
-    else if (restart.outcome === 'busy') lines.push(`${restart.host} 正在运行终端或命令，新版本将在下次连接时生效`)
+    else if (restart.outcome === 'busy') lines.push(`${restart.host} 正在运行终端、命令或页面请求，新版本将在下次连接时生效`)
     else lines.push(`通知 ${restart.host} 重启失败：${restart.detail}`)
   }
   if (report.manifests.length > 0) lines.push('浏览器扩展会在 30 秒内自动重新检测；也可以在扩展面板点击「重新检测」。')

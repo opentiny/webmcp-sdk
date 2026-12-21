@@ -53,6 +53,8 @@ const TERMINAL_BACKPRESSURE_POLL_MS = 50
 /** 拆分超限通知时每段的字符数。序列化后每个 UTF-16 码元最多 6 字节（\u00XX），不会超过帧上限 */
 const SPLIT_CHUNK_CHARS = 100_000
 const EXIT_FLUSH_TIMEOUT_MS = 1_000
+/** 路由最长保留时间：内置客户端最长等待 180 秒（子代理），到期回 -32000，避免扩展不回复时路由一直留到客户端断开 */
+const ROUTE_TIMEOUT_MS = 10 * 60_000
 
 export const HOST_CAPABILITIES: HostCapabilities = {
   fs: false,
@@ -85,6 +87,8 @@ export interface NativeHostOptions {
   spawnPty?: TerminalPtySpawn
   onExit?: (code: number) => void
   log?: (message: string) => void
+  /** 测试注入，默认 ROUTE_TIMEOUT_MS */
+  routeTimeoutMs?: number
 }
 
 type JsonRpcId = string | number
@@ -102,6 +106,7 @@ interface HostClient {
 interface PendingRoute {
   client: HostClient
   originalId: JsonRpcId
+  timer: ReturnType<typeof setTimeout>
 }
 
 function isJsonRpcId(id: unknown): id is JsonRpcId {
@@ -180,6 +185,7 @@ export class NativeHost {
   private metadataPath: string | null = null
   private readonly clients = new Map<string, HostClient>()
   private clientSequence = 0
+  private routeSequence = 0
   private readonly pending = new Map<string, PendingRoute>()
   private terminals: TerminalSessionManager | null = null
   private terminalPoll: ReturnType<typeof setInterval> | null = null
@@ -219,6 +225,7 @@ export class NativeHost {
     this.runningBash.clear()
     for (const client of this.clients.values()) client.socket.destroy()
     this.clients.clear()
+    for (const route of this.pending.values()) clearTimeout(route.timer)
     this.pending.clear()
     this.server?.close()
     this.removePublishedFiles()
@@ -316,7 +323,19 @@ export class NativeHost {
       return
     }
     this.pending.delete(routeId)
+    clearTimeout(route.timer)
     this.writeToClient(route.client, { ...message, id: route.originalId })
+  }
+
+  private expireRoute(routeId: string): void {
+    const route = this.pending.get(routeId)
+    if (!route) return
+    this.pending.delete(routeId)
+    this.writeToClient(route.client, {
+      jsonrpc: '2.0',
+      id: route.originalId,
+      error: { code: BRIDGE_ERROR_CODE.REQUEST_TIMEOUT, message: '等待扩展响应超时，操作是否已执行未知' }
+    })
   }
 
   private routeProgress(message: Record<string, any>): void {
@@ -545,7 +564,9 @@ export class NativeHost {
       return
     }
     if (message.type === 'host/restart') {
-      this.handleRestart(client, isJsonRpcId(id) ? id : undefined)
+      if (!isJsonRpcId(id)) return
+      if (client.helloDone) this.handleRestart(client, id)
+      else this.rejectInvalid(client, id, '请先发送 hello')
       return
     }
     if (
@@ -592,7 +613,8 @@ export class NativeHost {
   }
 
   private forwardToExtension(client: HostClient, message: Record<string, any>, id: JsonRpcId): void {
-    const routeId = `${this.routePrefix}:${client.clientId}:${String(id)}`
+    // 序号由 host 分配：1 与 "1" 这类原 id 不会互相覆盖，原 id 保存在待回表中按原类型还原
+    const routeId = `${this.routePrefix}:${client.clientId}:${++this.routeSequence}`
     // client 由 host 写入，覆盖客户端自带的同名字段
     const caller = {
       id: client.clientId,
@@ -607,26 +629,25 @@ export class NativeHost {
       })
       return
     }
-    this.pending.set(routeId, { client, originalId: id })
+    const timer = setTimeout(() => this.expireRoute(routeId), this.options.routeTimeoutMs ?? ROUTE_TIMEOUT_MS)
+    timer.unref?.()
+    this.pending.set(routeId, { client, originalId: id, timer })
   }
 
-  private handleRestart(client: HostClient, id: JsonRpcId | undefined): void {
-    const busy = (this.terminals?.hasSessions() ?? false) || this.runningBash.size > 0
+  private handleRestart(client: HostClient, id: JsonRpcId): void {
+    const busy = (this.terminals?.hasSessions() ?? false) || this.runningBash.size > 0 || this.pending.size > 0
     if (busy) {
-      if (id !== undefined) {
-        this.writeToClient(client, {
-          jsonrpc: '2.0',
-          id,
-          error: { code: BRIDGE_ERROR_CODE.HOST_BUSY, message: '本机组件正在运行终端或命令，新版本将在下次连接时生效' }
-        })
-      }
+      this.writeToClient(client, {
+        jsonrpc: '2.0',
+        id,
+        error: {
+          code: BRIDGE_ERROR_CODE.HOST_BUSY,
+          message: '本机组件正在运行终端、命令或页面请求，新版本将在下次连接时生效'
+        }
+      })
       return
     }
     this.log('收到 host/restart，退出')
-    if (id === undefined) {
-      this.shutdown(0)
-      return
-    }
     client.socket.write(encodeFrame({ jsonrpc: '2.0', id, result: { ok: true } }), () => this.shutdown(0))
   }
 
@@ -642,7 +663,9 @@ export class NativeHost {
   private removeClient(client: HostClient): void {
     if (!this.clients.delete(client.clientId)) return
     for (const [routeId, route] of this.pending) {
-      if (route.client === client) this.pending.delete(routeId)
+      if (route.client !== client) continue
+      clearTimeout(route.timer)
+      this.pending.delete(routeId)
     }
     if (client.helloDone) this.broadcastClients()
   }
