@@ -199,7 +199,7 @@ document.modelContext.registerTool({
 你可以直接通过 NPM 全局安装：
 
 ```bash
-npm install -g @opentiny/webmcp-cli
+npm install -g @opentiny/webmcp-cli@0.1
 ```
 
 或者在当前 Monorepo 仓库中进行本地联调：

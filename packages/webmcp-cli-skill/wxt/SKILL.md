@@ -28,7 +28,7 @@ metadata:
 当 shell 终端提示找不到工具时执行：
 
 ```bash
-npm install -g @opentiny/webmcp-cli
+npm install -g @opentiny/webmcp-cli@0.1
 ```
 
 ---

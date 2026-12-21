@@ -73,9 +73,9 @@ webmcp-cli ──WebSocket──→ 本地桥接守护进程(18999) ──→ Ti
 
 ```bash
 # 全局安装（发布后）
-npm install -g @opentiny/webmcp-cli
+npm install -g @opentiny/webmcp-cli@0.1
 # 或
-pnpm add -g @opentiny/webmcp-cli
+pnpm add -g @opentiny/webmcp-cli@0.1
 
 # 本地开发联调（在项目 packages/webmcp-cli 目录下）
 npm run build

@@ -197,7 +197,7 @@ With the WebMCP CLI, you can treat the browser as an MCP server, directly exposi
 You can install it globally via NPM:
 
 ```bash
-npm install -g @opentiny/webmcp-cli
+npm install -g @opentiny/webmcp-cli@0.1
 ```
 
 Or for local debugging within the current Monorepo:
