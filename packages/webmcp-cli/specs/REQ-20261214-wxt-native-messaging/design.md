@@ -34,7 +34,7 @@ flowchart LR
 | 大消息               | 发往扩展前按 UTF-8 字节数检查，按来源报错、截断或拆分                                                  | 通用分片：当前能超限的只有请求参数与 bash 输出，分片还要处理重组内存与断线清理                            |
 | bash 截断            | 每轮从较长字段尾部去掉「超出字节数 + 64」个字符，直到不超限                                            | 二分查找：序列化后每个字符至少 1 字节，按超出量截断几轮即收敛，代码更少                                   |
 | 终端背压             | 以 `stdout.writableLength` 代替 WebSocket 的 `bufferedAmount`，沿用 `applyTerminalBackpressure` 的水位 | 不做背压：浏览器读取慢时 host 内存无上限增长                                                              |
-| host 退出时的 bash   | `executeBash` 接受 `AbortSignal`，中止时杀进程树                                                       | 不处理：bash 以独立进程组运行，host 退出后仍会存活                                                        |
+| host 退出时的 bash   | `executeBash` 接受 `AbortSignal`，中止时杀命令所在的进程组；`tty: true` 时 Python helper 收到 `SIGTERM` 后结束 PTY 会话的进程组 | 不处理：bash 以独立进程组运行，host 退出后仍会存活                                                        |
 | 控制消息的答复       | 带 `id` 的控制消息以 JSON-RPC 响应答复                                                                 | 另设 `*_ok` 类型：客户端要多一套等待逻辑                                                                  |
 | 会话能力由谁声明     | 扩展在 `hello` 中声明，host 转交给客户端                                                               | host 声明：隔离由扩展执行，未实现会话的扩展会忽略 `client`，客户端却以为已隔离                            |
 | 默认会话             | 读 Agent 客户端注入的会话变量，显式参数优先                                                            | 只认显式参数：Bash 工具两次调用之间不保留 `export` 的变量，Agent 每条命令都要带参数，实际都会落到共享会话 |

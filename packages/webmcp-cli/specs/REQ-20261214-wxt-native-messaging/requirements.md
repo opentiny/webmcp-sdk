@@ -125,7 +125,7 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
 ### 8. host 生命周期
 
 - 收到扩展 `hello` 后才在运行目录写 `<pid>.sock` 与 `<pid>.json`，然后回 `hello_ok`。运行目录为 `~/.robot-wxt/run/`（0700），socket 为 0600；Windows 为随机名命名管道，元数据写在 `%LOCALAPPDATA%\robot-wxt\run\`。写入前删除 PID 已不存在的元数据与 socket。
-- stdin EOF、`SIGTERM`、`SIGINT`、`SIGHUP` 时结束全部终端会话与运行中的 bash 进程树，删除自己的 socket 与元数据后退出。
+- stdin EOF、`SIGTERM`、`SIGINT`、`SIGHUP` 时结束全部终端会话与运行中的 bash，删除自己的 socket 与元数据后退出。bash 按命令所在的进程组结束（`tty: true` 的命令也一样，包括忽略 `SIGHUP` 的命令）；命令自行 `setsid` 或另建进程组的后代不在范围内。
 - 来自扩展的畸形帧使 host 退出；来自客户端的只断开该客户端。
 - 启动时把 `~/.robot-wxt/host/env.json` 中的变量写入自身环境，`system/bash` 与宿主终端以此为基础。宿主终端在 macOS、Linux 上以登录式交互 shell（`-il`）启动。
 - 日志只写 stderr；stdout 只承载帧。

@@ -126,15 +126,32 @@ export function resolveShell(forcePlatform?: string): string {
 
 const FORCE_KILL_AFTER_DELAY_MS = 2000
 
+// pty.fork() 让命令在新会话中运行，向 helper 的进程组发信号到不了命令。
+// helper 收到 SIGTERM / SIGHUP 时结束命令所在的进程组；fork 前先屏蔽这两个信号，处理函数运行时已登记子进程 PID。
+// 命令还没完成 setsid 时进程组不存在，改为结束子进程本身。
 const TTY_HELPER = `
-import errno, os, sys
+import errno, os, signal, sys
 cmd = os.environ.get("BASH_TTY_COMMAND") or ""
 shell = os.environ.get("BASH_TTY_SHELL") or "/bin/bash"
 if not cmd:
     sys.exit(127)
 import pty
+STOP_SIGNALS = {signal.SIGTERM, signal.SIGHUP}
+child = 0
+def stop(signum, frame):
+    if child:
+        try:
+            os.killpg(child, signal.SIGKILL)
+        except OSError:
+            try:
+                os.kill(child, signal.SIGKILL)
+            except OSError:
+                pass
+    os._exit(128 + signum)
+signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
 pid, fd = pty.fork()
 if pid == 0:
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
     os.environ.pop("BASH_TTY_COMMAND", None)
     os.environ.pop("BASH_TTY_SHELL", None)
     os.environ["TERM"] = "xterm-256color"
@@ -146,6 +163,10 @@ if pid == 0:
         os.execvp(shell, [shell, "-c", cmd])
     except OSError:
         os._exit(127)
+child = pid
+for sig in STOP_SIGNALS:
+    signal.signal(sig, stop)
+signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
 while True:
     try:
         data = os.read(fd, 65536)
@@ -401,7 +422,8 @@ export async function executeBash(params: ExecBashParams): Promise<ExecBashResul
       })
   ignoreStreamError(subprocess.stdout)
   ignoreStreamError(subprocess.stderr)
-  const onAbort = () => signalProcessTree(subprocess.pid, 'SIGKILL')
+  // TTY 模式由 helper 处理 SIGTERM 并结束命令会话；SIGKILL 会让 helper 来不及清理
+  const onAbort = () => signalProcessTree(subprocess.pid, useTty ? 'SIGTERM' : 'SIGKILL')
   if (params.signal?.aborted) onAbort()
   else params.signal?.addEventListener('abort', onAbort, { once: true })
   let timedOut = false
