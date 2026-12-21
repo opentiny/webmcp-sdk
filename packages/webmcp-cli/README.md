@@ -6,9 +6,9 @@
 
 ```bash
 # 全局安装（发布后）
-npm install -g @opentiny/webmcp-cli
+npm install -g @opentiny/webmcp-cli@0.1
 # 或
-pnpm add -g @opentiny/webmcp-cli
+pnpm add -g @opentiny/webmcp-cli@0.1
 
 # 本地联调（在 packages/webmcp-cli 目录）
 pnpm build
