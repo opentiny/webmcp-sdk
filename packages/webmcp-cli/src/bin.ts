@@ -7,7 +7,7 @@ import pc from 'picocolors'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { getFileBaseDir } from './expand-file-refs'
-import { prepareRunArgsJson } from './parse-run-args'
+import { parseWxtRunArgs, prepareRunArgsJson } from './parse-run-args'
 import { stateCommand } from './commands/state'
 import { runCommand } from './commands/run'
 import { setClipboard } from './commands/clipboard'
@@ -517,11 +517,10 @@ async function handleWxtMode(args: string[]): Promise<void> {
         break
       }
       case 'run': {
-        const toolName = commandArgs.find((a) => !a.startsWith('-'))
-        const argsStr = commandArgs.slice(commandArgs.indexOf(toolName!) + 1).find((a) => !a.startsWith('-'))
+        const { toolName, argsJson, tabId } = parseWxtRunArgs(commandArgs)
         if (!toolName) { console.error('[错误] 请提供工具名称'); process.exit(1) }
-        const toolArgs = argsStr ? JSON.parse(argsStr) : {}
-        const result = await adapter.callTool(toolName, toolArgs)
+        const toolArgs = argsJson ? JSON.parse(argsJson) : {}
+        const result = await adapter.callTool(toolName, toolArgs, tabId)
         console.log(JSON.stringify(result, null, 2))
         break
       }
@@ -564,7 +563,8 @@ webmcp-cli --mode wxt — WXT 桥接模式（通过 Chrome 扩展连接，复用
 
 命令：
   state                   获取当前活跃 tab 信息与页面工具列表
-  run <tool> [args]       调用页面 WebMCP 工具
+  run <tool> [args] [--tab <id>]
+                          调用页面 WebMCP 工具（--tab 指定 Tab，位置不限）
   tabs <action> [...]     管理标签页（open/close/switch/back/forward）
   agent run "<指令>"      委托 Tiny Robot 子代理自主执行高层任务
   skills list             列出已注册的 Skills 技能

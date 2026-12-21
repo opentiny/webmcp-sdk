@@ -163,8 +163,8 @@ webmcp-cli run page-agent-tool '{"action": "click", "index": 16}'
 # 填写输入框
 webmcp-cli run page-agent-tool '{"action": "fill", "index": 15, "text": "OpenTiny"}'
 
-# 下拉选择
-webmcp-cli run page-agent-tool '{"action": "select", "index": 7, "value": "option_value"}'
+# 下拉选择：text 填选项的显示文字
+webmcp-cli run page-agent-tool '{"action": "select", "index": 7, "text": "研发部"}'
 
 # 页面滚动（0.5 = 半页，1.0 = 一页）
 webmcp-cli run page-agent-tool '{"action": "scroll", "direction": "down", "amount": 500}'

@@ -149,11 +149,14 @@ webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}'
 # 输入文本
 webmcp-cli --mode wxt run page-agent-tool '{"action": "fill", "index": 15, "text": "华为商城"}'
 
-# 下拉选择
-webmcp-cli --mode wxt run page-agent-tool '{"action": "select", "index": 8, "value": "option_val"}'
+# 下拉选择：text 填选项的显示文字
+webmcp-cli --mode wxt run page-agent-tool '{"action": "select", "index": 8, "text": "研发部"}'
 
 # 滚动
 webmcp-cli --mode wxt run page-agent-tool '{"action": "scroll", "direction": "down", "amount": 400}'
+
+# 在指定标签页上操作：--tab 写在 JSON 之后
+webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}' --tab 1024
 ```
 
 > **提示**：操作完成后工具会自动返回最新界面的 diff 增量，优先分析 diff 决定下一步，无需重复抓取全局树。
