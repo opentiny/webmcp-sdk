@@ -1,26 +1,20 @@
 /**
- * WebSocket 桥接核心协议常量与类型定义
+ * WXT 桥接协议常量（Native Messaging）
  *
- * 供 CLI（@opentiny/webmcp-cli）与浏览器扩展端（tiny-robot-wxt）共享复用。
+ * 与浏览器扩展手工对齐，契约见 specs/REQ-20261214-wxt-native-messaging。
  */
 
-/** 默认本地 WebSocket 桥接服务端口 */
-export const DEFAULT_WS_PORT = 18999
+/** 协议版本号：主版本号不同时 host 回 hello_error */
+export const PROTOCOL_VERSION = '2.0.0'
 
-/** 协议版本号：主版本号（major）不兼容时两端均拒绝握手 */
-export const PROTOCOL_VERSION = '1.3.0'
+/** Native Messaging host 名称，清单文件名为 `${NATIVE_HOST_NAME}.json` */
+export const NATIVE_HOST_NAME = 'com.opentiny.robot_wxt'
 
-/** WebSocket 关闭状态码定义（4000~4999 私有保留区间） */
-export const WS_CLOSE_CODE = {
-  /** 被新接入的扩展连接平滑替换（旧连接触发退避重连） */
-  REPLACED: 4000,
-  /** 认证未通过（未提供 Token、Token 错误或 HMAC 签名校验失败） */
-  UNAUTHORIZED: 4001,
-  /** 协议主版本号不匹配 */
-  PROTOCOL_MISMATCH: 4002
-} as const
+/** host → 扩展单帧上限（浏览器限制 1 MiB，留出余量），按 UTF-8 字节数计 */
+export const HOST_TO_EXTENSION_FRAME_LIMIT = 1_000_000
 
-export type WsCloseCode = (typeof WS_CLOSE_CODE)[keyof typeof WS_CLOSE_CODE]
+/** 扩展 → host、客户端 → host 单帧上限 */
+export const INBOUND_FRAME_LIMIT = 64 * 1024 * 1024
 
 /** JSON-RPC 业务错误码定义 */
 export const BRIDGE_ERROR_CODE = {
@@ -32,14 +26,30 @@ export const BRIDGE_ERROR_CODE = {
   EXECUTION_FAILED: -32002,
   /** 本机终端并发会话数已达上限 */
   TERMINAL_SESSION_LIMIT: -32003,
-  /** 无效参数（如 command 为空） */
-  INVALID_PARAMS: -32602,
+  /** 无效请求：客户端发出的反向调用或不被允许的消息 */
+  INVALID_REQUEST: -32600,
   /** 不支持的方法 */
   METHOD_NOT_FOUND: -32601,
-  /** 扩展尚未连接至桥接服务 */
-  EXTENSION_NOT_CONNECTED: -32051,
-  /** 侧边栏尚未就绪或已关闭 */
-  SIDEPANEL_NOT_READY: -32050
+  /** 无效参数（如 command 为空） */
+  INVALID_PARAMS: -32602,
+  /** 侧边栏尚未就绪或已关闭（扩展产生） */
+  SIDEPANEL_NOT_READY: -32050,
+  /** 单帧超过传输上限 */
+  REQUEST_TOO_LARGE: -32060,
+  /** 等待响应时与 host 的连接断开，操作是否已执行未知 */
+  CONNECTION_LOST: -32061,
+  /** 有活跃终端或运行中的 bash，拒绝 host/restart */
+  HOST_BUSY: -32062,
+  /** 没有可用的 host */
+  BROWSER_NOT_CONNECTED: -32063,
+  /** 有多个 host 且未指定目标 */
+  BROWSER_AMBIGUOUS: -32064,
+  /** 指定的目标或已固定的实例不存在 */
+  BROWSER_NOT_FOUND: -32065,
+  /** 找到了 host，但当前进程无权连接其 socket（通常是 Agent 沙箱拦截了 Unix socket） */
+  HOST_ACCESS_DENIED: -32066,
+  /** 显式指定了会话，但扩展未声明会话能力 */
+  SESSION_UNSUPPORTED: -32067
 } as const
 
 export type BridgeErrorCode = (typeof BRIDGE_ERROR_CODE)[keyof typeof BRIDGE_ERROR_CODE]
@@ -50,6 +60,7 @@ export const BRIDGE_METHODS = {
   SUB_AGENT_RUN: 'sub_agent/run',
   BROWSER_TABS: 'browser/tabs',
   BROWSER_STATE: 'browser/state',
+  BROWSER_SCREENSHOT: 'browser/screenshot',
   SKILLS_LIST: 'skills/list',
   SKILLS_GET: 'skills/get',
   SKILLS_READ_RESOURCE: 'skills/read_resource',
@@ -70,15 +81,43 @@ export const BASH_EVENTS = {
   OUTPUT: 'notification/bash_output'
 } as const
 
-const TERMINAL_METHOD_SET = new Set<string>([
-  BRIDGE_METHODS.TERMINAL_OPEN,
-  BRIDGE_METHODS.TERMINAL_INPUT,
-  BRIDGE_METHODS.TERMINAL_RESIZE,
-  BRIDGE_METHODS.TERMINAL_CLOSE
-])
+export const SUB_AGENT_PROGRESS_EVENT = 'notification/sub_agent_progress'
+
+/** 只能由扩展经 stdio 发起的反向调用方法前缀 */
+const REVERSE_CALL_PREFIXES = ['system/', 'terminal/', 'fs/']
+
+export function isReverseCallMethod(method: string): boolean {
+  return REVERSE_CALL_PREFIXES.some((prefix) => method.startsWith(prefix))
+}
 
 export function isTerminalMethod(method: string): boolean {
-  return TERMINAL_METHOD_SET.has(method)
+  return method.startsWith('terminal/')
+}
+
+export function parseMajorVersion(version: unknown): number {
+  return typeof version === 'string' ? parseInt(version.split('.')[0] ?? '', 10) : NaN
+}
+
+export function isProtocolCompatible(version: unknown): boolean {
+  return parseMajorVersion(version) === parseMajorVersion(PROTOCOL_VERSION)
 }
 
 export type BridgeMethod = (typeof BRIDGE_METHODS)[keyof typeof BRIDGE_METHODS]
+
+export interface HostCapabilities {
+  fs: boolean
+  terminal: { maxSessions: number }
+  clientList: boolean
+  /** 只出现在发给客户端的 hello_ok 中：扩展在 hello 里声明了会话能力 */
+  session?: boolean
+}
+
+/** 会话标识的格式；host 与扩展各自再校验一次 */
+export const SESSION_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
+
+/** 扩展 hello 中由 host 转交给客户端与元数据的部分 */
+export interface ExtensionInfo {
+  extensionVersion?: string
+  instanceId?: string
+  browser?: { brands?: string[] }
+}

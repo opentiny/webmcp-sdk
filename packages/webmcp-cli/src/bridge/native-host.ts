@@ -1,0 +1,710 @@
+/**
+ * native-host：浏览器经 Native Messaging 启动的本机进程。
+ *
+ * - stdio 一侧对扩展：只有这一侧发来的 JSON-RPC 请求会被当作反向调用执行。
+ * - 本机 socket 一侧对客户端（CLI、MCP server）：只能发页面请求，host 改写 id 后转给扩展。
+ *
+ * 契约见 specs/REQ-20261214-wxt-native-messaging。
+ */
+
+import fs from 'node:fs'
+import net from 'node:net'
+import path from 'node:path'
+import { randomBytes } from 'node:crypto'
+import type { Readable, Writable } from 'node:stream'
+import packageJson from '../../package.json'
+import {
+  BASH_EVENTS,
+  BRIDGE_ERROR_CODE,
+  BRIDGE_METHODS,
+  HOST_TO_EXTENSION_FRAME_LIMIT,
+  INBOUND_FRAME_LIMIT,
+  PROTOCOL_VERSION,
+  SESSION_PATTERN,
+  SUB_AGENT_PROGRESS_EVENT,
+  TERMINAL_EVENTS,
+  isProtocolCompatible,
+  isReverseCallMethod,
+  type ExtensionInfo,
+  type HostCapabilities
+} from './protocol.js'
+import { FrameDecoder, encodeFrame } from './frame.js'
+import { defaultRunDir, socketPathFor } from './paths.js'
+import { applyEnvSnapshot, loadEnvSnapshot } from './host-env.js'
+import { isProcessAlive } from './process-util.js'
+import {
+  executeBash as defaultExecuteBash,
+  BashInvalidParamsError,
+  BashTimeoutError,
+  type ExecBashParams,
+  type ExecBashResult
+} from './bash-executor.js'
+import { pickDirectory as defaultPickDirectory } from './directory-picker.js'
+import {
+  DEFAULT_MAX_TERMINAL_SESSIONS,
+  TerminalSessionLimitError,
+  TerminalSessionManager,
+  applyTerminalBackpressure,
+  type TerminalNotificationFrame,
+  type TerminalPtySpawn
+} from './terminal-session.js'
+
+const TERMINAL_BACKPRESSURE_POLL_MS = 50
+/** 拆分超限通知时每段的字符数。序列化后每个 UTF-16 码元最多 6 字节（\u00XX），不会超过帧上限 */
+const SPLIT_CHUNK_CHARS = 100_000
+const EXIT_FLUSH_TIMEOUT_MS = 1_000
+
+export const HOST_CAPABILITIES: HostCapabilities = {
+  fs: false,
+  terminal: { maxSessions: DEFAULT_MAX_TERMINAL_SESSIONS },
+  clientList: true
+}
+
+/** host 写在运行目录里的 `<id>.json`，客户端据此发现 host */
+export interface HostMetadata {
+  pid: number
+  socketPath: string
+  hostVersion: string
+  protocolVersion: string
+  startedAt: number
+  origin?: string
+  extension: ExtensionInfo
+}
+
+export interface NativeHostOptions {
+  input: Readable
+  output: Writable
+  runDir: string
+  hostVersion: string
+  /** socket 与元数据的文件名，默认 PID */
+  id?: string
+  /** 浏览器传入的调用方 origin（chrome-extension://<ID>/） */
+  origin?: string
+  executeBash?: (params: ExecBashParams) => Promise<ExecBashResult>
+  pickDirectory?: (options: { title?: string; defaultPath?: string }) => Promise<string | null>
+  spawnPty?: TerminalPtySpawn
+  onExit?: (code: number) => void
+  log?: (message: string) => void
+}
+
+type JsonRpcId = string | number
+
+interface HostClient {
+  clientId: string
+  socket: net.Socket
+  connectedAt: number
+  helloDone: boolean
+  name?: string
+  pid?: number
+  session?: string
+}
+
+interface PendingRoute {
+  client: HostClient
+  originalId: JsonRpcId
+}
+
+function isJsonRpcId(id: unknown): id is JsonRpcId {
+  return typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))
+}
+
+function isRecord(value: unknown): value is Record<string, any> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** 序列化后超过上限时返回 null */
+function encodeWithin(message: unknown, limit: number): Buffer | null {
+  const frame = encodeFrame(message)
+  return frame.length - 4 > limit ? null : frame
+}
+
+function jsonByteLength(message: unknown): number {
+  return Buffer.byteLength(JSON.stringify(message), 'utf8')
+}
+
+/** 按字符数切分，不把代理对拆到两段 */
+function splitText(text: string, size: number): string[] {
+  const pieces: string[] = []
+  let start = 0
+  while (start < text.length) {
+    let end = Math.min(start + size, text.length)
+    const last = text.charCodeAt(end - 1)
+    if (end < text.length && last >= 0xd800 && last <= 0xdbff) end -= 1
+    pieces.push(text.slice(start, end))
+    start = end
+  }
+  return pieces
+}
+
+/** 截断 stdout / stderr 尾部，直到整个响应帧不超过上限 */
+export function fitBashResponse(id: JsonRpcId, result: ExecBashResult, limit = HOST_TO_EXTENSION_FRAME_LIMIT) {
+  let fitted: ExecBashResult = { ...result }
+  let response = { jsonrpc: '2.0' as const, id, result: fitted }
+  let size = jsonByteLength(response)
+  while (size > limit) {
+    const field = fitted.stdout.length >= fitted.stderr.length ? 'stdout' : 'stderr'
+    if (fitted[field].length === 0) return null
+    // 序列化后每个字符至少 1 字节，去掉「超出字节数」个字符后至多再循环几轮
+    const cut = size - limit + 64
+    fitted = { ...fitted, [field]: fitted[field].slice(0, Math.max(0, fitted[field].length - cut)), truncated: true }
+    response = { jsonrpc: '2.0', id, result: fitted }
+    size = jsonByteLength(response)
+  }
+  return response
+}
+
+function formatSystemRpcError(err: any): { code: number; message: string } {
+  if (err instanceof TerminalSessionLimitError) {
+    return { code: BRIDGE_ERROR_CODE.TERMINAL_SESSION_LIMIT, message: err.message }
+  }
+  if (err instanceof BashInvalidParamsError) {
+    return { code: BRIDGE_ERROR_CODE.INVALID_PARAMS, message: err.message }
+  }
+  if (err instanceof BashTimeoutError) {
+    return { code: BRIDGE_ERROR_CODE.EXECUTION_TIMEOUT, message: err.message }
+  }
+  return { code: BRIDGE_ERROR_CODE.EXECUTION_FAILED, message: err?.message || '执行失败' }
+}
+
+export class NativeHost {
+  private readonly id: string
+  private readonly routePrefix = randomBytes(4).toString('hex')
+  private readonly exec: (params: ExecBashParams) => Promise<ExecBashResult>
+  private readonly pick: (options: { title?: string; defaultPath?: string }) => Promise<string | null>
+  private readonly log: (message: string) => void
+  private extension: ExtensionInfo | null = null
+  /** 扩展在 hello 中声明了会话能力；host 据此在客户端的 hello_ok 中声明 session */
+  private extensionSupportsSession = false
+  private server: net.Server | null = null
+  private socketPath: string | null = null
+  private metadataPath: string | null = null
+  private readonly clients = new Map<string, HostClient>()
+  private clientSequence = 0
+  private readonly pending = new Map<string, PendingRoute>()
+  private terminals: TerminalSessionManager | null = null
+  private terminalPoll: ReturnType<typeof setInterval> | null = null
+  private readonly runningBash = new Set<AbortController>()
+  private closed = false
+
+  constructor(private readonly options: NativeHostOptions) {
+    this.id = options.id ?? String(process.pid)
+    this.exec = options.executeBash ?? defaultExecuteBash
+    this.pick = options.pickDirectory ?? defaultPickDirectory
+    this.log = options.log ?? (() => {})
+  }
+
+  start(): void {
+    const decoder = new FrameDecoder(INBOUND_FRAME_LIMIT, (message) => this.handleExtensionMessage(message))
+    this.options.input.on('data', (chunk: Buffer) => {
+      if (this.closed) return
+      try {
+        decoder.push(chunk)
+      } catch (err) {
+        this.log(`扩展发来无效帧，退出: ${err instanceof Error ? err.message : String(err)}`)
+        this.shutdown(1)
+      }
+    })
+    this.options.input.on('end', () => this.shutdown(0))
+    this.options.input.on('close', () => this.shutdown(0))
+    this.options.output.on('error', () => this.shutdown(1))
+  }
+
+  /** 结束终端与 bash，删除 socket 与元数据，输出排空后回调 onExit */
+  shutdown(code: number): void {
+    if (this.closed) return
+    this.closed = true
+    this.clearTerminalPoll()
+    this.terminals?.disposeAll()
+    for (const controller of this.runningBash) controller.abort()
+    this.runningBash.clear()
+    for (const client of this.clients.values()) client.socket.destroy()
+    this.clients.clear()
+    this.pending.clear()
+    this.server?.close()
+    this.removePublishedFiles()
+
+    let exited = false
+    const exit = () => {
+      if (exited) return
+      exited = true
+      this.options.onExit?.(code)
+    }
+    const fallback = setTimeout(exit, EXIT_FLUSH_TIMEOUT_MS)
+    try {
+      this.options.output.write(Buffer.alloc(0), () => {
+        clearTimeout(fallback)
+        exit()
+      })
+    } catch {
+      clearTimeout(fallback)
+      exit()
+    }
+  }
+
+  // ─── 扩展一侧 ───────────────────────────────────────────────────────────
+
+  private handleExtensionMessage(message: unknown): void {
+    if (this.closed) return
+    if (!isRecord(message)) return
+    if (!this.extension) {
+      if (message.type !== 'hello') {
+        this.log(`扩展的第一条消息不是 hello，退出`)
+        this.shutdown(1)
+        return
+      }
+      void this.handleExtensionHello(message)
+      return
+    }
+    if (message.type === 'client/disconnect') {
+      this.clients.get(String(message.clientId))?.socket.destroy()
+      return
+    }
+    if (message.type !== undefined || message.jsonrpc !== '2.0') return
+
+    const hasMethod = typeof message.method === 'string'
+    if (hasMethod && message.id === undefined) {
+      if (message.method === SUB_AGENT_PROGRESS_EVENT) this.routeProgress(message)
+      return
+    }
+    if (!hasMethod && message.id !== undefined) {
+      this.routeResponse(message)
+      return
+    }
+    if (hasMethod) void this.handleReverseCall(message)
+  }
+
+  private async handleExtensionHello(message: Record<string, any>): Promise<void> {
+    if (!isProtocolCompatible(message.protocolVersion)) {
+      this.log(`协议版本不兼容: extension=${message.protocolVersion}, host=${PROTOCOL_VERSION}`)
+      this.writeToExtension({
+        type: 'hello_error',
+        reason: 'protocol_mismatch',
+        protocolVersion: PROTOCOL_VERSION,
+        hostVersion: this.options.hostVersion
+      })
+      this.shutdown(1)
+      return
+    }
+    this.extensionSupportsSession = message.capabilities?.session === true
+    this.extension = {
+      extensionVersion: typeof message.extensionVersion === 'string' ? message.extensionVersion : undefined,
+      instanceId: typeof message.instanceId === 'string' ? message.instanceId : undefined,
+      browser: { brands: Array.isArray(message.browser?.brands) ? message.browser.brands.map(String) : [] }
+    }
+    try {
+      await this.publish()
+    } catch (err) {
+      this.log(`发布 socket 失败，退出: ${err instanceof Error ? err.message : String(err)}`)
+      this.shutdown(1)
+      return
+    }
+    if (this.closed) return
+    this.writeToExtension({
+      type: 'hello_ok',
+      protocolVersion: PROTOCOL_VERSION,
+      hostVersion: this.options.hostVersion,
+      capabilities: HOST_CAPABILITIES
+    })
+    this.broadcastClients()
+  }
+
+  private routeResponse(message: Record<string, any>): void {
+    const routeId = String(message.id)
+    const route = this.pending.get(routeId)
+    if (!route) {
+      this.log(`丢弃无人等待的响应: id=${routeId}`)
+      return
+    }
+    this.pending.delete(routeId)
+    this.writeToClient(route.client, { ...message, id: route.originalId })
+  }
+
+  private routeProgress(message: Record<string, any>): void {
+    const route = this.pending.get(String(message.params?.requestId))
+    if (!route) return
+    this.writeToClient(route.client, { ...message, params: { ...message.params, requestId: route.originalId } })
+  }
+
+  private async handleReverseCall(message: Record<string, any>): Promise<void> {
+    const { id, method, params } = message
+    if (!isJsonRpcId(id)) return
+    try {
+      switch (method) {
+        case BRIDGE_METHODS.SYSTEM_BASH:
+          await this.runBash(id, isRecord(params) ? params : {})
+          return
+        case BRIDGE_METHODS.SYSTEM_PICK_DIRECTORY: {
+          const selectedPath = await this.pick({
+            title: typeof params?.title === 'string' ? params.title : undefined,
+            defaultPath: typeof params?.defaultPath === 'string' ? params.defaultPath : undefined
+          })
+          this.respondToExtension(id, { path: selectedPath, selectedPath, canceled: selectedPath === null })
+          return
+        }
+        case BRIDGE_METHODS.TERMINAL_OPEN:
+          this.respondToExtension(id, this.getTerminals().open(params || {}))
+          return
+        case BRIDGE_METHODS.TERMINAL_INPUT:
+          this.respondToExtension(id, this.getTerminals().input(params || {}))
+          return
+        case BRIDGE_METHODS.TERMINAL_RESIZE:
+          this.respondToExtension(id, this.getTerminals().resize(params || {}))
+          return
+        case BRIDGE_METHODS.TERMINAL_CLOSE:
+          this.respondToExtension(id, this.getTerminals().close(params || {}))
+          return
+        default:
+          this.writeToExtension({
+            jsonrpc: '2.0',
+            id,
+            error: { code: BRIDGE_ERROR_CODE.METHOD_NOT_FOUND, message: `不支持的方法: ${method}` }
+          })
+      }
+    } catch (err) {
+      this.writeToExtension({ jsonrpc: '2.0', id, error: formatSystemRpcError(err) })
+    }
+  }
+
+  private async runBash(id: JsonRpcId, params: Record<string, any>): Promise<void> {
+    const controller = new AbortController()
+    this.runningBash.add(controller)
+    try {
+      const result = await this.exec({
+        ...(params as ExecBashParams),
+        signal: controller.signal,
+        onOutput: (chunk) => {
+          if (!chunk.text || this.closed) return
+          this.sendSplitNotification(BASH_EVENTS.OUTPUT, { id, stream: chunk.stream, text: chunk.text }, 'text')
+        }
+      })
+      if (this.closed) return
+      const response = fitBashResponse(id, result)
+      if (response) this.writeToExtension(response)
+      else this.respondTooLarge(id)
+    } finally {
+      this.runningBash.delete(controller)
+    }
+  }
+
+  /** 反向调用的成功结果；超限时改发 -32060 */
+  private respondToExtension(id: JsonRpcId, result: unknown): void {
+    if (!this.writeToExtension({ jsonrpc: '2.0', id, result })) this.respondTooLarge(id)
+  }
+
+  private respondTooLarge(id: JsonRpcId): void {
+    this.writeToExtension({
+      jsonrpc: '2.0',
+      id,
+      error: { code: BRIDGE_ERROR_CODE.REQUEST_TOO_LARGE, message: '结果过大，超过发往浏览器的单条消息上限' }
+    })
+  }
+
+  /** 超限时把 params[field] 拆成多条通知 */
+  private sendSplitNotification(method: string, params: Record<string, unknown>, field: string): void {
+    if (this.writeToExtension({ jsonrpc: '2.0', method, params })) return
+    const text = String(params[field] ?? '')
+    for (const piece of splitText(text, SPLIT_CHUNK_CHARS)) {
+      this.writeToExtension({ jsonrpc: '2.0', method, params: { ...params, [field]: piece } })
+    }
+  }
+
+  /** 发往扩展前检查单帧上限；超限时不发送并返回 false。退出后静默丢弃 */
+  private writeToExtension(message: unknown): boolean {
+    if (this.closed) return true
+    const frame = encodeWithin(message, HOST_TO_EXTENSION_FRAME_LIMIT)
+    if (!frame) {
+      this.log('发往扩展的消息超过单帧上限，未发送')
+      return false
+    }
+    try {
+      this.options.output.write(frame)
+    } catch {
+      // 输出已关闭，随后由 error / end 事件退出
+    }
+    return true
+  }
+
+  // ─── 终端 ───────────────────────────────────────────────────────────────
+
+  private getTerminals(): TerminalSessionManager {
+    if (!this.terminals) {
+      this.terminals = new TerminalSessionManager({
+        spawnPty: this.options.spawnPty,
+        send: (frame: TerminalNotificationFrame) => {
+          if (this.closed) return
+          if (frame.method === TERMINAL_EVENTS.OUTPUT) {
+            this.sendSplitNotification(frame.method, frame.params, 'data')
+          } else {
+            this.writeToExtension(frame)
+          }
+          this.syncTerminalBackpressure()
+        }
+      })
+    }
+    return this.terminals
+  }
+
+  /** 浏览器读取慢时 stdout 缓冲增长，超过水位暂停所有 PTY 输出 */
+  private syncTerminalBackpressure(): void {
+    const sessions = this.terminals
+    if (!sessions) return
+    applyTerminalBackpressure(this.options.output.writableLength ?? 0, sessions)
+    if (sessions.isOutputPaused()) {
+      if (!this.terminalPoll) {
+        this.terminalPoll = setInterval(() => {
+          if (this.closed) return this.clearTerminalPoll()
+          this.syncTerminalBackpressure()
+        }, TERMINAL_BACKPRESSURE_POLL_MS)
+      }
+    } else {
+      this.clearTerminalPoll()
+    }
+  }
+
+  private clearTerminalPoll(): void {
+    if (!this.terminalPoll) return
+    clearInterval(this.terminalPoll)
+    this.terminalPoll = null
+  }
+
+  // ─── 客户端一侧 ─────────────────────────────────────────────────────────
+
+  private async publish(): Promise<void> {
+    const { runDir } = this.options
+    const isWindows = process.platform === 'win32'
+    fs.mkdirSync(runDir, { recursive: true, mode: 0o700 })
+    if (!isWindows) fs.chmodSync(runDir, 0o700)
+    removeStaleHosts(runDir)
+
+    const socketPath = socketPathFor(runDir, this.id)
+    if (!isWindows) fs.rmSync(socketPath, { force: true })
+    const server = net.createServer((socket) => this.acceptClient(socket))
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(socketPath, () => {
+        server.off('error', reject)
+        resolve()
+      })
+    })
+    server.on('error', (err) => this.log(`socket 服务出错: ${err.message}`))
+    this.server = server
+    this.socketPath = socketPath
+    if (!isWindows) fs.chmodSync(socketPath, 0o600)
+
+    const metadata: HostMetadata = {
+      pid: process.pid,
+      socketPath,
+      hostVersion: this.options.hostVersion,
+      protocolVersion: PROTOCOL_VERSION,
+      startedAt: Date.now(),
+      origin: this.options.origin,
+      extension: this.extension ?? {}
+    }
+    const metadataPath = path.join(runDir, `${this.id}.json`)
+    const tmpPath = `${metadataPath}.tmp`
+    fs.writeFileSync(tmpPath, JSON.stringify(metadata, null, 2), { mode: 0o600 })
+    fs.renameSync(tmpPath, metadataPath)
+    this.metadataPath = metadataPath
+  }
+
+  private removePublishedFiles(): void {
+    if (this.metadataPath) fs.rmSync(this.metadataPath, { force: true })
+    if (this.socketPath && process.platform !== 'win32') fs.rmSync(this.socketPath, { force: true })
+  }
+
+  private acceptClient(socket: net.Socket): void {
+    if (this.closed) {
+      socket.destroy()
+      return
+    }
+    const client: HostClient = {
+      clientId: String(++this.clientSequence),
+      socket,
+      connectedAt: Date.now(),
+      helloDone: false
+    }
+    this.clients.set(client.clientId, client)
+    const decoder = new FrameDecoder(INBOUND_FRAME_LIMIT, (message) => this.handleClientMessage(client, message))
+    socket.on('data', (chunk) => {
+      try {
+        decoder.push(chunk)
+      } catch (err) {
+        this.log(`客户端 ${client.clientId} 发来无效帧，断开: ${err instanceof Error ? err.message : String(err)}`)
+        socket.destroy()
+      }
+    })
+    socket.on('error', () => {})
+    socket.on('close', () => this.removeClient(client))
+  }
+
+  private handleClientMessage(client: HostClient, message: unknown): void {
+    if (this.closed || !isRecord(message)) return
+    const id = message.id
+    if (message.type === 'hello') {
+      this.handleClientHello(client, message)
+      return
+    }
+    if (message.type === 'host/restart') {
+      this.handleRestart(client, isJsonRpcId(id) ? id : undefined)
+      return
+    }
+    if (
+      message.type === undefined &&
+      message.jsonrpc === '2.0' &&
+      typeof message.method === 'string' &&
+      isJsonRpcId(id)
+    ) {
+      if (!client.helloDone || isReverseCallMethod(message.method)) {
+        this.rejectInvalid(client, id, client.helloDone ? `客户端不能调用 ${message.method}` : '请先发送 hello')
+        return
+      }
+      this.forwardToExtension(client, message, id)
+      return
+    }
+    if (isJsonRpcId(id)) this.rejectInvalid(client, id, '不支持的消息')
+  }
+
+  private handleClientHello(client: HostClient, message: Record<string, any>): void {
+    if (!isProtocolCompatible(message.protocolVersion)) {
+      client.socket.end(
+        encodeFrame({
+          type: 'hello_error',
+          reason: 'protocol_mismatch',
+          protocolVersion: PROTOCOL_VERSION,
+          hostVersion: this.options.hostVersion
+        })
+      )
+      return
+    }
+    client.name = typeof message.name === 'string' && message.name ? message.name.slice(0, 100) : 'unknown'
+    client.pid = typeof message.pid === 'number' ? message.pid : undefined
+    client.session =
+      typeof message.session === 'string' && SESSION_PATTERN.test(message.session) ? message.session : undefined
+    client.helloDone = true
+    this.writeToClient(client, {
+      type: 'hello_ok',
+      protocolVersion: PROTOCOL_VERSION,
+      hostVersion: this.options.hostVersion,
+      capabilities: { ...HOST_CAPABILITIES, session: this.extensionSupportsSession },
+      extension: this.extension
+    })
+    this.broadcastClients()
+  }
+
+  private forwardToExtension(client: HostClient, message: Record<string, any>, id: JsonRpcId): void {
+    const routeId = `${this.routePrefix}:${client.clientId}:${String(id)}`
+    // client 由 host 写入，覆盖客户端自带的同名字段
+    const caller = {
+      id: client.clientId,
+      name: client.name ?? 'unknown',
+      ...(client.session ? { session: client.session } : {})
+    }
+    if (!this.writeToExtension({ ...message, id: routeId, client: caller })) {
+      this.writeToClient(client, {
+        jsonrpc: '2.0',
+        id,
+        error: { code: BRIDGE_ERROR_CODE.REQUEST_TOO_LARGE, message: '请求过大，超过发往浏览器的单条消息上限' }
+      })
+      return
+    }
+    this.pending.set(routeId, { client, originalId: id })
+  }
+
+  private handleRestart(client: HostClient, id: JsonRpcId | undefined): void {
+    const busy = (this.terminals?.hasSessions() ?? false) || this.runningBash.size > 0
+    if (busy) {
+      if (id !== undefined) {
+        this.writeToClient(client, {
+          jsonrpc: '2.0',
+          id,
+          error: { code: BRIDGE_ERROR_CODE.HOST_BUSY, message: '本机组件正在运行终端或命令，新版本将在下次连接时生效' }
+        })
+      }
+      return
+    }
+    this.log('收到 host/restart，退出')
+    if (id === undefined) {
+      this.shutdown(0)
+      return
+    }
+    client.socket.write(encodeFrame({ jsonrpc: '2.0', id, result: { ok: true } }), () => this.shutdown(0))
+  }
+
+  private rejectInvalid(client: HostClient, id: JsonRpcId, message: string): void {
+    this.writeToClient(client, { jsonrpc: '2.0', id, error: { code: BRIDGE_ERROR_CODE.INVALID_REQUEST, message } })
+  }
+
+  private writeToClient(client: HostClient, message: unknown): void {
+    if (client.socket.destroyed) return
+    client.socket.write(encodeFrame(message))
+  }
+
+  private removeClient(client: HostClient): void {
+    if (!this.clients.delete(client.clientId)) return
+    for (const [routeId, route] of this.pending) {
+      if (route.client === client) this.pending.delete(routeId)
+    }
+    if (client.helloDone) this.broadcastClients()
+  }
+
+  private broadcastClients(): void {
+    if (this.closed || !this.extension) return
+    const clients = [...this.clients.values()]
+      .filter((client) => client.helloDone)
+      .map((client) => ({
+        clientId: client.clientId,
+        name: client.name ?? 'unknown',
+        ...(client.pid !== undefined ? { pid: client.pid } : {}),
+        connectedAt: client.connectedAt
+      }))
+    this.writeToExtension({ type: 'clients', clients })
+  }
+}
+
+/** 删除 PID 已不存在的 host 留下的元数据与 socket */
+export function removeStaleHosts(runDir: string): void {
+  let entries: string[]
+  try {
+    entries = fs.readdirSync(runDir)
+  } catch {
+    return
+  }
+  for (const name of entries) {
+    if (!name.endsWith('.json')) continue
+    const file = path.join(runDir, name)
+    let metadata: Partial<HostMetadata>
+    try {
+      metadata = JSON.parse(fs.readFileSync(file, 'utf8'))
+    } catch {
+      continue
+    }
+    if (typeof metadata.pid !== 'number' || isProcessAlive(metadata.pid)) continue
+    fs.rmSync(file, { force: true })
+    const socketPath = metadata.socketPath
+    if (typeof socketPath === 'string' && path.dirname(socketPath) === runDir) {
+      fs.rmSync(socketPath, { force: true })
+    }
+  }
+}
+
+/** `webmcp-cli --mode wxt native-host`：由浏览器按清单启动 */
+export function runNativeHost(args: string[]): void {
+  const log = (message: string) => process.stderr.write(`[webmcp-cli native-host] ${message}\n`)
+  // stdout 只承载帧，任何模块的 console 输出都改写到 stderr
+  console.log = console.info = console.debug = console.warn = (...items: unknown[]) => console.error(...items)
+  applyEnvSnapshot(loadEnvSnapshot())
+
+  const host = new NativeHost({
+    input: process.stdin,
+    output: process.stdout,
+    runDir: defaultRunDir(),
+    hostVersion: packageJson.version,
+    origin: args.find((arg) => arg.startsWith('chrome-extension://')),
+    onExit: (code) => process.exit(code),
+    log
+  })
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+    process.on(signal, () => host.shutdown(0))
+  }
+  host.start()
+}
