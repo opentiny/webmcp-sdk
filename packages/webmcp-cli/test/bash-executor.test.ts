@@ -234,8 +234,9 @@ describe('BashExecutor', () => {
   })
 
   describe('伪终端模式结束整个命令会话', () => {
-    // trap 让 shell 与后台 sleep 都忽略 SIGHUP：PTY 关闭不会结束它们
-    const command = 'trap "" HUP; echo "shell=$$"; sleep 30 & echo "child=$!"; wait'
+    // trap 让 shell 与后台 sleep 都忽略 SIGHUP：PTY 关闭不会结束它们。
+    // sleep 有限寿命：修复失效时进程自行结束，测试不对从输出解析出的 PID 发信号
+    const command = 'trap "" HUP; echo "shell=$$"; sleep 10 & echo "child=$!"; wait'
 
     async function runUntilPids(options: { signal?: AbortSignal; timeoutMs?: number }) {
       let output = ''
@@ -247,19 +248,32 @@ describe('BashExecutor', () => {
         ...options,
         onOutput: (chunk) => {
           output += chunk.text
-          const shell = /shell=(\d+)/.exec(output)
-          const child = /child=(\d+)/.exec(output)
+          // 输出可能在 PID 中间分块，只认以换行结束的整行
+          const shell = /^shell=([1-9]\d*)\r?\n/m.exec(output)
+          const child = /^child=([1-9]\d*)\r?\n/m.exec(output)
           if (shell && child) resolvePids([Number(shell[1]), Number(child[1])])
         }
       }).catch((err) => err)
-      return { pids: await pidsReady, result }
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const pids = await Promise.race([
+          pidsReady,
+          result.then((settled) => {
+            throw new Error(`命令在输出 PID 前结束：${settled?.message ?? JSON.stringify(settled)}；输出：${output}`)
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`5 秒内没有读到 PID；输出：${output}`)), 5000)
+          })
+        ])
+        return { pids, result }
+      } finally {
+        clearTimeout(timer)
+      }
     }
 
     async function survivors(pids: number[]): Promise<number[]> {
       for (let i = 0; i < 40 && pids.some(isProcessAlive); i++) await new Promise((r) => setTimeout(r, 50))
-      const alive = pids.filter(isProcessAlive)
-      for (const pid of alive) process.kill(pid, 'SIGKILL')
-      return alive
+      return pids.filter(isProcessAlive)
     }
 
     it('复现：host 退出时中止 tty 命令，忽略 SIGHUP 的命令与其后台进程仍在运行；应全部结束', async () => {
