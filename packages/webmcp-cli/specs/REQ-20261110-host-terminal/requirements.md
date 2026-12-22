@@ -4,7 +4,7 @@
 
 - 状态：已交付
 - 主责包：`packages/webmcp-cli`
-- 部分取代：终端背压改按本机组件 stdout 的 `writableLength` 计算，阈值不变；见 `REQ-20261214-wxt-native-messaging`。
+- 部分取代：扩展连接改为 Native Messaging（`REQ-20261214-wxt-native-messaging`）后，用户故事 6（新连接替换旧连接）不再适用：每个扩展连接对应一个 host 进程，连接结束时 host 结束全部终端后退出；用户故事 7 的背压改按 host stdout 的 `writableLength` 计算，阈值不变。用户故事 5 的非法 id 处理继续有效，由 `native-host.ts` 实现。`bridge-client.ts` 已删除，其桥接职责由 `src/bridge/native-host.ts` 承担。
 - 关联 Issue：
 
 ## 背景

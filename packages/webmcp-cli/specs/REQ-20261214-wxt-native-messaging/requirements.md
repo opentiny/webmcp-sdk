@@ -4,7 +4,7 @@
 
 - 状态：已实现（Windows 待实现，见 `tasks.md`）
 - 主责包：`packages/webmcp-cli`
-- 取代：`REQ-20260921-wxt-bridge-merge` 中的 WebSocket 传输、Token 鉴权、守护进程与 `token` / `stop` 命令；该 Spec 的 JSON-RPC 方法与参数继续有效。`REQ-20261110-host-terminal`、`REQ-20261204-multi-session-terminal` 的终端语义不变，只是承载通道从 WebSocket 换成 stdio。
+- 取代：`REQ-20260921-wxt-bridge-merge` 中的 WebSocket 传输、Token 鉴权、守护进程与 `token` / `stop` 命令；该 Spec 的 JSON-RPC 方法与参数继续有效。`REQ-20261110-host-terminal`、`REQ-20261204-multi-session-terminal` 的终端语义不变，只是承载通道从 WebSocket 换成 stdio；其中「新扩展连接替换旧连接」不再适用（每个扩展连接对应一个 host 进程），背压改按 stdout 的 `writableLength` 计算。
 
 ## 背景
 
@@ -69,7 +69,7 @@ WXT 模式原先由 CLI 在 `127.0.0.1:18999` 拉起守护进程，扩展与 CLI
 | 扩展 → host | `{ type: 'client/disconnect' }`                                                                         | `clientId`。host 断开该客户端                                                                                                                                             |
 | host → 扩展 | JSON-RPC 请求                                                                                           | 客户端的页面请求，`id` 改写为路由 `id`（§6），并写入 `client: { id, name, session? }`（§13）                                                                              |
 | 扩展 → host | JSON-RPC 响应、`notification/sub_agent_progress`                                                        | 按路由 `id`（进度用 `params.requestId`）送回发起的客户端                                                                                                                  |
-| 扩展 → host | JSON-RPC 请求                                                                                           | 反向调用：`system/bash`、`system/pick_directory`、`terminal/open`、`terminal/input`、`terminal/resize`、`terminal/close`。其他方法回 `-32601`                             |
+| 扩展 → host | JSON-RPC 请求                                                                                           | 反向调用：`system/bash`、`system/pick_directory`、`terminal/open`、`terminal/input`、`terminal/resize`、`terminal/close`。其他方法回 `-32601`。`id` 须为字符串、有限数字或 `null`；其他值不执行，回 `{ id: null, error: { code: -32602 } }`，不回显原 `id`（沿用 `REQ-20261110-host-terminal` 用户故事 5 的错误码）。不带 `id` 的请求按通知处理，不执行                             |
 | host → 扩展 | JSON-RPC 响应、`notification/bash_output`、`notification/terminal_output`、`notification/terminal_exit` | 反向调用的结果与流式输出                                                                                                                                                  |
 
 **客户端 ⇄ host**
@@ -203,10 +203,11 @@ webmcp-cli --mode wxt install --refresh-env
 20. `doctor` 应该显示当前会话与取值来源；没有会话时说明归入共享会话。
 21. 当命令行带 `--token` 或 `--ws-port`（含 `=<值>` 写法）时，CLI 应该报选项已移除并以非零码退出，不连接 host、不启动 MCP server，输出与日志不包含该选项的值。
 22. 当 `install` 的 `--user-data-dir` 后紧跟另一个选项、`--browser=` 给出空值、`run` 或 `agent run` 带未知选项或多余的位置参数时，CLI 应该报参数错误，且在没有浏览器时也先报参数错误而不是 `-32063`。
+23. 当扩展的反向调用 `id` 为数组、对象或布尔值时，host 应该回 `id` 为 `null`、错误码 `-32602` 的响应，不执行命令；`id` 为 `null` 时照常执行。
 
 ## 完成定义
 
 - [x] `design.md`、`tasks.md` 已齐
-- [x] AC1–AC22 有对应单元测试（见 `tasks.md`）并通过
+- [x] AC1–AC23 有对应单元测试（见 `tasks.md`）并通过
 - [x] 旧 Spec 与 `README.md`、`docs/` 中的 Token、端口、守护进程描述已更新
 - [x] macOS 端到端验证通过（见 `tasks.md` T8）

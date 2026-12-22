@@ -1,5 +1,7 @@
 # Spec：宿主机命令与交互终端 - tasks.md
 
+> Task 4、Task 5 中的 `bridge-client.ts` 与 `bridge-client.test.ts` 已随 `REQ-20261214-wxt-native-messaging` 删除：非法 id 的拒绝现由 `native-host.ts` 实现，测试在 `test/native-host.test.ts`；连接替换不再适用，背压改按 host stdout 计算。
+
 ## 任务列表
 
 - [x] Task 1: `tty: true` 时向命令交付 EOF，并保留终端 stdout

@@ -293,6 +293,37 @@ describe('native-host 执行扩展的反向调用', () => {
     extension.send({ jsonrpc: '2.0', id: 'f1', method: 'fs/read', params: {} })
     expect(await extension.next((frame) => frame.id === 'f1')).toMatchObject({ error: { code: -32601 } })
   })
+
+  it('复现：反向调用的 id 为数组、对象或布尔值时被静默丢弃，扩展只能等到超时；应回 id 为 null 的 -32602，且不执行、不回显原 id', async () => {
+    const executed: string[] = []
+    const executeBash = async (params: ExecBashParams): Promise<ExecBashResult> => {
+      executed.push(params.command)
+      return { stdout: 'ok', stderr: '', exitCode: 0 }
+    }
+    const { extension } = await startReadyHost(makeRunDir(), { executeBash })
+    const badIds = [['nested', ['id']], { id: 1 }, true]
+    for (const [index, id] of badIds.entries()) {
+      const from = extension.frames.length
+      extension.send({ jsonrpc: '2.0', id, method: 'system/bash', params: { command: `echo should_not_run_${index}` } })
+      const response = await extension.next((frame) => frame.error !== undefined, from)
+      expect(response).toMatchObject({ id: null, error: { code: -32602 } })
+      expect(JSON.stringify(response)).not.toContain('nested')
+    }
+    expect(executed).toEqual([])
+
+    // 不带 id 的 system/bash 是通知：不执行、不回复；之后的合法请求照常执行
+    extension.send({ jsonrpc: '2.0', method: 'system/bash', params: { command: 'echo notification' } })
+    extension.send({ jsonrpc: '2.0', id: 'ok-1', method: 'system/bash', params: { command: 'echo fine' } })
+    expect(await extension.next((frame) => frame.id === 'ok-1')).toMatchObject({ result: { stdout: 'ok' } })
+    expect(executed).toEqual(['echo fine'])
+  })
+
+  it('反向调用的 id 为 null 时照常执行，响应 id 为 null（沿用原终端契约）', async () => {
+    const executeBash = async (): Promise<ExecBashResult> => ({ stdout: 'null-id', stderr: '', exitCode: 0 })
+    const { extension } = await startReadyHost(makeRunDir(), { executeBash })
+    extension.send({ jsonrpc: '2.0', id: null, method: 'system/bash', params: { command: 'echo x' } })
+    expect(await extension.next((frame) => frame.result?.stdout === 'null-id')).toMatchObject({ id: null })
+  })
 })
 
 describe('native-host 重启与退出', () => {

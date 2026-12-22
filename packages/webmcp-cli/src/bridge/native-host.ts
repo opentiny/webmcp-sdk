@@ -92,6 +92,8 @@ export interface NativeHostOptions {
 }
 
 type JsonRpcId = string | number
+/** 扩展的反向调用沿用原终端契约，另外接受 null（JSON-RPC 允许） */
+type ReverseCallId = JsonRpcId | null
 
 interface HostClient {
   clientId: string
@@ -111,6 +113,10 @@ interface PendingRoute {
 
 function isJsonRpcId(id: unknown): id is JsonRpcId {
   return typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))
+}
+
+function isReverseCallId(id: unknown): id is ReverseCallId {
+  return id === null || isJsonRpcId(id)
 }
 
 function isRecord(value: unknown): value is Record<string, any> {
@@ -142,7 +148,7 @@ function splitText(text: string, size: number): string[] {
 }
 
 /** 截断 stdout / stderr 尾部，直到整个响应帧不超过上限 */
-export function fitBashResponse(id: JsonRpcId, result: ExecBashResult, limit = HOST_TO_EXTENSION_FRAME_LIMIT) {
+export function fitBashResponse(id: ReverseCallId, result: ExecBashResult, limit = HOST_TO_EXTENSION_FRAME_LIMIT) {
   let fitted: ExecBashResult = { ...result }
   let response = { jsonrpc: '2.0' as const, id, result: fitted }
   let size = jsonByteLength(response)
@@ -346,7 +352,15 @@ export class NativeHost {
 
   private async handleReverseCall(message: Record<string, any>): Promise<void> {
     const { id, method, params } = message
-    if (!isJsonRpcId(id)) return
+    if (!isReverseCallId(id)) {
+      // 原终端契约：不执行，响应 id 为 null，不回显原 id
+      this.writeToExtension({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: BRIDGE_ERROR_CODE.INVALID_PARAMS, message: '无效的请求 id' }
+      })
+      return
+    }
     try {
       switch (method) {
         case BRIDGE_METHODS.SYSTEM_BASH:
@@ -384,7 +398,7 @@ export class NativeHost {
     }
   }
 
-  private async runBash(id: JsonRpcId, params: Record<string, any>): Promise<void> {
+  private async runBash(id: ReverseCallId, params: Record<string, any>): Promise<void> {
     const controller = new AbortController()
     this.runningBash.add(controller)
     try {
@@ -406,11 +420,11 @@ export class NativeHost {
   }
 
   /** 反向调用的成功结果；超限时改发 -32060 */
-  private respondToExtension(id: JsonRpcId, result: unknown): void {
+  private respondToExtension(id: ReverseCallId, result: unknown): void {
     if (!this.writeToExtension({ jsonrpc: '2.0', id, result })) this.respondTooLarge(id)
   }
 
-  private respondTooLarge(id: JsonRpcId): void {
+  private respondTooLarge(id: ReverseCallId): void {
     this.writeToExtension({
       jsonrpc: '2.0',
       id,
