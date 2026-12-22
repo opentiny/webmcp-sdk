@@ -11,7 +11,7 @@ import {
   findRemovedWxtOption,
   parseAgentRunArgs,
   parseOptions,
-  parseTabId,
+  parseTabId as parseWxtTabId,
   parseWxtRunArgs,
   prepareRunArgsJson,
   rejectExtraArgs
@@ -518,7 +518,7 @@ async function handleWxtMode(argv: string[]): Promise<void> {
     const options = parseOptions(commandArgs, { values: ['--tab'], flags: ['--json'] })
     rejectExtraArgs(options.rest, 'state 只接受 --tab 与 --json')
     const tabValue = options.values['--tab']?.[0]
-    stateTabId = tabValue === undefined ? undefined : parseTabId(tabValue)
+    stateTabId = tabValue === undefined ? undefined : parseWxtTabId(tabValue)
   } else if (command === 'run') {
     runArgs = parseWxtRunArgs(commandArgs)
     if (!runArgs.toolName) throw new Error('请提供工具名称')

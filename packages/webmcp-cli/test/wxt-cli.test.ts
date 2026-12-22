@@ -95,6 +95,13 @@ describe('WXT 命令参数在连接浏览器之前校验', () => {
     expect(result.stderr).not.toContain('-32063')
   })
 
+  it('复现：state --tab 用了 bin.ts 中同名的旧 parseTabId，非数字的 Tab ID 没有被拒绝；应先报参数错误', async () => {
+    const result = await runWxt(['state', '--tab', '12abc'])
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain('--tab 需要数字 Tab ID')
+    expect(result.stderr).not.toContain('-32063')
+  })
+
   it('复现：--browser= 回退到 WEBMCP_BROWSER；应报值不能为空', async () => {
     const result = await runWxt(['--browser=', 'state'], { WEBMCP_BROWSER: 'edge' })
     expect(result.exitCode).not.toBe(0)
