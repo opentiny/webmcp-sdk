@@ -1,8 +1,11 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { registerWxtMcpServer } from '../src/mcp/server.js'
+import { WxtBrowserAdapter } from '../src/adapters/wxt-adapter.js'
 import { autoRespond, makeRunDir, startReadyHost, stopAllHosts } from './helpers/native-host-harness.js'
 
 const cleanups: Array<() => void | Promise<void>> = []
@@ -77,5 +80,40 @@ describe('WXT 模式 MCP server 按需连接浏览器', () => {
     cleanups.push(autoRespond(restarted.extension))
     expect((await client.callTool({ name: 'browser_state', arguments: {} })).isError).toBeFalsy()
     expect(other.extension.frames.some((frame) => frame.method === 'browser/state')).toBe(false)
+  })
+
+  it('复现：扩展握手不带 instanceId 时没有固定实例，断开后改连另一个浏览器；应报 -32065 且不向其他浏览器发请求', async () => {
+    const runDir = makeRunDir()
+    const client = await startMcp(runDir)
+    const first = await startReadyHost(runDir, {}, { instanceId: undefined })
+    cleanups.push(autoRespond(first.extension))
+    expect((await client.callTool({ name: 'browser_state', arguments: {} })).isError).toBeFalsy()
+    expect((await client.callTool({ name: 'browser_state', arguments: {} })).isError).toBeFalsy()
+
+    first.input.end()
+    await first.exited
+    await new Promise((r) => setTimeout(r, 50))
+    const other = await startReadyHost(runDir, {}, { instanceId: 'inst-b' })
+    cleanups.push(autoRespond(other.extension))
+    const gone = await client.callTool({ name: 'browser_state', arguments: {} })
+    expect(gone.isError).toBe(true)
+    expect(resultText(gone)).toContain('-32065')
+    expect(other.extension.frames.some((frame) => frame.method === 'browser/state')).toBe(false)
+  })
+
+  it('元数据中的 instanceId 与握手返回的不一致时关闭连接，不发请求', async () => {
+    const runDir = makeRunDir()
+    const real = await startReadyHost(runDir, {}, { instanceId: 'inst-a' })
+    cleanups.push(autoRespond(real.extension))
+    // 另一份元数据声明 inst-x，socket 却指向 inst-a 的 host
+    const metadata = JSON.parse(fs.readFileSync(path.join(runDir, `${real.id}.json`), 'utf8'))
+    metadata.extension.instanceId = 'inst-x'
+    metadata.startedAt += 1
+    fs.writeFileSync(path.join(runDir, 'forged.json'), JSON.stringify(metadata), { mode: 0o600 })
+
+    const adapter = new WxtBrowserAdapter({ runDir, target: 'inst-x', clientName: 'test' })
+    cleanups.push(() => adapter.dispose())
+    await expect(adapter.getState()).rejects.toThrow(/-32065/)
+    expect(real.extension.frames.some((frame) => frame.method === 'browser/state')).toBe(false)
   })
 })

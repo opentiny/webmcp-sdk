@@ -12,6 +12,7 @@
 - [x] T10：入口拒绝已移除的 `--token`、`--ws-port`，错误输出与日志不带原始参数（AC21，`test/wxt-cli.test.ts`）
 - [x] T11：WXT 命令参数一次扫描解析，各命令只接受自己的选项，`state` / `run` / `agent run` 在连接前校验，`--tab` 限安全整数（AC22，`test/parse-run-args.test.ts`、`test/wxt-cli.test.ts`）
 - [x] T12：`FrameDecoder` 每字节只复制一次（`test/frame.test.ts`）
+- [x] T13：`WxtBrowserAdapter` 在扩展未提供 `instanceId` 时断线后不改连，连接时核对元数据与握手的 `instanceId`（AC12，`test/wxt-mcp-server.test.ts`）
 
 ## 后续（不在本 Spec 范围）
 

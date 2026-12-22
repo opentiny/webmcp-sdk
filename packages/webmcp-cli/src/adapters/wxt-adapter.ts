@@ -3,6 +3,7 @@
  *
  * 经本机组件（native-host）与浏览器扩展通信的 BrowserAdapter，复用用户已有的浏览器数据与账号。
  * 第一次调用时才发现并连接 host，连上后按扩展 instanceId 固定实例：之后实例消失报 -32065，不改选别的浏览器。
+ * 扩展没有提供 instanceId 时无法确认重连目标，连接断开后同样报 -32065。
  */
 
 import { BRIDGE_ERROR_CODE, BRIDGE_METHODS } from '../bridge/protocol.js'
@@ -33,7 +34,8 @@ export interface WxtAdapterOptions {
 export class WxtBrowserAdapter implements BrowserAdapter {
   private connection: HostConnection | null = null
   private connecting: Promise<HostConnection> | null = null
-  private pinnedInstanceId?: string
+  /** undefined：尚未连接成功；string：只重连该实例；null：连过但扩展没有提供 instanceId，断开后不再重连 */
+  private pinnedInstanceId: string | null | undefined
   private warnedSessionUnsupported = false
 
   constructor(private readonly options: WxtAdapterOptions = {}) {}
@@ -110,9 +112,15 @@ export class WxtBrowserAdapter implements BrowserAdapter {
   }
 
   private async connect(): Promise<HostConnection> {
+    if (this.pinnedInstanceId === null) {
+      throw new BridgeError(
+        BRIDGE_ERROR_CODE.BROWSER_NOT_FOUND,
+        '本会话连接的浏览器没有提供 instanceId，连接断开后无法确认重连目标，不会改连其他浏览器。请重启 MCP 会话'
+      )
+    }
     const candidates = await discoverHosts({ runDir: this.options.runDir })
     let candidate
-    if (this.pinnedInstanceId) {
+    if (this.pinnedInstanceId !== undefined) {
       const pinned = this.pinnedInstanceId
       candidate = candidates.find((item) => item.metadata.extension.instanceId === pinned)
       if (!candidate) {
@@ -127,8 +135,18 @@ export class WxtBrowserAdapter implements BrowserAdapter {
     const name = typeof this.options.clientName === 'function' ? this.options.clientName() : this.options.clientName
     const session = this.options.session
     const connection = await HostConnection.open(candidate, { name: name || 'webmcp-cli', session: session?.session })
+    // 元数据与 socket 另一端的扩展必须是同一实例，否则请求会发给没有选中的浏览器
+    const expected = candidate.metadata.extension.instanceId || undefined
+    const actual = connection.hello.extension?.instanceId || undefined
+    if (expected !== actual) {
+      connection.close()
+      throw new BridgeError(
+        BRIDGE_ERROR_CODE.BROWSER_NOT_FOUND,
+        `元数据中的浏览器实例（${expected ?? '未知'}）与握手返回的实例（${actual ?? '未知'}）不一致，未发送请求`
+      )
+    }
     if (session?.session && !connection.hello.capabilities?.session) this.handleSessionUnsupported(connection, session)
-    this.pinnedInstanceId ??= connection.hello.extension?.instanceId ?? candidate.metadata.extension.instanceId
+    if (this.pinnedInstanceId === undefined) this.pinnedInstanceId = actual ?? null
     this.connection = connection
     return connection
   }

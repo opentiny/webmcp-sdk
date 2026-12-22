@@ -144,7 +144,7 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
   - 各命令只接受自己的选项，未知选项与多余的位置参数报错：`install` 接受 `--extension-id`、`--user-data-dir`、`--package`、`--force`、`--refresh-env`；`doctor` 接受 `--user-data-dir`；`mcp` 接受 `--agent`；`state` 接受 `--tab`、`--json`；`run` 接受 `--tab` 与 `--json`，参数须是一个 JSON 对象；`agent run` 恰好一个指令，接受 `--max-steps`（1–20 的整数）、`--tab`、`--json`。`tabs`、`skills` 沿用原有解析。
   - `--tab` 须是安全整数范围内的十进制数字。
   - `state`、`run`、`agent run` 的参数在发现与连接 host 之前校验，参数错误不会被 `-32063` 掩盖，也不会发出请求。
-- **MCP server**：启动时不连接 host，直接完成初始化与工具注册。第一次工具调用时发现并固定实例（按 `instanceId`），之后实例消失报 `-32065`，不改选；固定之前找不到 host 报 `-32063`，下次调用重新发现。客户端名称取 MCP 客户端在 `initialize` 中声明的名称。
+- **MCP server**：启动时不连接 host，直接完成初始化与工具注册。第一次工具调用时发现并固定实例（按 `instanceId`），之后实例消失报 `-32065`，不改选；固定之前找不到 host 报 `-32063`，下次调用重新发现。扩展握手没有提供 `instanceId` 时，当前连接照常使用，连接断开后报 `-32065`，不重新选择。每次连接都核对元数据与握手 `hello_ok.extension` 中的 `instanceId`，不一致时关闭连接、报 `-32065`，不发请求。客户端名称取 MCP 客户端在 `initialize` 中声明的名称。
 
 ### 10. 安装
 
@@ -192,7 +192,7 @@ webmcp-cli --mode wxt install --refresh-env
 9. 当运行目录权限宽于 0700 时，客户端应该拒绝连接。
 10. 当有多个 host 且未指定目标时，客户端应该报 `-32064` 并列出候选；指定的目标不存在时报 `-32065`，不改选。
 11. 当客户端等待响应期间 host 退出时，请求应该以 `-32061` 结束且不自动重试。
-12. 当浏览器在 MCP server 之后启动时，MCP 初始化应该成功，首次工具调用报 `-32063`，host 出现后的调用成功；固定实例消失后报 `-32065`。
+12. 当浏览器在 MCP server 之后启动时，MCP 初始化应该成功，首次工具调用报 `-32063`，host 出现后的调用成功；固定实例消失后报 `-32065`；扩展没有提供 `instanceId` 时，连接断开后报 `-32065` 而不是改连其他浏览器；元数据与握手的 `instanceId` 不一致时报 `-32065` 且不发请求。
 13. `install` 应该合并已有清单的 `allowed_origins`、不隐式降级（`0.2.0-alpha.10` 高于 `0.2.0-alpha.2`），保存的 `PATH` 不含 `/_npx/` 与 `node_modules/.bin` 项；包装脚本未变时仍通知运行旧版本的 host 重启。
 14. 当 host 在运行而 socket 拒绝当前进程连接时，客户端应该报 `-32066`（不是 `-32063`），错误信息包含运行目录。
 15. 客户端应该依次取 `--session`、`WEBMCP_SESSION`、`CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`DSH_SESSION_ID`，自动取得的值加客户端前缀；都没有时 CLI 不带会话，MCP server 每个进程生成不同的随机会话；显式值不合法时报 `-32602`。
