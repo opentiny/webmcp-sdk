@@ -24,7 +24,7 @@ flowchart TB
         subgraph ModeTools["模式 A: 细粒度工具调度 (默认 Tools 模式)"]
             AgentTools["主 Agent 亲自规划每一个动作<br/>• 单步调度页面原子工具<br/>• 细粒度标签页管理与导航"]
         end
-        subgraph ModeAgent["模式 B: 高层任务委托 (--mode agent 子代理模式)"]
+        subgraph ModeAgent["模式 B: 高层任务委托 (mcp --agent 子代理模式)"]
             AgentSub["主 Agent 委托端侧自主闭环<br/>• 仅下发高层自然语言目标<br/>• 监听 progressToken 实时流式进度<br/>• 视觉截图与状态结果观测"]
         end
     end
@@ -43,7 +43,7 @@ flowchart TB
     end
 
     subgraph Layer3["Chrome 浏览器端侧扩展层 (tiny-robot-wxt)"]
-        subgraph BrowserInstance["Chromium 浏览器实例 (活动窗口优先)"]
+        subgraph BrowserInstance["Chromium 浏览器实例 (每个启用桥接的扩展对应一个本机组件)"]
             BG["Background Service Worker (Native Messaging 端口与路由)<br/>• connectNative 端口存在期间 SW 不被回收<br/>• 只接受七个页面侧方法<br/>• Tabs 与 Skills 原生处理<br/>• runtime.connect 长连接端口感知 Sidepanel 存活，卸载时立即快速失败"]
 
             subgraph Sidepanel["Sidepanel 运行时环境 (Tiny Robot Runtime)"]
@@ -285,11 +285,9 @@ sequenceDiagram
 
 ---
 
-## 七、 实操验证总结
+## 七、 验证范围
 
-本方案已在真实 Chrome 环境与自动化测试中得到全量验证：
-
-1. **双模式自适应切换**：支持默认的 10 工具全控制模式，以及专为减少大模型上下文开销打造的 2 核心工具子 Agent 模式（`--mode agent`）。
-2. **多实例无缝切换**：在日常 Chrome 与 WXT Dev 浏览器之间点击切换窗口，CLI 请求均 100% 精准路由至当前处于激活状态的浏览器窗口。
-3. **端到端自动化完成**：成功通过标准 MCP Stdio Client 调度子代理自主执行“打开百度填充：我是超人”，端侧自主完成 A11y 树提取、输入框定位、文本填充与结果验证闭环。
-4. **安全与稳定性**：非法 Origin 拦截率 100%；未认证消息丢弃率 100%；Sidepanel 未打开时秒级（0ms）报错返回；全量单元测试（21 项 CLI 测试 + 405 项扩展测试）全部绿灯。
+- **自动化测试**：`pnpm -F @opentiny/webmcp-cli test` 覆盖 Spec `REQ-20261214-wxt-native-messaging` 的验收标准，包括客户端发起的反向调用被拒、路由与进度只回到发起的客户端、单帧大小限制、浏览器选择与实例固定、安装与 `doctor`。
+- **端到端**：在 macOS 上用 Playwright Chromium、扩展生产构建与 `pnpm pack` 的包验证过安装与清单、启用插件后本机组件启动、目录与 socket 权限、CLI 与 MCP 调用、扩展反向调用 bash、大输出截断、客户端列表、关闭浏览器后本机组件退出。终端会话、`host/restart` 与多浏览器只有单元测试覆盖（见 Spec `tasks.md` T8）。
+- **工具模式**：默认暴露全量工具；`webmcp-cli --mode wxt mcp --agent` 收敛为子代理委托与状态查询两个工具。
+- **多浏览器**：不按窗口焦点路由。只有一个浏览器时直接使用；有多个时返回 `-32064` 并列出候选，用 `--browser` 或 `WEBMCP_BROWSER` 指定；MCP server 固定首次连接的实例，实例消失后返回 `-32065`。

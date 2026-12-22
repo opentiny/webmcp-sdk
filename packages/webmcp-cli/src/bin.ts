@@ -604,7 +604,8 @@ webmcp-cli --mode wxt — WXT 桥接模式（经浏览器扩展操作页面，�
   --browser <品牌或 instanceId>
                           多个浏览器同时连接时指定目标（也可设置 WEBMCP_BROWSER）
   --session <标识>        指定外部会话（也可设置 WEBMCP_SESSION）；不指定时取 Agent 客户端
-                          注入的会话 ID，不同会话互相看不到对方打开的 Tab
+                          注入的会话 ID。扩展支持会话隔离时，不同会话互相看不到对方打开的
+                          Tab；扩展不支持时，显式指定的会话报 -32067
   --json                  输出 JSON 格式
 
 示例：

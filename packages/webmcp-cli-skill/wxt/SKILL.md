@@ -13,7 +13,7 @@ metadata:
 
 ## 适用场景与特征
 
-- **复用真实用户数据**：直接在用户正在使用的浏览器窗口中工作，**完美继承用户的登录态、Cookie、企业内网 SSO 会话、已有标签页**，告别验证码和重新登录。
+- **复用真实用户数据**：直接在用户正在使用的浏览器窗口中工作，**完美继承用户的登录态、Cookie、企业内网 SSO 会话**，告别验证码和重新登录。外部 Agent 只操作自己用 `tabs open` 打开的标签页（见下文「状态感知与标签页管理」）。
 - **扩展与本地双向协同**：
   - 本地 Agent 可直接操控浏览器中的网页；
   - 浏览器扩展在遇到需本地环境的任务时，可经本机组件请求本地执行 bash 指令或选择目录（只有扩展能发起，CLI 不能）。
@@ -101,6 +101,8 @@ webmcp-cli --mode wxt tabs forward
 每个页面均会自动注入该工具。支持动作：
 `browserState`、`searchTree`、`click`、`fill`、`select`、`scroll`、`executeJavascript`。
 
+下面示例中的 `1024` 代表 `tabs open` 返回的 tabId。
+
 #### (1) 终端 JSON 参数转义规则
 - **bash / zsh 终端**：单引号包裹 JSON：`webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 0}'`
 - **cmd 终端**：双引号包裹，内部双引号转义：`"{\"action\": \"click\", \"index\": 0}"`
@@ -122,15 +124,15 @@ webmcp-cli --mode wxt tabs forward
 **示例：**
 ```bash
 # 精准按关键词搜索元素并获取 #N 索引
-webmcp-cli --mode wxt run page-agent-tool '{"action": "searchTree", "query": "提交"}'
-webmcp-cli --mode wxt run page-agent-tool '{"action": "searchTree", "query": "button"}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "searchTree", "query": "提交"}' --tab 1024
+webmcp-cli --mode wxt run page-agent-tool '{"action": "searchTree", "query": "button"}' --tab 1024
 ```
 
 #### (3) 获取页面无障碍树
 
 ```bash
 # 抓取完整无障碍树
-webmcp-cli --mode wxt run page-agent-tool '{"action": "browserState", "responseMode": "full"}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "browserState", "responseMode": "full"}' --tab 1024
 ```
 
 无障碍树节点格式：`- role #N [tokens] "accessible name"`
@@ -140,20 +142,20 @@ webmcp-cli --mode wxt run page-agent-tool '{"action": "browserState", "responseM
 
 ```bash
 # 点击指定索引
-webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}' --tab 1024
 
 # 输入文本
-webmcp-cli --mode wxt run page-agent-tool '{"action": "fill", "index": 15, "text": "华为商城"}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "fill", "index": 15, "text": "华为商城"}' --tab 1024
 
 # 下拉选择：text 填选项文字（去掉首尾空白后需完全一致），不按 value 匹配
-webmcp-cli --mode wxt run page-agent-tool '{"action": "select", "index": 8, "text": "研发部"}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "select", "index": 8, "text": "研发部"}' --tab 1024
 
 # 页面滚动：down 为 true 向下、false 向上；numPages 为页数（0.5 = 半页，1.0 = 一页）
 # 按像素滚动时把 numPages 换成 pixels，down 或 right 仍要提供
-webmcp-cli --mode wxt run page-agent-tool '{"action": "scroll", "down": true, "numPages": 0.5}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "scroll", "down": true, "numPages": 0.5}' --tab 1024
 
-# 在指定标签页上操作：--tab 写在 JSON 之后
-webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}' --tab 1024
+# --tab 也可以写在 JSON 之前，或写成 --tab=1024
+webmcp-cli --mode wxt run page-agent-tool --tab=1024 '{"action": "click", "index": 12}'
 ```
 
 > **提示**：操作完成后工具会自动返回最新界面的 diff 增量，优先分析 diff 决定下一步，无需重复抓取全局树。
