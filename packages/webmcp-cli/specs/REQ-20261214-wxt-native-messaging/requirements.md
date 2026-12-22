@@ -163,7 +163,7 @@ webmcp-cli --mode wxt install --refresh-env
 
 ### 12. 删除
 
-`daemon`、`server`、`stop`、`token` 子命令与 `--token`、`--ws-port` 选项、18999 端口、Token 文件、PID 文件。执行已删除的命令时提示改用 `install`。
+`daemon`、`server`、`stop`、`token` 子命令与 `--token`、`--ws-port` 选项、18999 端口、Token 文件、PID 文件。执行已删除的命令时提示改用 `install`。命令行出现 `--token`、`--ws-port`（含 `--name=<值>` 写法，位置不限）时，在连接 host、安装、写环境快照与 MCP 初始化之前报错退出；提示只含选项名，stdout、stderr 与日志都不包含参数值。
 
 ### 13. 会话
 
@@ -197,10 +197,11 @@ webmcp-cli --mode wxt install --refresh-env
 18. 当客户端显式指定了会话而扩展未声明会话能力时，客户端应该报 `-32067` 且不发出请求。
 19. 当客户端的会话是自动取得的而扩展未声明会话能力时，客户端应该在 stderr 提示一次，请求照常发出。
 20. `doctor` 应该显示当前会话与取值来源；没有会话时说明归入共享会话。
+21. 当命令行带 `--token` 或 `--ws-port`（含 `=<值>` 写法）时，CLI 应该报选项已移除并以非零码退出，不连接 host、不启动 MCP server，输出与日志不包含该选项的值。
 
 ## 完成定义
 
 - [x] `design.md`、`tasks.md` 已齐
-- [x] AC1–AC20 有对应单元测试（见 `tasks.md`）并通过
+- [x] AC1–AC21 有对应单元测试（见 `tasks.md`）并通过
 - [x] 旧 Spec 与 `README.md`、`docs/` 中的 Token、端口、守护进程描述已更新
 - [x] macOS 端到端验证通过（见 `tasks.md` T8）

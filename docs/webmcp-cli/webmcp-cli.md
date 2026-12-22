@@ -254,7 +254,7 @@ npx -y @opentiny/webmcp-cli@<版本> --mode wxt install --extension-id <扩展 I
 > 命令报 `-32066` 时，浏览器的本机组件在运行，但当前进程无权连接 `~/.robot-wxt/run/` 中的 socket，通常是 Agent 的沙箱拦截了 Unix socket。Claude Code 开启 Bash 沙箱时，在 `sandbox.network.allowUnixSockets` 中加入该目录的绝对路径（或设置 `allowAllUnixSockets: true`）；Codex 在 `workspace-write` 模式下设置 `sandbox_workspace_write.network_access = true`。
 
 > [!NOTE]
-> Windows 暂不支持 `install`。从旧版本升级时，旧的 WebSocket 守护进程不会自动退出，但已不再使用；`doctor` 会提示其 PID，可手动结束。
+> Windows 暂不支持 `install`。从旧版本升级时，旧的 WebSocket 守护进程不会自动退出，但已不再使用；`doctor` 会提示其 PID，可手动结束。脚本或 MCP 配置中的 `--token`、`--ws-port` 需要删除，带这两个选项的命令会报错退出。
 
 ### state / run / tabs —— 与 CDP 模式同构
 

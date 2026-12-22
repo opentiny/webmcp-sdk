@@ -7,7 +7,7 @@ import pc from 'picocolors'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { getFileBaseDir } from './expand-file-refs'
-import { parseWxtRunArgs, prepareRunArgsJson, takeOption } from './parse-run-args'
+import { findRemovedWxtOption, parseWxtRunArgs, prepareRunArgsJson, takeOption } from './parse-run-args'
 import { stateCommand } from './commands/state'
 import { runCommand } from './commands/run'
 import { setClipboard } from './commands/clipboard'
@@ -412,8 +412,9 @@ program
 // ─── 模式路由 ────────────────────────────────────────────────────────────────
 if (CLI_MODE === 'wxt') {
   // WXT 模式：路由到独立的 WXT 命令处理器
+  // 命令名用固定值：原始参数可能含已移除选项的凭据，不能写进错误输出与日志
   void handleWxtMode(FILTERED_ARGV.slice(2)).catch((error: unknown) => {
-    handleCommandError(error, `wxt:${FILTERED_ARGV[2] ?? 'help'}`, {})
+    handleCommandError(error, 'wxt', {})
   })
 } else {
   // CDP 模式（默认）：走 Commander 原有逻辑，完全向后兼容
@@ -426,6 +427,15 @@ async function handleWxtMode(argv: string[]): Promise<void> {
     const { runNativeHost } = await import('./bridge/native-host.js')
     runNativeHost(argv.slice(1))
     return
+  }
+
+  const removedOption = findRemovedWxtOption(argv)
+  if (removedOption) {
+    console.error(
+      `[错误] ${removedOption} 选项已移除：WXT 模式改由浏览器启动本机组件，不再使用端口与 Token。\n` +
+        '请删除该选项；尚未安装本机组件时，在扩展的 CLI 桥接面板复制安装命令并在终端执行。'
+    )
+    process.exit(1)
   }
 
   const browserOption = takeOption(argv, '--browser')

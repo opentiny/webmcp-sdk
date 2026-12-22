@@ -9,6 +9,7 @@
 - [x] T7：旧 Spec 标注被本 Spec 取代的部分；更新 `docs/third-party-agent-integration.md`、`docs/webmcp-cli/`、`webmcp-cli-skill/wxt/SKILL.md` 与 `cli-components.svg`
 - [x] T8：macOS 上用 Playwright Chromium、扩展生产构建与 `pnpm pack` 的包端到端验证安装、连接、CLI 与 MCP 调用、反向调用、角色分离、大输出截断、客户端列表与退出清理（终端会话、`host/restart`、多浏览器只有单元测试）
 - [x] T9：`session.ts`、host 写入 `client`、`WxtBrowserAdapter` 的能力检查、`--session` 与 `doctor` 输出，测试在 `test/session.test.ts`（AC15–AC20）
+- [x] T10：入口拒绝已移除的 `--token`、`--ws-port`，错误输出与日志不带原始参数（AC21，`test/wxt-cli.test.ts`）
 
 ## 后续（不在本 Spec 范围）
 

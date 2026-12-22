@@ -253,3 +253,11 @@ export function takeOption(args: string[], name: string): { values: string[]; re
   }
   return { values, rest }
 }
+
+/** WXT 模式已移除的选项：凭据与端口随守护进程一起删除 */
+const REMOVED_WXT_OPTIONS = ['--token', '--ws-port']
+
+/** 返回 argv 中第一个已移除选项的名称（`--name` 或 `--name=<值>`）。只返回名称，调用方不要回显参数值 */
+export function findRemovedWxtOption(argv: string[]): string | undefined {
+  return REMOVED_WXT_OPTIONS.find((name) => argv.some((arg) => arg === name || arg.startsWith(`${name}=`)))
+}
