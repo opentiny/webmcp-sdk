@@ -29,8 +29,9 @@ export interface SpawnHostPtyOptions {
   shell?: string
 }
 
+/** POSIX 用登录式交互 shell：浏览器启动的 host 环境很少，登录 shell 会读取 profile 补齐 PATH 等变量 */
 function interactiveArgs(shell: string): string[] {
-  if (process.platform !== 'win32') return ['-i']
+  if (process.platform !== 'win32') return ['-il']
   const base = path.basename(shell).toLowerCase()
   if (base === 'powershell.exe' || base === 'pwsh.exe') return ['-NoLogo']
   if (base === 'cmd.exe') return []
