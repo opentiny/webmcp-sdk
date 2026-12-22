@@ -135,7 +135,7 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
 - **连接前校验**（macOS、Linux）：运行目录属主是当前用户、是目录、权限不宽于 0700；socket 在运行目录内、属主是当前用户、是 socket、权限不宽于 0600。否则拒绝连接。
 - **发现与选择**：只认 PID 存活、socket 可连通且已写元数据的 host，按 `instanceId` 去重（保留最新启动的）。目标来自 `--browser <值>` 或环境变量 `WEBMCP_BROWSER`，按 `instanceId`（完整值，或至少 4 个字符的前缀）或浏览器品牌名（不区分大小写的子串；品牌取去掉 GREASE 品牌与 `Chromium` 后的第一个，只剩 `Chromium` 时用 `Chromium`）匹配。前缀至少 4 个字符，避免 `ed` 这类短串同时命中 `instanceId` 前缀与品牌名：
   - 没有任何 host：`-32063`。
-  - 没有可连通的 host，且至少一个 socket 的连接返回 `EPERM` 或 `EACCES`（Agent 沙箱拦截 Unix socket 时的表现）：`-32066`，错误信息写明运行目录，以及 Claude Code（`sandbox.network.allowUnixSockets`）与 Codex（`sandbox_workspace_write.network_access`）的放行设置。
+  - 没有可连通的 host，且至少一个 socket 的连接返回 `EPERM` 或 `EACCES`（Agent 沙箱拦截 Unix socket 时的常见表现）：`-32066`，错误信息写明运行目录与放行方式：macOS 上为 Claude Code 的 `sandbox.network.allowUnixSockets`；Linux / WSL2 上该设置不生效，提示经用户批准在沙箱外执行；Codex 为 `workspace-write` 模式下的 `sandbox_workspace_write.network_access`。
   - 指定了目标：唯一匹配则使用；没有匹配报 `-32065`，多个匹配报 `-32064`，不改选。
   - 未指定、只有一个 host：使用它；有多个：报 `-32064`，错误信息列出各候选的品牌与 `instanceId`。
 - **断线**：连接断开时所有等待中的请求以 `-32061` 结束，客户端不自动重试。
@@ -194,7 +194,7 @@ webmcp-cli --mode wxt install --refresh-env
 11. 当客户端等待响应期间 host 退出时，请求应该以 `-32061` 结束且不自动重试。
 12. 当浏览器在 MCP server 之后启动时，MCP 初始化应该成功，首次工具调用报 `-32063`，host 出现后的调用成功；固定实例消失后报 `-32065`；扩展没有提供 `instanceId` 时，连接断开后报 `-32065` 而不是改连其他浏览器；元数据与握手的 `instanceId` 不一致时报 `-32065` 且不发请求。
 13. `install` 应该合并已有清单的 `allowed_origins`、不隐式降级（`0.2.0-alpha.10` 高于 `0.2.0-alpha.2`），保存的 `PATH` 不含 `/_npx/` 与 `node_modules/.bin` 项；包装脚本未变时仍通知运行旧版本的 host 重启。
-14. 当 host 在运行而 socket 拒绝当前进程连接时，客户端应该报 `-32066`（不是 `-32063`），错误信息包含运行目录。
+14. 当 host 在运行而 socket 拒绝当前进程连接时，客户端应该报 `-32066`（不是 `-32063`），错误信息包含运行目录；Linux 上的提示不包含只在 macOS 生效的 `allowUnixSockets`。
 15. 客户端应该依次取 `--session`、`WEBMCP_SESSION`、`CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`DSH_SESSION_ID`，自动取得的值加客户端前缀；都没有时 CLI 不带会话，MCP server 每个进程生成不同的随机会话；显式值不合法时报 `-32602`。
 16. 当扩展在 `hello` 中声明 `capabilities.session: true` 时，host 转给扩展的请求应该带 `client`，其中 `name`、`session` 取自客户端 `hello`。
 17. 当客户端请求自带 `client` 字段时，扩展收到的 `client` 应该是 host 写入的值。

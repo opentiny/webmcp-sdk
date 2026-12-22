@@ -99,11 +99,18 @@ function probeSocket(socketPath: string): Promise<ProbeResult> {
   })
 }
 
-function accessDeniedTip(runDir: string): string {
+/**
+ * -32066 的处理提示。EPERM / EACCES 只说明连接被拒绝，常见原因是 Agent 沙箱拦截 Unix socket。
+ * Claude Code 的 sandbox.network.allowUnixSockets 只在 macOS 生效，Linux / WSL2 上不能按路径放行
+ */
+export function accessDeniedTip(runDir: string, platform: NodeJS.Platform = process.platform): string {
+  const claudeCode =
+    platform === 'darwin'
+      ? `Claude Code：在 sandbox.network.allowUnixSockets 中加入 ${runDir}`
+      : 'Claude Code 在 Linux / WSL2 上不能按路径放行 Unix socket，请经用户批准在沙箱外重新执行该命令'
   return (
     `检测到浏览器的本机组件，但当前进程无权连接 ${runDir} 中的 socket，通常是 Agent 的沙箱拦截了 Unix socket。` +
-    `Claude Code：在 sandbox.network.allowUnixSockets 中加入 ${runDir}；` +
-    'Codex：设置 sandbox_workspace_write.network_access = true'
+    `${claudeCode}；Codex：workspace-write 模式下设置 sandbox_workspace_write.network_access = true`
   )
 }
 

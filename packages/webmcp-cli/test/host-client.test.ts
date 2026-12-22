@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
-import { discoverHosts, selectHost, type HostCandidate } from '../src/bridge/host-client.js'
+import { accessDeniedTip, discoverHosts, selectHost, type HostCandidate } from '../src/bridge/host-client.js'
 import { makeRunDir, startReadyHost, stopAllHosts } from './helpers/native-host-harness.js'
 
 afterEach(() => stopAllHosts())
@@ -78,6 +78,18 @@ describe('discoverHosts 发现运行中的 host', () => {
     const error = await discoverHosts({ runDir }).catch((err) => err)
     expect(error.code).toBe(-32066)
     expect(error.message).toContain(runDir)
+  })
+
+  it('复现：Linux / WSL2 上也让用户把运行目录加进 allowUnixSockets，而该列表只在 macOS 生效；应改为请用户批准在沙箱外执行', () => {
+    const linux = accessDeniedTip('/home/u/.robot-wxt/run', 'linux')
+    expect(linux).toContain('/home/u/.robot-wxt/run')
+    expect(linux).not.toContain('allowUnixSockets')
+    expect(linux).toContain('沙箱外')
+    expect(linux).toContain('sandbox_workspace_write.network_access')
+
+    const mac = accessDeniedTip('/Users/u/.robot-wxt/run', 'darwin')
+    expect(mac).toContain('sandbox.network.allowUnixSockets')
+    expect(mac).toContain('/Users/u/.robot-wxt/run')
   })
 
   it('跳过元数据仍在但进程已退出的 host', async () => {
