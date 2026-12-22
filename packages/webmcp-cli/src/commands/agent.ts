@@ -7,6 +7,7 @@
  */
 
 import type { WxtBrowserAdapter } from '../adapters/wxt-adapter.js'
+import { parseAgentRunArgs } from '../parse-run-args.js'
 
 export async function handleAgentCommand(adapter: WxtBrowserAdapter, args: string[]): Promise<void> {
   const subCommand = args[0]
@@ -28,27 +29,7 @@ export async function handleAgentCommand(adapter: WxtBrowserAdapter, args: strin
 }
 
 async function handleAgentRun(adapter: WxtBrowserAdapter, args: string[]): Promise<void> {
-  // 提取选项
-  let instruction = ''
-  let maxSteps: number | undefined
-  let tabId: number | undefined
-  const isJson = args.includes('--json')
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-    if (arg === '--max-steps' && args[i + 1]) {
-      maxSteps = parseInt(args[++i], 10)
-    } else if (arg === '--tab' && args[i + 1]) {
-      tabId = parseInt(args[++i], 10)
-    } else if (!arg.startsWith('-')) {
-      instruction = arg
-    }
-  }
-
-  if (!instruction) {
-    console.error('[错误] 请提供任务指令。示例：webmcp-cli --mode wxt agent run "帮我搜索最新新闻"')
-    process.exit(1)
-  }
+  const { instruction, maxSteps, tabId, json: isJson } = parseAgentRunArgs(args)
 
   if (!isJson) {
     console.log(`🤖 正在委托 Tiny Robot 子代理执行任务：「${instruction}」`)

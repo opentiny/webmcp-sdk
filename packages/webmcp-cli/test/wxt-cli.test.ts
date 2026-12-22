@@ -79,3 +79,37 @@ describe('WXT 模式已移除的选项', () => {
     expect(fs.existsSync(path.join(result.home, '.robot-wxt'))).toBe(false)
   })
 })
+
+describe('WXT 命令参数在连接浏览器之前校验', () => {
+  it('复现：没有浏览器时 run 的未知选项被「浏览器未连接」掩盖；应先报参数错误', async () => {
+    const result = await runWxt(['run', 'page-agent-tool', '--tabs', '5', '{"action":"click","index":1}'])
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain('未知选项 --tabs')
+    expect(result.stderr).not.toContain('-32063')
+  })
+
+  it('复现：agent run 的多余位置参数覆盖指令；应先报参数错误', async () => {
+    const result = await runWxt(['agent', 'run', '读取页面', '另一个参数'])
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain('多余的参数')
+    expect(result.stderr).not.toContain('-32063')
+  })
+
+  it('复现：--browser= 回退到 WEBMCP_BROWSER；应报值不能为空', async () => {
+    const result = await runWxt(['--browser=', 'state'], { WEBMCP_BROWSER: 'edge' })
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain('--browser 的值不能为空')
+  })
+
+  it('mcp 与 doctor 的未知选项报错，不启动 MCP server、不写安装目录', async () => {
+    const mcp = await runWxt(['mcp', '--agnet'])
+    expect(mcp.timedOut).toBe(false)
+    expect(mcp.exitCode).not.toBe(0)
+    expect(mcp.stdout).toBe('')
+    expect(mcp.stderr).toContain('未知选项 --agnet')
+
+    const doctor = await runWxt(['doctor', '--user-data-dir'])
+    expect(doctor.exitCode).not.toBe(0)
+    expect(doctor.stderr).toContain('--user-data-dir 需要一个值')
+  })
+})

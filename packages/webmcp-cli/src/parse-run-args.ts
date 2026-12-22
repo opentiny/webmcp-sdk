@@ -203,9 +203,7 @@ export function parseWxtRunArgs(args: string[]): { toolName?: string; argsJson?:
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
     if (arg === '--tab' || arg.startsWith('--tab=')) {
-      const value = arg === '--tab' ? args[++i] : arg.slice('--tab='.length)
-      if (!value || !/^\d+$/.test(value)) throw new Error('--tab 需要数字 Tab ID，例如 --tab 1024')
-      tabId = Number(value)
+      tabId = parseTabId(arg === '--tab' ? args[++i] : arg.slice('--tab='.length))
     } else if (arg === '--json') {
       // 全局输出选项，run 的结果本来就是 JSON
     } else if (arg.startsWith('-')) {
@@ -215,9 +213,7 @@ export function parseWxtRunArgs(args: string[]): { toolName?: string; argsJson?:
     }
   }
   const [toolName, argsJson, ...extra] = positional
-  if (extra.length > 0) {
-    throw new Error(`多余的参数 ${extra.join(' ')}：JSON 参数需要用引号包成一个参数`)
-  }
+  rejectExtraArgs(extra, 'JSON 参数需要用引号包成一个参数')
   if (argsJson !== undefined) {
     let parsed: unknown
     try {
@@ -232,26 +228,104 @@ export function parseWxtRunArgs(args: string[]): { toolName?: string; argsJson?:
   return { toolName, argsJson, ...(tabId === undefined ? {} : { tabId }) }
 }
 
+export interface OptionSpec {
+  /** 带值的选项，如 `--browser` */
+  values?: string[]
+  /** 不带值的开关，如 `--force` */
+  flags?: string[]
+  /** 可以出现多次的带值选项 */
+  repeatable?: string[]
+  /** 允许显式给空值的选项，由调用方校验（如 `--session=` 按会话规则报 -32602） */
+  allowEmpty?: string[]
+  /** 不认识的参数按原顺序留在 rest 中（先取全局选项时用）；否则未知选项报错 */
+  allowUnknown?: boolean
+}
+
+export interface ParsedOptions {
+  values: Record<string, string[]>
+  flags: Set<string>
+  /** 位置参数，以及 allowUnknown 时不认识的选项 */
+  rest: string[]
+}
+
 /**
- * 取出 `--name <值>` / `--name=<值>` 形式的选项，返回值与剩余参数。
- * 缺值或后面紧跟 `--` 开头的参数时报错；以 `--` 开头的值要写成 `--name=<值>`。
+ * 一次扫描取出 `--name <值>` / `--name=<值>` 形式的选项与开关。
+ * 在同一次扫描中判断缺值，避免分轮提取时前一个选项被删掉后，缺值的选项把后面的参数当成值。
+ * 值以 `--` 开头时要写成 `--name=<值>`。
  */
-export function takeOption(args: string[], name: string): { values: string[]; rest: string[] } {
-  const values: string[] = []
+export function parseOptions(args: string[], spec: OptionSpec): ParsedOptions {
+  const valueNames = new Set(spec.values ?? [])
+  const flagNames = new Set(spec.flags ?? [])
+  const repeatable = new Set(spec.repeatable ?? [])
+  const allowEmpty = new Set(spec.allowEmpty ?? [])
+  const values: Record<string, string[]> = {}
+  const flags = new Set<string>()
   const rest: string[] = []
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === name) {
-      const value = args[i + 1]
-      if (value === undefined || value.startsWith('--')) throw new Error(`${name} 需要一个值`)
-      values.push(value)
-      i++
-    } else if (args[i].startsWith(`${name}=`)) {
-      values.push(args[i].slice(name.length + 1))
+    const arg = args[i]
+    if (!arg.startsWith('-') || arg === '-') {
+      rest.push(arg)
+      continue
+    }
+    const eq = arg.indexOf('=')
+    const name = eq === -1 ? arg : arg.slice(0, eq)
+    if (valueNames.has(name)) {
+      let value: string | undefined
+      if (eq !== -1) {
+        value = arg.slice(eq + 1)
+      } else {
+        value = args[i + 1]
+        if (value === undefined || value.startsWith('--')) throw new Error(`${name} 需要一个值`)
+        i++
+      }
+      if (value === '' && !allowEmpty.has(name)) throw new Error(`${name} 的值不能为空`)
+      if (values[name] && !repeatable.has(name)) throw new Error(`${name} 只能指定一次`)
+      ;(values[name] ??= []).push(value)
+    } else if (flagNames.has(name)) {
+      if (eq !== -1) throw new Error(`${name} 不接受值`)
+      flags.add(name)
+    } else if (spec.allowUnknown) {
+      rest.push(arg)
     } else {
-      rest.push(args[i])
+      throw new Error(`未知选项 ${name}`)
     }
   }
-  return { values, rest }
+  return { values, flags, rest }
+}
+
+/** Tab ID：十进制数字串，且在安全整数范围内（超长数字会变成 Infinity，序列化后成为 null） */
+export function parseTabId(value: string | undefined): number {
+  const tabId = value !== undefined && /^\d+$/.test(value) ? Number(value) : NaN
+  if (!Number.isSafeInteger(tabId)) throw new Error('--tab 需要数字 Tab ID，例如 --tab 1024')
+  return tabId
+}
+
+/** 位置参数多于期望时报错；JSON 或指令被 shell 拆开是最常见的原因 */
+export function rejectExtraArgs(extra: string[], hint: string): void {
+  if (extra.length > 0) throw new Error(`多余的参数 ${extra.join(' ')}：${hint}`)
+}
+
+/** `agent run` 的参数：恰好一个指令；只接受 --max-steps（1–20）、--tab 与 --json */
+export function parseAgentRunArgs(args: string[]): { instruction: string; maxSteps?: number; tabId?: number; json: boolean } {
+  const parsed = parseOptions(args, { values: ['--max-steps', '--tab'], flags: ['--json'] })
+  const [instruction, ...extra] = parsed.rest
+  if (!instruction?.trim()) {
+    throw new Error('请提供任务指令。示例：webmcp-cli --mode wxt agent run "帮我搜索最新新闻"')
+  }
+  rejectExtraArgs(extra, '指令需要用引号包成一个参数')
+  const maxStepsValue = parsed.values['--max-steps']?.[0]
+  let maxSteps: number | undefined
+  if (maxStepsValue !== undefined) {
+    maxSteps = /^\d+$/.test(maxStepsValue) ? Number(maxStepsValue) : NaN
+    if (!(maxSteps >= 1 && maxSteps <= 20)) throw new Error('--max-steps 需要 1–20 的整数')
+  }
+  const tabValue = parsed.values['--tab']?.[0]
+  return {
+    instruction,
+    ...(maxSteps === undefined ? {} : { maxSteps }),
+    ...(tabValue === undefined ? {} : { tabId: parseTabId(tabValue) }),
+    json: parsed.flags.has('--json')
+  }
 }
 
 /** WXT 模式已移除的选项：凭据与端口随守护进程一起删除 */

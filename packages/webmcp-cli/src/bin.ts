@@ -7,7 +7,15 @@ import pc from 'picocolors'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { getFileBaseDir } from './expand-file-refs'
-import { findRemovedWxtOption, parseWxtRunArgs, prepareRunArgsJson, takeOption } from './parse-run-args'
+import {
+  findRemovedWxtOption,
+  parseAgentRunArgs,
+  parseOptions,
+  parseTabId,
+  parseWxtRunArgs,
+  prepareRunArgsJson,
+  rejectExtraArgs
+} from './parse-run-args'
 import { stateCommand } from './commands/state'
 import { runCommand } from './commands/run'
 import { setClipboard } from './commands/clipboard'
@@ -438,12 +446,15 @@ async function handleWxtMode(argv: string[]): Promise<void> {
     process.exit(1)
   }
 
-  const browserOption = takeOption(argv, '--browser')
-  const browser = browserOption.values[0] || process.env.WEBMCP_BROWSER || undefined
-  const sessionOption = takeOption(browserOption.rest, '--session')
-  const sessionFlag = sessionOption.values[0]
-  const command = sessionOption.rest[0]
-  const commandArgs = sessionOption.rest.slice(1)
+  const global = parseOptions(argv, {
+    values: ['--browser', '--session'],
+    allowEmpty: ['--session'],
+    allowUnknown: true
+  })
+  const browser = global.values['--browser']?.[0] ?? (process.env.WEBMCP_BROWSER || undefined)
+  const sessionFlag = global.values['--session']?.[0]
+  const command = global.rest[0]
+  const commandArgs = global.rest.slice(1)
 
   if (command && ['daemon', 'server', 'stop', 'token'].includes(command)) {
     console.error(
@@ -454,27 +465,32 @@ async function handleWxtMode(argv: string[]): Promise<void> {
   }
 
   if (command === 'install') {
+    const options = parseOptions(commandArgs, {
+      values: ['--extension-id', '--user-data-dir', '--package'],
+      repeatable: ['--extension-id'],
+      flags: ['--force', '--refresh-env']
+    })
+    rejectExtraArgs(options.rest, 'install 只接受选项')
     const { runInstall, formatInstallReport } = await import('./bridge/install.js')
-    const ids = takeOption(commandArgs, '--extension-id')
-    const userDataDir = takeOption(ids.rest, '--user-data-dir')
-    const packageSpec = takeOption(userDataDir.rest, '--package')
     const report = await runInstall({
-      extensionIds: ids.values,
-      userDataDir: userDataDir.values[0],
-      packageSpec: packageSpec.values[0],
-      force: commandArgs.includes('--force'),
-      refreshEnvOnly: commandArgs.includes('--refresh-env')
+      extensionIds: options.values['--extension-id'] ?? [],
+      userDataDir: options.values['--user-data-dir']?.[0],
+      packageSpec: options.values['--package']?.[0],
+      force: options.flags.has('--force'),
+      refreshEnvOnly: options.flags.has('--refresh-env')
     })
     console.log(formatInstallReport(report))
     return
   }
 
   if (command === 'doctor') {
+    const options = parseOptions(commandArgs, { values: ['--user-data-dir'] })
+    rejectExtraArgs(options.rest, 'doctor 只接受 --user-data-dir')
     const { runDoctor } = await import('./bridge/install.js')
     const { resolveSession } = await import('./bridge/session.js')
     console.log(
       await runDoctor({
-        userDataDir: takeOption(commandArgs, '--user-data-dir').values[0],
+        userDataDir: options.values['--user-data-dir']?.[0],
         session: resolveSession({ flag: sessionFlag })
       })
     )
@@ -482,15 +498,32 @@ async function handleWxtMode(argv: string[]): Promise<void> {
   }
 
   if (command === 'mcp') {
+    const options = parseOptions(commandArgs, { flags: ['--agent'] })
+    rejectExtraArgs(options.rest, 'mcp 只接受 --agent')
     const { startMcpServer } = await import('./mcp/server.js')
-    const isAgent = commandArgs.includes('--agent') || commandArgs.includes('--mode=agent')
-    await startMcpServer({ mode: 'wxt', agentMode: isAgent ? 'agent' : 'tools', browser, session: sessionFlag })
+    const agentMode = options.flags.has('--agent') ? 'agent' : 'tools'
+    await startMcpServer({ mode: 'wxt', agentMode, browser, session: sessionFlag })
     return
   }
 
   if (!command || command === '--help' || command === '-h') {
     printWxtHelp()
     return
+  }
+
+  // 参数错误先于连接报出：没有浏览器时不被 -32063 掩盖，也不会带着错误的参数发出请求
+  let stateTabId: number | undefined
+  let runArgs: ReturnType<typeof parseWxtRunArgs> | undefined
+  if (command === 'state') {
+    const options = parseOptions(commandArgs, { values: ['--tab'], flags: ['--json'] })
+    rejectExtraArgs(options.rest, 'state 只接受 --tab 与 --json')
+    const tabValue = options.values['--tab']?.[0]
+    stateTabId = tabValue === undefined ? undefined : parseTabId(tabValue)
+  } else if (command === 'run') {
+    runArgs = parseWxtRunArgs(commandArgs)
+    if (!runArgs.toolName) throw new Error('请提供工具名称')
+  } else if (command === 'agent' && commandArgs[0] === 'run') {
+    parseAgentRunArgs(commandArgs.slice(1))
   }
 
   const { WxtBrowserAdapter } = await import('./adapters/wxt-adapter.js')
@@ -505,17 +538,14 @@ async function handleWxtMode(argv: string[]): Promise<void> {
   try {
     switch (command) {
       case 'state': {
-        const tabIdx = commandArgs.indexOf('--tab')
-        const tabId = tabIdx !== -1 ? commandArgs[tabIdx + 1] : undefined
-        const result = await adapter.getState(tabId ? parseInt(tabId, 10) : undefined)
+        const result = await adapter.getState(stateTabId)
         console.log(JSON.stringify(result, null, 2))
         break
       }
       case 'run': {
-        const { toolName, argsJson, tabId } = parseWxtRunArgs(commandArgs)
-        if (!toolName) { console.error('[错误] 请提供工具名称'); process.exit(1) }
+        const { toolName, argsJson, tabId } = runArgs!
         const toolArgs = argsJson ? JSON.parse(argsJson) : {}
-        const result = await adapter.callTool(toolName, toolArgs, tabId)
+        const result = await adapter.callTool(toolName!, toolArgs, tabId)
         console.log(JSON.stringify(result, null, 2))
         break
       }
