@@ -166,8 +166,9 @@ webmcp-cli run page-agent-tool '{"action": "fill", "index": 15, "text": "OpenTin
 # 下拉选择：text 填选项的显示文字
 webmcp-cli run page-agent-tool '{"action": "select", "index": 7, "text": "研发部"}'
 
-# 页面滚动（0.5 = 半页，1.0 = 一页）
-webmcp-cli run page-agent-tool '{"action": "scroll", "direction": "down", "amount": 500}'
+# 页面滚动：down 为 true 向下、false 向上；numPages 为页数（0.5 = 半页，1.0 = 一页）
+# 按像素滚动时把 numPages 换成 pixels，down 或 right 仍要提供
+webmcp-cli run page-agent-tool '{"action": "scroll", "down": true, "numPages": 0.5}'
 
 # 执行 JavaScript
 webmcp-cli run page-agent-tool '{"action": "executeJavascript", "script": "return document.title"}'
