@@ -3,6 +3,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -117,11 +118,34 @@ function statePath(): string {
   return path.join(hostInstallRoot(), 'install.json')
 }
 
+/** 未安装时返回 null；文件存在但无法解析时抛错，不当作未安装（否则会跳过防降级检查） */
 export function readInstallState(): InstallState | null {
+  let text: string
   try {
-    return JSON.parse(fs.readFileSync(statePath(), 'utf8')) as InstallState
-  } catch {
-    return null
+    text = fs.readFileSync(statePath(), 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+  try {
+    const state = JSON.parse(text) as InstallState
+    if (typeof state?.version !== 'string') throw new Error('缺少 version')
+    return state
+  } catch (err) {
+    throw new Error(`${statePath()} 无法解析（${err instanceof Error ? err.message : String(err)}）`)
+  }
+}
+
+/** 先写同目录的临时文件再改名替换，写入中断时目标文件保持原样 */
+function writeFileAtomic(file: string, content: string, mode?: number): void {
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`)
+  try {
+    fs.writeFileSync(tmp, content, mode === undefined ? undefined : { mode })
+    if (mode !== undefined) fs.chmodSync(tmp, mode)
+    fs.renameSync(tmp, file)
+  } catch (err) {
+    fs.rmSync(tmp, { force: true })
+    throw err
   }
 }
 
@@ -190,12 +214,25 @@ export function mergeManifest(existing: unknown, hostPath: string, extensionIds:
   }
 }
 
-function readJson(file: string): unknown {
+/** 读取已有清单：不存在时返回 null；无法读取、无法解析或 allowed_origins 不是数组时抛错，避免覆盖后丢失其他扩展的授权 */
+function readExistingManifest(file: string): unknown {
+  let text: string
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {
-    return null
+    text = fs.readFileSync(file, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw new Error(`无法读取清单 ${file}：${err instanceof Error ? err.message : String(err)}`)
   }
+  let parsed: any
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error(`清单 ${file} 不是有效的 JSON，未覆盖。请检查或删除该文件后重新安装`)
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || (parsed.allowed_origins !== undefined && !Array.isArray(parsed.allowed_origins))) {
+    throw new Error(`清单 ${file} 的 allowed_origins 不是数组，未覆盖。请检查或删除该文件后重新安装`)
+  }
+  return parsed
 }
 
 function resolveNpmInvocation(): { file: string; args: string[] } {
@@ -255,7 +292,6 @@ export async function runInstall(options: InstallOptions): Promise<InstallReport
   }
   const env = options.env ?? process.env
   const snapshotFile = envSnapshotPath()
-  saveEnvSnapshot(captureEnvSnapshot(env), snapshotFile)
   const version = packageJson.version
   const report: InstallReport = {
     version,
@@ -264,41 +300,63 @@ export async function runInstall(options: InstallOptions): Promise<InstallReport
     restarts: [],
     envSnapshot: snapshotFile
   }
-  if (options.refreshEnvOnly) return { ...report, envOnly: true }
+  if (options.refreshEnvOnly) {
+    if (options.extensionIds.length > 0 || options.userDataDir || options.packageSpec || options.force) {
+      throw new Error('--refresh-env 只刷新环境快照，不能与 --extension-id、--user-data-dir、--package、--force 同时使用')
+    }
+    saveEnvSnapshot(captureEnvSnapshot(env), snapshotFile)
+    return { ...report, envOnly: true }
+  }
 
   if (options.extensionIds.length === 0) throw new Error('请用 --extension-id 指定扩展 ID')
   for (const id of options.extensionIds) {
     if (!EXTENSION_ID_PATTERN.test(id)) throw new Error(`扩展 ID 格式不正确: ${id}`)
   }
+  // 参数与已有清单都校验通过后才产生副作用
+  const manifests = installManifestFiles(options.userDataDir).map((file) => ({ file, existing: readExistingManifest(file) }))
+  saveEnvSnapshot(captureEnvSnapshot(env), snapshotFile)
 
   const root = hostInstallRoot()
   fs.mkdirSync(root, { recursive: true, mode: 0o700 })
-  const state = readInstallState()
-  if (state && compareVersions(state.version, version) > 0 && !options.force) {
-    report.keptNewerVersion = state.version
-  } else {
+  /** 已安装更高版本且未加 --force 时返回该版本；install.json 损坏时报错，--force 才覆盖 */
+  const newerInstalled = (): string | undefined => {
+    let state: InstallState | null
+    try {
+      state = readInstallState()
+    } catch (err) {
+      if (options.force) return undefined
+      throw new Error(`${err instanceof Error ? err.message : String(err)}。确认要覆盖时加 --force`)
+    }
+    return state && compareVersions(state.version, version) > 0 && !options.force ? state.version : undefined
+  }
+  report.keptNewerVersion = newerInstalled()
+  if (!report.keptNewerVersion) {
     const prefix = path.join(root, version)
     const entry = path.join(prefix, 'node_modules', ...PACKAGE_NAME.split('/'), 'dist', 'bin.js')
     if (options.force || !fs.existsSync(entry)) {
       await (options.installPackage ?? npmInstall)(options.packageSpec ?? `${PACKAGE_NAME}@${version}`, prefix)
       if (!fs.existsSync(entry)) throw new Error(`安装后未找到 host 入口: ${entry}`)
     }
-    const wrapper = buildWrapper(process.execPath, entry)
-    const target = wrapperPath()
-    const previous = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : null
-    if (previous !== wrapper) {
-      fs.writeFileSync(target, wrapper, { mode: 0o755 })
-      fs.chmodSync(target, 0o755)
-      report.wrapperChanged = true
+    // npm 安装耗时，期间可能有更高版本完成了安装：写入前再比较一次（不消除两个安装器同时通过的窗口）
+    report.keptNewerVersion = newerInstalled()
+    if (!report.keptNewerVersion) {
+      const wrapper = buildWrapper(process.execPath, entry)
+      const target = wrapperPath()
+      const previous = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : null
+      if (previous !== wrapper) {
+        writeFileAtomic(target, wrapper, 0o755)
+        report.wrapperChanged = true
+      }
+      const nextState: InstallState = { version, entry, node: process.execPath, installedAt: new Date().toISOString() }
+      writeFileAtomic(statePath(), JSON.stringify(nextState, null, 2), 0o600)
     }
-    const nextState: InstallState = { version, entry, node: process.execPath, installedAt: new Date().toISOString() }
-    fs.writeFileSync(statePath(), JSON.stringify(nextState, null, 2), { mode: 0o600 })
   }
+  if (!report.keptNewerVersion) delete report.keptNewerVersion
 
-  for (const file of installManifestFiles(options.userDataDir)) {
+  for (const { file, existing } of manifests) {
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    const manifest = mergeManifest(readJson(file), wrapperPath(), options.extensionIds)
-    fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`)
+    const manifest = mergeManifest(existing, wrapperPath(), options.extensionIds)
+    writeFileAtomic(file, `${JSON.stringify(manifest, null, 2)}\n`)
     report.manifests.push(file)
   }
 
@@ -343,8 +401,16 @@ function processCommand(pid: number): string {
 export async function runDoctor(options: { userDataDir?: string; session?: ResolvedSession } = {}): Promise<string> {
   const lines: string[] = [`CLI 版本：${packageJson.version}`]
 
-  const state = readInstallState()
-  if (!state) {
+  let state: InstallState | null = null
+  let stateError: string | undefined
+  try {
+    state = readInstallState()
+  } catch (err) {
+    stateError = err instanceof Error ? err.message : String(err)
+  }
+  if (stateError) {
+    lines.push(`本机组件：${stateError}，请重新执行安装命令并加 --force`)
+  } else if (!state) {
     lines.push('本机组件：未安装（请执行扩展面板中的安装命令）')
   } else {
     lines.push(`本机组件：${state.version}（安装于 ${state.installedAt}）`)
@@ -359,7 +425,13 @@ export async function runDoctor(options: { userDataDir?: string; session?: Resol
   lines.push('清单：')
   for (const { browser, dataDir } of targets) {
     const file = manifestFile(dataDir)
-    const manifest = readJson(file) as NativeHostManifest | null
+    let manifest: NativeHostManifest | null
+    try {
+      manifest = readExistingManifest(file) as NativeHostManifest | null
+    } catch (err) {
+      lines.push(`  ${browser}：${err instanceof Error ? err.message : String(err)}`)
+      continue
+    }
     if (!manifest) {
       lines.push(`  ${browser}：无（${file}）`)
       continue
