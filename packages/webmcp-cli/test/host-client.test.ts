@@ -70,6 +70,14 @@ describe('discoverHosts 发现运行中的 host', () => {
     expect(await discoverHosts({ runDir })).toEqual([])
   })
 
+  it('复现：权限为 0700 的 socket 被当成可信（只检查组与其他用户的位）；Spec 要求不宽于 0600，应跳过', async () => {
+    const runDir = makeRunDir()
+    await startReadyHost(runDir)
+    const [found] = await discoverHosts({ runDir })
+    fs.chmodSync(found.metadata.socketPath, 0o700)
+    expect(await discoverHosts({ runDir })).toEqual([])
+  })
+
   it('复现：socket 拒绝当前进程连接（Agent 沙箱拦截时为 EPERM/EACCES）时报 -32066 并写明运行目录，而不是 -32063', async () => {
     const runDir = makeRunDir()
     await startReadyHost(runDir)

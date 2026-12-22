@@ -512,6 +512,9 @@ export class NativeHost {
     const socketPath = socketPathFor(runDir, this.id)
     if (!isWindows) fs.rmSync(socketPath, { force: true })
     const server = net.createServer((socket) => this.acceptClient(socket))
+    // 等待 listen 之前就登记：同一块输入里的无效帧可能在此期间触发 shutdown，由它关闭 server、删除 socket
+    this.server = server
+    this.socketPath = socketPath
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
       server.listen(socketPath, () => {
@@ -519,9 +522,8 @@ export class NativeHost {
         resolve()
       })
     })
+    if (this.closed) return
     server.on('error', (err) => this.log(`socket 服务出错: ${err.message}`))
-    this.server = server
-    this.socketPath = socketPath
     if (!isWindows) fs.chmodSync(socketPath, 0o600)
 
     const metadata: HostMetadata = {

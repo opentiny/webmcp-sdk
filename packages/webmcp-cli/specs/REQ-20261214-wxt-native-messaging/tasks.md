@@ -7,6 +7,7 @@
 - [x] T14：反向调用的非法 `id` 回 `id: null` 与 `-32602`，`null` 照常执行；旧终端 Spec 标注被取代的部分（AC23，`test/native-host.test.ts`）
 - [x] T15：`-32066` 按平台提示放行方式，同步用户文档、第三方集成文档与 Skill（AC14，`test/host-client.test.ts`）
 - [x] T16：`install` 在参数与已有清单校验后才写 `env.json`；损坏的清单与 `install.json` 报错不覆盖；清单、包装脚本、`install.json` 原子替换；npm 安装后复核版本（AC13，`test/install.test.ts`）
+- [x] T17：socket 权限按不宽于 0600 校验；发布 socket 的过程中退出时不留下 socket 与元数据（AC8、AC9，`test/host-client.test.ts`、`test/native-host.test.ts`）
 - [x] T5：`install`、`--refresh-env`、`doctor` 与 `test/install.test.ts`（AC13）
 - [x] T6：`bin.ts` 路由；宿主终端改用 `-il`；删除守护进程、Token、`ws` 依赖与对应测试
 - [x] T7：旧 Spec 标注被本 Spec 取代的部分；更新 `docs/third-party-agent-integration.md`、`docs/webmcp-cli/`、`webmcp-cli-skill/wxt/SKILL.md` 与 `cli-components.svg`

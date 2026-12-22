@@ -75,7 +75,8 @@ function isSocketTrusted(runDir: string, socketPath: string): boolean {
   if (path.dirname(socketPath) !== runDir) return false
   try {
     const stat = fs.lstatSync(socketPath)
-    return stat.isSocket() && isOwnedByCurrentUser(stat) && (stat.mode & 0o077) === 0
+    // 不宽于 0600：属主的执行位与组、其他用户的全部位都不能有
+    return stat.isSocket() && isOwnedByCurrentUser(stat) && (stat.mode & 0o177) === 0
   } catch {
     return false
   }

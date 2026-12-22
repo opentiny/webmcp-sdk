@@ -84,6 +84,24 @@ describe('native-host 与扩展握手', () => {
     expect(fs.statSync(metadata.socketPath).mode & 0o777).toBe(0o600)
   })
 
+  it('复现：hello 与无效帧在同一块到达时，host 在发布 socket 的过程中退出，退出后仍写出 socket 与元数据；退出后运行目录应为空', async () => {
+    const runDir = makeRunDir()
+    const { input, exited } = startHost(runDir)
+    const hello = encodeFrame({
+      type: 'hello',
+      protocolVersion: PROTOCOL_VERSION,
+      instanceId: 'inst-race',
+      browser: { brands: ['Chromium'] }
+    })
+    const oversized = Buffer.alloc(4)
+    oversized.writeUInt32LE(0xffffffff, 0)
+    input.write(Buffer.concat([hello, oversized]))
+    expect(await exited).toBe(1)
+    // 等发布流程中尚未执行完的异步步骤结束，再检查最终状态
+    await new Promise((r) => setTimeout(r, 100))
+    expect(fs.existsSync(runDir) ? fs.readdirSync(runDir) : []).toEqual([])
+  })
+
   it('第一条消息不是 hello 时退出', async () => {
     const { extension, exited } = startHost(makeRunDir())
     extension.send({ jsonrpc: '2.0', id: 1, method: 'system/bash', params: { command: 'echo hi' } })

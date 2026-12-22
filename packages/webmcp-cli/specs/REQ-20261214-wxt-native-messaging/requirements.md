@@ -124,7 +124,7 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
 
 ### 8. host 生命周期
 
-- 收到扩展 `hello` 后才在运行目录写 `<pid>.sock` 与 `<pid>.json`，然后回 `hello_ok`。运行目录为 `~/.robot-wxt/run/`（0700），socket 为 0600；Windows 为随机名命名管道，元数据写在 `%LOCALAPPDATA%\robot-wxt\run\`。写入前删除 PID 已不存在的元数据与 socket。
+- 收到扩展 `hello` 后才在运行目录写 `<pid>.sock` 与 `<pid>.json`，然后回 `hello_ok`。运行目录为 `~/.robot-wxt/run/`（0700），socket 为 0600；Windows 为随机名命名管道，元数据写在 `%LOCALAPPDATA%\robot-wxt\run\`。写入前删除 PID 已不存在的元数据与 socket。发布过程中退出（例如 `hello` 与无效帧在同一块到达）时删除已创建的 socket，不写元数据。
 - stdin EOF、`SIGTERM`、`SIGINT`、`SIGHUP` 时结束全部终端会话与运行中的 bash，删除自己的 socket 与元数据后退出。bash 按命令所在的进程组结束（`tty: true` 的命令也一样，包括忽略 `SIGHUP` 的命令）；命令自行 `setsid` 或另建进程组的后代不在范围内。
 - 来自扩展的畸形帧使 host 退出；来自客户端的只断开该客户端。
 - 启动时把 `~/.robot-wxt/host/env.json` 中的变量写入自身环境，`system/bash` 与宿主终端以此为基础。宿主终端在 macOS、Linux 上以登录式交互 shell（`-il`）启动。
@@ -188,8 +188,8 @@ webmcp-cli --mode wxt install --refresh-env
 5. 当扩展 `hello` 的主版本不同时，host 应该回 `hello_error` 并退出，不写 socket 与元数据。
 6. 当客户端完成 `hello` 或断开时，host 应该向扩展发送更新后的 `clients`；收到 `client/disconnect` 时断开对应客户端。
 7. 当 host 有活跃终端会话或等待扩展响应的页面请求时，`host/restart` 应该得到 `-32062` 且 host 继续运行；空闲时得到成功并退出；未完成 `hello` 的连接发来的 `host/restart` 得到 `-32600`。
-8. 当 host 的 stdin 关闭时，host 应该删除 socket 与元数据并退出。
-9. 当运行目录权限宽于 0700 时，客户端应该拒绝连接。
+8. 当 host 的 stdin 关闭时，host 应该删除 socket 与元数据并退出；发布 socket 的过程中退出时，退出后运行目录中不留下该 host 的 socket 与元数据。
+9. 当运行目录权限宽于 0700 时，客户端应该拒绝连接；socket 权限宽于 0600（包括 0700）时跳过该 host。
 10. 当有多个 host 且未指定目标时，客户端应该报 `-32064` 并列出候选；指定的目标不存在时报 `-32065`，不改选。
 11. 当客户端等待响应期间 host 退出时，请求应该以 `-32061` 结束且不自动重试。
 12. 当浏览器在 MCP server 之后启动时，MCP 初始化应该成功，首次工具调用报 `-32063`，host 出现后的调用成功；固定实例消失后报 `-32065`；扩展没有提供 `instanceId` 时，连接断开后报 `-32065` 而不是改连其他浏览器；元数据与握手的 `instanceId` 不一致时报 `-32065` 且不发请求。
