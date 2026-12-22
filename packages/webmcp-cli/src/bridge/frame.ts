@@ -17,9 +17,15 @@ export class FrameTooLargeError extends Error {
   }
 }
 
-/** 流式解码：push 收到的字节，按帧回调已解析的 JSON。超限或 JSON 无效时抛错，调用方据此断开对端。 */
+/**
+ * 流式解码：push 收到的字节，按帧回调已解析的 JSON。超限或 JSON 无效时抛错，调用方据此断开对端。
+ * 长度头收齐后按长度分配一次 body，之后的块按偏移写入，每个字节只复制一次。
+ */
 export class FrameDecoder {
-  private buffer: Buffer = Buffer.alloc(0)
+  private readonly header = Buffer.alloc(4)
+  private headerOffset = 0
+  private body: Buffer | null = null
+  private bodyOffset = 0
 
   constructor(
     private readonly maxLength: number,
@@ -27,13 +33,28 @@ export class FrameDecoder {
   ) {}
 
   push(chunk: Buffer): void {
-    this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk])
-    while (this.buffer.length >= 4) {
-      const length = this.buffer.readUInt32LE(0)
-      if (length > this.maxLength) throw new FrameTooLargeError(length, this.maxLength)
-      if (this.buffer.length < 4 + length) return
-      const body = this.buffer.subarray(4, 4 + length)
-      this.buffer = this.buffer.subarray(4 + length)
+    let offset = 0
+    while (offset < chunk.length) {
+      if (!this.body) {
+        const headerBytes = Math.min(4 - this.headerOffset, chunk.length - offset)
+        chunk.copy(this.header, this.headerOffset, offset, offset + headerBytes)
+        this.headerOffset += headerBytes
+        offset += headerBytes
+        if (this.headerOffset < 4) return
+        this.headerOffset = 0
+        const length = this.header.readUInt32LE(0)
+        if (length > this.maxLength) throw new FrameTooLargeError(length, this.maxLength)
+        if (length === 0) throw new SyntaxError('帧长度为 0，不是有效的 JSON')
+        this.body = Buffer.allocUnsafe(length)
+        this.bodyOffset = 0
+      }
+      const bodyBytes = Math.min(this.body.length - this.bodyOffset, chunk.length - offset)
+      chunk.copy(this.body, this.bodyOffset, offset, offset + bodyBytes)
+      this.bodyOffset += bodyBytes
+      offset += bodyBytes
+      if (this.bodyOffset < this.body.length) return
+      const body = this.body
+      this.body = null
       this.onMessage(JSON.parse(body.toString('utf8')))
     }
   }
