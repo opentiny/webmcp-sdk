@@ -145,7 +145,7 @@ webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}'
 # 输入文本
 webmcp-cli --mode wxt run page-agent-tool '{"action": "fill", "index": 15, "text": "华为商城"}'
 
-# 下拉选择：text 填快照中显示的选项文字；没有文字相同的选项时，再按 value 匹配
+# 下拉选择：text 填选项文字（去掉首尾空白后需完全一致），不按 value 匹配
 webmcp-cli --mode wxt run page-agent-tool '{"action": "select", "index": 8, "text": "研发部"}'
 
 # 页面滚动：down 为 true 向下、false 向上；numPages 为页数（0.5 = 半页，1.0 = 一页）
