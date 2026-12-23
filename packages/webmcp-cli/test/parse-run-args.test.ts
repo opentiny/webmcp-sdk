@@ -8,11 +8,12 @@ import {
   joinShellArgs,
   normalizeShellDamagedJson,
   parseArgsJson,
-  parseAgentRunArgs,
   parseOptions,
-  parseWxtRunArgs,
+  parseWxtArgs,
   prepareRunArgsJson,
   quoteUnquotedStringValues,
+  toAgentRunArgs,
+  toWxtRunArgs,
 } from '../src/parse-run-args'
 import { expandFileRefs } from '../src/expand-file-refs'
 
@@ -73,7 +74,10 @@ describe('parse-run-args', () => {
   })
 })
 
-describe('parseWxtRunArgs 解析 WXT 模式 run 的参数', () => {
+const parseWxtRunArgs = (args: string[]) => toWxtRunArgs(parseWxtArgs(['run', ...args]))
+const parseAgentRunArgs = (args: string[]) => toAgentRunArgs(parseWxtArgs(['agent', 'run', ...args]))
+
+describe('WXT 模式 run 的参数', () => {
   const json = '{"action": "click", "index": 3}'
 
   it('复现：--tab 写在 JSON 之后时被忽略，写在 JSON 之前时被当成工具名或参数；--tab 应在任意位置都生效', () => {
@@ -117,6 +121,57 @@ describe('parseWxtRunArgs 解析 WXT 模式 run 的参数', () => {
     expect(() => parseWxtRunArgs(['page-agent-tool', '5'])).toThrow(/JSON 对象/)
     expect(() => parseWxtRunArgs(['page-agent-tool', '[1]'])).toThrow(/JSON 对象/)
     expect(() => parseWxtRunArgs(['page-agent-tool', '{bad'])).toThrow(/JSON/)
+  })
+})
+
+describe('parseWxtArgs 解析 WXT 模式的命令行', () => {
+  it('全局选项写在命令前后结果相同，命令选项写在命令之后', () => {
+    const expected = { command: 'state', values: { '--browser': ['edge'], '--tab': ['12'] }, rest: [] }
+    expect(parseWxtArgs(['--browser', 'edge', 'state', '--tab', '12'])).toMatchObject(expected)
+    expect(parseWxtArgs(['state', '--tab', '12', '--browser', 'edge'])).toMatchObject(expected)
+    expect(parseWxtArgs(['--mode', 'wxt', 'state', '--browser=edge', '--tab=12'])).toMatchObject({
+      ...expected,
+      values: { ...expected.values, '--mode': ['wxt'] }
+    })
+  })
+
+  it('全局选项的值与命令同名时仍按值处理；以单个 - 开头的会话标识照常取用', () => {
+    expect(parseWxtArgs(['--session', 'run', 'state'])).toMatchObject({
+      command: 'state',
+      values: { '--session': ['run'] }
+    })
+    expect(parseWxtArgs(['--session', '-task-a', 'doctor'])).toMatchObject({
+      command: 'doctor',
+      values: { '--session': ['-task-a'] }
+    })
+  })
+
+  it('agent 与 run 之间可以写全局选项', () => {
+    expect(parseWxtArgs(['agent', '--browser', 'edge', 'run', '读取页面', '--tab', '3'])).toMatchObject({
+      command: 'agent run',
+      values: { '--browser': ['edge'], '--tab': ['3'] },
+      rest: ['读取页面']
+    })
+  })
+
+  it('沿用原有解析的命令只取出全局选项，其余参数按原顺序保留', () => {
+    expect(parseWxtArgs(['tabs', 'open', '--browser', 'edge', 'https://example.com'])).toMatchObject({
+      command: 'tabs',
+      values: { '--browser': ['edge'] },
+      rest: ['open', 'https://example.com']
+    })
+    expect(parseWxtArgs(['agent', '--help'])).toMatchObject({ command: 'agent', rest: ['--help'] })
+  })
+
+  it('命令之前只能写全局选项；没有命令或只有 --help 时交给帮助', () => {
+    expect(() => parseWxtArgs(['--tab', '12', 'state'])).toThrow(/未知选项 --tab/)
+    expect(() => parseWxtArgs(['--browser', '--session', 's', 'state'])).toThrow(/--browser 需要一个值/)
+    expect(parseWxtArgs(['--browser', 'edge']).command).toBeUndefined()
+    expect(parseWxtArgs(['--help']).command).toBe('--help')
+  })
+
+  it('--session= 保留显式空值，交给会话规则报 -32602', () => {
+    expect(parseWxtArgs(['state', '--session=']).values).toEqual({ '--session': [''] })
   })
 })
 
@@ -171,6 +226,13 @@ describe('parseOptions 一次扫描取出选项', () => {
     })
   })
 
+  it('复现：重复的开关被静默接受，run 重复的 --tab 取最后一个；除 --extension-id 外同一选项出现两次应报错', () => {
+    expect(() => parseOptions(['--force', '--force'], install)).toThrow(/--force 只能指定一次/)
+    expect(() => parseWxtRunArgs(['page-agent-tool', '{}', '--tab', '1', '--tab=2'])).toThrow(/--tab 只能指定一次/)
+    expect(() => parseWxtRunArgs(['page-agent-tool', '{}', '--json', '--json'])).toThrow(/--json 只能指定一次/)
+    expect(() => parseWxtArgs(['--browser', 'edge', 'state', '--browser=chrome'])).toThrow(/--browser 只能指定一次/)
+  })
+
   it('未知选项、重复的单值选项、给开关传值都报错', () => {
     expect(() => parseOptions(['--extension-ids', 'a'], install)).toThrow(/未知选项 --extension-ids/)
     expect(() => parseOptions(['--package', 'a', '--package', 'b'], install)).toThrow(/--package 只能指定一次/)
@@ -178,7 +240,7 @@ describe('parseOptions 一次扫描取出选项', () => {
   })
 })
 
-describe('parseAgentRunArgs 解析 agent run 的参数', () => {
+describe('WXT 模式 agent run 的参数', () => {
   it('取指令、--max-steps、--tab 与 --json，选项可写在指令前后，支持 = 写法', () => {
     expect(parseAgentRunArgs(['--tab=12', '把商品加入购物车', '--max-steps', '3', '--json'])).toEqual({
       instruction: '把商品加入购物车',

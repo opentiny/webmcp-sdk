@@ -108,6 +108,30 @@ describe('WXT 命令参数在连接浏览器之前校验', () => {
     expect(result.stderr).toContain('--browser 的值不能为空')
   })
 
+  it.each([
+    ['install', ['install', '--user-data-dir', '--browser', 'edge', 'udd', '--extension-id', 'a'.repeat(32)], '--user-data-dir'],
+    ['install', ['install', '--extension-id', '--session', 'task-a', 'a'.repeat(32)], '--extension-id'],
+    ['doctor', ['doctor', '--user-data-dir', '--session=task-a', 'udd'], '--user-data-dir'],
+    ['state', ['state', '--tab', '--browser', 'edge', '12'], '--tab'],
+    ['run', ['run', 'page-agent-tool', '--tab', '--session', 'task-a', '12', '{}'], '--tab'],
+    ['agent run', ['agent', 'run', '读取页面', '--max-steps', '--browser', 'edge', '5'], '--max-steps'],
+    ['--mode 夹在中间', ['state', '--tab', '--mode', 'wxt', '12'], '--tab']
+  ])('复现：%s 的选项缺值、后面紧跟全局选项时，先取走全局选项再把其后的参数当成值；应报缺少值', async (_name, args, option) => {
+    const result = await runWxt(args)
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain(`${option} 需要一个值`)
+    expect(result.stderr).not.toContain('-32063')
+    expect(fs.existsSync(path.join(result.home, '.robot-wxt'))).toBe(false)
+  })
+
+  it('复现：mcp --agent --agent 照常启动 MCP server；应报选项只能指定一次', async () => {
+    const result = await runWxt(['mcp', '--agent', '--agent'])
+    expect(result.timedOut).toBe(false)
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stdout).toBe('')
+    expect(result.stderr).toContain('--agent 只能指定一次')
+  })
+
   it('mcp 与 doctor 的未知选项报错，不启动 MCP server、不写安装目录', async () => {
     const mcp = await runWxt(['mcp', '--agnet'])
     expect(mcp.timedOut).toBe(false)

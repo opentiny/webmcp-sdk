@@ -7,19 +7,14 @@
  */
 
 import type { WxtBrowserAdapter } from '../adapters/wxt-adapter.js'
-import { parseAgentRunArgs } from '../parse-run-args.js'
+import type { AgentRunArgs } from '../parse-run-args.js'
 
-export async function handleAgentCommand(adapter: WxtBrowserAdapter, args: string[]): Promise<void> {
+/** `agent` 的帮助与未知子命令；`agent run` 由命令行解析为单独的命令，走 handleAgentRun */
+export function handleAgentCommand(args: string[]): void {
   const subCommand = args[0]
-  const restArgs = args.slice(1)
 
   if (!subCommand || subCommand === '--help' || subCommand === '-h') {
     printAgentHelp()
-    return
-  }
-
-  if (subCommand === 'run') {
-    await handleAgentRun(adapter, restArgs)
     return
   }
 
@@ -28,8 +23,8 @@ export async function handleAgentCommand(adapter: WxtBrowserAdapter, args: strin
   process.exit(1)
 }
 
-async function handleAgentRun(adapter: WxtBrowserAdapter, args: string[]): Promise<void> {
-  const { instruction, maxSteps, tabId, json: isJson } = parseAgentRunArgs(args)
+export async function handleAgentRun(adapter: WxtBrowserAdapter, args: AgentRunArgs): Promise<void> {
+  const { instruction, maxSteps, tabId, json: isJson } = args
 
   if (!isJson) {
     console.log(`🤖 正在委托 Tiny Robot 子代理执行任务：「${instruction}」`)

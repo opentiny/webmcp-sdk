@@ -139,9 +139,9 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
   - 指定了目标：唯一匹配则使用；没有匹配报 `-32065`，多个匹配报 `-32064`，不改选。
   - 未指定、只有一个 host：使用它；有多个：报 `-32064`，错误信息列出各候选的品牌与 `instanceId`。
 - **断线**：连接断开时所有等待中的请求以 `-32061` 结束，客户端不自动重试。
-- **命令行参数**：一次扫描解析，选项可写在命令前后，支持 `--name <值>` 与 `--name=<值>`：
-  - 带值的选项缺值，或后面紧跟以 `--` 开头的参数时报错（以 `--` 开头的值写成 `--name=<值>`）；显式空值（如 `--browser=`、`--user-data-dir=`）报错，不回退到环境变量或默认值；`--session=` 按 §13 报 `-32602`。除 `--extension-id` 外，同一选项出现两次报错。
-  - 各命令只接受自己的选项，未知选项与多余的位置参数报错：`install` 接受 `--extension-id`、`--user-data-dir`、`--package`、`--force`、`--refresh-env`；`doctor` 接受 `--user-data-dir`；`mcp` 接受 `--agent`；`state` 接受 `--tab`、`--json`；`run` 接受 `--tab` 与 `--json`，参数须是一个 JSON 对象；`agent run` 恰好一个指令，接受 `--max-steps`（1–20 的整数）、`--tab`、`--json`。`tabs`、`skills` 沿用原有解析。
+- **命令行参数**：全局选项 `--mode`、`--browser`、`--session` 可写在命令前后，命令的选项写在命令之后，命令之前出现其他选项时报错；支持 `--name <值>` 与 `--name=<值>`：
+  - 带值的选项缺值，或后面紧跟以 `--` 开头的参数（包括全局选项）时报错，不跳过中间的全局选项去取后面的参数（以 `--` 开头的值写成 `--name=<值>`）；显式空值（如 `--browser=`、`--user-data-dir=`）报错，不回退到环境变量或默认值；`--session=` 在使用会话的命令中按 §13 报 `-32602`。除 `--extension-id` 外，同一选项（含开关）出现两次报错。
+  - 各命令只接受全局选项与自己的选项，未知选项与多余的位置参数报错：`install` 接受 `--extension-id`、`--user-data-dir`、`--package`、`--force`、`--refresh-env`；`doctor` 接受 `--user-data-dir`；`mcp` 接受 `--agent`；`state` 接受 `--tab`、`--json`；`run` 接受 `--tab` 与 `--json`，参数须是一个 JSON 对象；`agent run` 恰好一个指令，接受 `--max-steps`（1–20 的整数）、`--tab`、`--json`。`tabs`、`skills` 沿用原有解析。
   - `--tab` 须是安全整数范围内的十进制数字。
   - `state`、`run`、`agent run` 的参数在发现与连接 host 之前校验，参数错误不会被 `-32063` 掩盖，也不会发出请求。
 - **MCP server**：启动时不连接 host，直接完成初始化与工具注册。第一次工具调用时发现并固定实例（按 `instanceId`），之后实例消失报 `-32065`，不改选；固定之前找不到 host 报 `-32063`，下次调用重新发现。扩展握手没有提供 `instanceId` 时，当前连接照常使用，连接断开后报 `-32065`，不重新选择。每次连接都核对元数据与握手 `hello_ok.extension` 中的 `instanceId`，不一致时关闭连接、报 `-32065`，不发请求。客户端名称取 MCP 客户端在 `initialize` 中声明的名称。
@@ -202,7 +202,7 @@ webmcp-cli --mode wxt install --refresh-env
 19. 当客户端的会话是自动取得的而扩展未声明会话能力时，客户端应该在 stderr 提示一次，请求照常发出。
 20. `doctor` 应该显示当前会话与取值来源；没有会话时说明归入共享会话。
 21. 当命令行带 `--token` 或 `--ws-port`（含 `=<值>` 写法）时，CLI 应该报选项已移除并以非零码退出，不连接 host、不启动 MCP server，输出与日志不包含该选项的值。
-22. 当 `install` 的 `--user-data-dir` 后紧跟另一个选项、`--browser=` 给出空值、`run` 或 `agent run` 带未知选项或多余的位置参数时，CLI 应该报参数错误，且在没有浏览器时也先报参数错误而不是 `-32063`。
+22. 当 `install` 的 `--user-data-dir` 后紧跟另一个选项、带值的选项与其后的参数之间夹着全局选项（如 `install --user-data-dir --browser edge /tmp/X`、`state --tab --mode wxt 12`）、`--browser=` 给出空值、同一选项出现两次、`run` 或 `agent run` 带未知选项或多余的位置参数时，CLI 应该报参数错误，且在没有浏览器时也先报参数错误而不是 `-32063`。
 23. 当扩展的反向调用 `id` 为数组、对象或布尔值时，host 应该回 `id` 为 `null`、错误码 `-32602` 的响应，不执行命令；`id` 为 `null` 时照常执行。
 
 ## 完成定义

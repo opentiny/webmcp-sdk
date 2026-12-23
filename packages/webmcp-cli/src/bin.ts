@@ -9,12 +9,12 @@ import { resolve } from 'path'
 import { getFileBaseDir } from './expand-file-refs'
 import {
   findRemovedWxtOption,
-  parseAgentRunArgs,
-  parseOptions,
   parseTabId as parseWxtTabId,
-  parseWxtRunArgs,
+  parseWxtArgs,
   prepareRunArgsJson,
-  rejectExtraArgs
+  rejectExtraArgs,
+  toAgentRunArgs,
+  toWxtRunArgs
 } from './parse-run-args'
 import { stateCommand } from './commands/state'
 import { runCommand } from './commands/run'
@@ -421,7 +421,8 @@ program
 if (CLI_MODE === 'wxt') {
   // WXT 模式：路由到独立的 WXT 命令处理器
   // 命令名用固定值：原始参数可能含已移除选项的凭据，不能写进错误输出与日志
-  void handleWxtMode(FILTERED_ARGV.slice(2)).catch((error: unknown) => {
+  // native-host 由清单包装脚本以固定参数启动；其余命令读原始参数，--mode 与其他选项一起按原顺序解析
+  void handleWxtMode(FILTERED_ARGV.slice(2), process.argv.slice(2)).catch((error: unknown) => {
     handleCommandError(error, 'wxt', {})
   })
 } else {
@@ -429,11 +430,11 @@ if (CLI_MODE === 'wxt') {
   program.parse(FILTERED_ARGV)
 }
 
-async function handleWxtMode(argv: string[]): Promise<void> {
+async function handleWxtMode(filteredArgv: string[], argv: string[]): Promise<void> {
   // 由浏览器按 Native Messaging 清单启动，stdout 只能输出帧
-  if (argv[0] === 'native-host') {
+  if (filteredArgv[0] === 'native-host') {
     const { runNativeHost } = await import('./bridge/native-host.js')
-    runNativeHost(argv.slice(1))
+    runNativeHost(filteredArgv.slice(1))
     return
   }
 
@@ -446,15 +447,10 @@ async function handleWxtMode(argv: string[]): Promise<void> {
     process.exit(1)
   }
 
-  const global = parseOptions(argv, {
-    values: ['--browser', '--session'],
-    allowEmpty: ['--session'],
-    allowUnknown: true
-  })
-  const browser = global.values['--browser']?.[0] ?? (process.env.WEBMCP_BROWSER || undefined)
-  const sessionFlag = global.values['--session']?.[0]
-  const command = global.rest[0]
-  const commandArgs = global.rest.slice(1)
+  const options = parseWxtArgs(argv)
+  const { command, rest: commandArgs } = options
+  const browser = options.values['--browser']?.[0] ?? (process.env.WEBMCP_BROWSER || undefined)
+  const sessionFlag = options.values['--session']?.[0]
 
   if (command && ['daemon', 'server', 'stop', 'token'].includes(command)) {
     console.error(
@@ -465,12 +461,7 @@ async function handleWxtMode(argv: string[]): Promise<void> {
   }
 
   if (command === 'install') {
-    const options = parseOptions(commandArgs, {
-      values: ['--extension-id', '--user-data-dir', '--package'],
-      repeatable: ['--extension-id'],
-      flags: ['--force', '--refresh-env']
-    })
-    rejectExtraArgs(options.rest, 'install 只接受选项')
+    rejectExtraArgs(commandArgs, 'install 只接受选项')
     const { runInstall, formatInstallReport } = await import('./bridge/install.js')
     const report = await runInstall({
       extensionIds: options.values['--extension-id'] ?? [],
@@ -484,8 +475,7 @@ async function handleWxtMode(argv: string[]): Promise<void> {
   }
 
   if (command === 'doctor') {
-    const options = parseOptions(commandArgs, { values: ['--user-data-dir'] })
-    rejectExtraArgs(options.rest, 'doctor 只接受 --user-data-dir')
+    rejectExtraArgs(commandArgs, 'doctor 只接受 --user-data-dir')
     const { runDoctor } = await import('./bridge/install.js')
     const { resolveSession } = await import('./bridge/session.js')
     console.log(
@@ -498,8 +488,7 @@ async function handleWxtMode(argv: string[]): Promise<void> {
   }
 
   if (command === 'mcp') {
-    const options = parseOptions(commandArgs, { flags: ['--agent'] })
-    rejectExtraArgs(options.rest, 'mcp 只接受 --agent')
+    rejectExtraArgs(commandArgs, 'mcp 只接受 --agent')
     const { startMcpServer } = await import('./mcp/server.js')
     const agentMode = options.flags.has('--agent') ? 'agent' : 'tools'
     await startMcpServer({ mode: 'wxt', agentMode, browser, session: sessionFlag })
@@ -513,17 +502,17 @@ async function handleWxtMode(argv: string[]): Promise<void> {
 
   // 参数错误先于连接报出：没有浏览器时不被 -32063 掩盖，也不会带着错误的参数发出请求
   let stateTabId: number | undefined
-  let runArgs: ReturnType<typeof parseWxtRunArgs> | undefined
+  let runArgs: ReturnType<typeof toWxtRunArgs> | undefined
+  let agentRunArgs: ReturnType<typeof toAgentRunArgs> | undefined
   if (command === 'state') {
-    const options = parseOptions(commandArgs, { values: ['--tab'], flags: ['--json'] })
-    rejectExtraArgs(options.rest, 'state 只接受 --tab 与 --json')
+    rejectExtraArgs(commandArgs, 'state 只接受 --tab 与 --json')
     const tabValue = options.values['--tab']?.[0]
     stateTabId = tabValue === undefined ? undefined : parseWxtTabId(tabValue)
   } else if (command === 'run') {
-    runArgs = parseWxtRunArgs(commandArgs)
+    runArgs = toWxtRunArgs(options)
     if (!runArgs.toolName) throw new Error('请提供工具名称')
-  } else if (command === 'agent' && commandArgs[0] === 'run') {
-    parseAgentRunArgs(commandArgs.slice(1))
+  } else if (command === 'agent run') {
+    agentRunArgs = toAgentRunArgs(options)
   }
 
   const { WxtBrowserAdapter } = await import('./adapters/wxt-adapter.js')
@@ -561,9 +550,14 @@ async function handleWxtMode(argv: string[]): Promise<void> {
         console.log(JSON.stringify(result, null, 2))
         break
       }
+      case 'agent run': {
+        const { handleAgentRun } = await import('./commands/agent.js')
+        await handleAgentRun(adapter, agentRunArgs!)
+        break
+      }
       case 'agent': {
         const { handleAgentCommand } = await import('./commands/agent.js')
-        await handleAgentCommand(adapter, commandArgs)
+        handleAgentCommand(commandArgs)
         break
       }
       case 'skills':
