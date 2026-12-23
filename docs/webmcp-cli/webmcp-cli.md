@@ -236,6 +236,9 @@ webmcp-cli clipboard "需要复制的内容"
 
 ### 前置准备：安装扩展与本机组件
 
+> [!IMPORTANT]
+> 本节适用于 webmcp-cli 0.2.0 及以上版本，并需要支持本机组件的 TinyRobot AI 助手扩展：扩展的桥接面板显示「CLI 待连接」并提供「复制安装命令」。面板显示「WS 待连接」、复制的是 `token set` 命令时，扩展是配对 Token 的旧版本，请使用 webmcp-cli 0.1.x，用法见 [0.1.x 版本的使用指南](https://github.com/opentiny/webmcp-sdk/blob/release/webmcp-cli-0.1/docs/webmcp-cli/webmcp-cli.md)中「前置准备：安装扩展与配对 Token」一节。
+
 1. 安装并启用 **TinyRobot AI 助手扩展（robot-wxt）**，完整步骤见官方 [安装指南](https://docs.opentiny.design/tiny-robot-ai/install.html)。概要：
    - 从 [更新日志](https://docs.opentiny.design/tiny-robot-ai/changelog.html) 下载对应版本的扩展压缩包，解压到一个**固定文件夹**（安装后请勿移动或删除）
    - 打开 `chrome://extensions/`（Edge 为 `edge://extensions/`），开启右上角「开发者模式」，点击「加载已解压的扩展程序」选择该文件夹（要求 Chrome / Edge >= 120）
