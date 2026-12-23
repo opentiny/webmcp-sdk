@@ -78,9 +78,9 @@ webmcp-cli --mode wxt agent run --tab 1024 "审批当前页面的加班申请，
 
 ### 1. 状态感知与标签页管理
 
-外部 Agent 只能看到和操作自己用 `tabs open` 打开的 Tab，看不到用户自己打开的 Tab。`tabs open` 返回 `tabId`，之后的 `state`、`run` 一律带上 `--tab <tabId>`。同一个 Agent 会话里的子代理共用这些 Tab，不带 `--tab` 时请求会落到本会话最近打开或切换到的 Tab，并行操作时容易打到别的子代理的页面。
+外部 Agent 只能看到和操作本会话用 `tabs open` 打开的 Tab，看不到用户自己打开的 Tab。`tabs open` 返回 `tabId`，之后的 `state`、`run` 一律带上 `--tab <tabId>`。同一个 Agent 会话里的子代理共用这些 Tab，不带 `--tab` 时请求会落到本会话最近打开或切换到的 Tab，并行操作时容易打到别的子代理的页面。
 
-扩展支持会话隔离时，不同 Agent 会话互相看不到对方的 Tab；扩展不支持时，自动取得的会话提示一次后与其他会话共用 Tab，显式指定的会话报 `-32067`。CLI 自动读取 Claude Code、Codex 等客户端提供的会话 ID；需要手动区分时用 `--session <标识>` 或环境变量 `WEBMCP_SESSION`，当前会话可用 `doctor` 查看。
+扩展支持会话隔离时，不同 Agent 会话互相看不到对方的 Tab；扩展不支持时，自动取得的会话提示一次后与其他会话共用 Tab，显式指定的会话报 `-32067`。CLI 自动读取 Claude Code、Codex 等客户端提供的会话 ID；没取到有效 ID 时，命令使用共享会话（MCP Server 每个进程用一个随机会话）。需要隔离时，用 `--session <标识>` 或环境变量 `WEBMCP_SESSION` 为不同会话指定不同的标识；当前会话及来源可用 `doctor` 查看。
 
 ```bash
 # 打开页面，返回 tabId

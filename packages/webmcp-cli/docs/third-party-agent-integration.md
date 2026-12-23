@@ -103,7 +103,7 @@ flowchart TB
 ### 3. CLI / MCP 的连接方式
 
 - **CLI 命令**：每条命令读取运行目录中的元数据，找到唯一的浏览器后连接；没有浏览器时立即返回 `-32063`，有多个时返回 `-32064` 并列出候选，用 `--browser` 或 `WEBMCP_BROWSER` 指定。本机组件在运行但 socket 拒绝当前进程连接（`EPERM` / `EACCES`，通常是 Agent 沙箱拦截）时返回 `-32066`，错误信息写明运行目录，并按平台给出放行方式（Claude Code 的 `allowUnixSockets` 只在 macOS 生效，Linux / WSL2 上请用户批准在沙箱外执行）。
-- **会话**：客户端在握手时带上会话标识，依次取 `--session`、`WEBMCP_SESSION`，以及 Codex、Claude Code、dsh 注入的 `CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`DSH_SESSION_ID`（加客户端前缀）；MCP server 都没取到时每个进程生成一个随机会话。本机组件把 `client: { id, name, session? }` 写入转给扩展的请求，扩展按会话隔离 Tab 与护栏授权。扩展在握手中声明会话能力；未声明时，显式指定的会话报 `-32067`，自动取得的会话提示后按共享会话继续。
+- **会话**：客户端在握手时带上会话标识，依次取 `--session`、`WEBMCP_SESSION`，以及 Codex、Claude Code、dsh 注入的 `CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`DSH_SESSION_ID`（加客户端前缀）；都没取到有效值时，MCP server 每个进程生成一个随机会话，其他命令不带会话、归入共享会话；需要隔离时为不同会话显式指定不同的标识。本机组件把 `client: { id, name, session? }` 写入转给扩展的请求，扩展按会话隔离 Tab 与护栏授权。扩展在握手中声明会话能力；未声明时，显式指定的会话报 `-32067`，自动取得的会话提示后按共享会话继续。
 - **MCP server**：启动时不连接，浏览器晚于 Agent 打开也能初始化。第一次工具调用时连接并按扩展 `instanceId` 固定实例，之后该实例消失返回 `-32065`，不会改连其他浏览器。
 - **单帧上限**：浏览器限制发往扩展的单条消息为 1 MiB。本机组件发送前检查：请求过大回 `-32060`，bash 结果截断并标记 `truncated`，流式输出拆成多条。
 

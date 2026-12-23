@@ -125,7 +125,7 @@ pnpm link --global
 | `doctor` | 检查本机组件的安装、清单与运行状态 |
 | `state --tab <id>`、`run <tool> '<json>' --tab <id>` | 指定标签页（纯数字 Chrome Tab ID；`run` 的 `--tab` 写在 JSON 前后均可） |
 | `--browser <品牌或 instanceId>` | 多个浏览器同时连接时指定目标（也可设置环境变量 `WEBMCP_BROWSER`） |
-| `--session <标识>` | 指定外部会话（也可设置环境变量 `WEBMCP_SESSION`）。不指定时依次读取 `CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`DSH_SESSION_ID`；MCP Server 都没取到时每个进程用一个随机会话。扩展支持会话隔离时，不同会话互相看不到对方打开的 Tab；扩展不支持时，自动取得的会话提示一次后共用 Tab，显式指定的会话报 `-32067`。`doctor` 显示当前会话 |
+| `--session <标识>` | 指定外部会话（也可设置环境变量 `WEBMCP_SESSION`）。不指定时依次读取 `CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`DSH_SESSION_ID`；都没取到有效 ID 时，普通命令使用共享会话，MCP Server 每个进程用一个随机会话。扩展支持会话隔离时，不同会话互相看不到对方打开的 Tab；需要隔离时，为不同会话显式指定不同的标识。扩展不支持时，自动取得的会话提示一次后共用 Tab，显式指定的会话报 `-32067`。`doctor` 显示当前会话及来源 |
 | `--json` | 输出纯 JSON 格式（便于程序解析） |
 
 ## CDP 模式命令详解
