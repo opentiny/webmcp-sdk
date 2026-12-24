@@ -73,7 +73,7 @@ describe('handleClick - 点击触发整页跳转', () => {
     const { elapsed, state } = await clickWith(() => navigation.navigate('/orders?token=abc'))
     expect(elapsed).toBeGreaterThanOrEqual(8000)
     expect(state.waitResult).toContain('/orders?…')
-    expect(state.waitResult).toContain('不要重复操作')
+    expect(state.waitResult).toContain('页面尚未切换')
     expect(state.waitResult).not.toContain('abc')
   })
 

@@ -31,7 +31,7 @@ export async function handleFill(args: any, ctx: ActionContext) {
     return ctx.actionError(`${REF_ACTION_LABELS.fill}结果: ${subject}已禁用，不能填写`)
   }
 
-  const action = beginAction()
+  const action = (ctx.currentAction = beginAction())
   if (isInput(targetEl) && targetEl.readOnly) {
     targetEl.value = args.text
     // composed:true 确保事件穿透 shadow boundary，事件委托框架可捕获

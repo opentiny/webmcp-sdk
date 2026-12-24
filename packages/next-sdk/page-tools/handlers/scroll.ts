@@ -69,7 +69,7 @@ export async function handleScroll(args: any, ctx: ActionContext) {
 
   // 滚动前快照
   const before = getScrollInfo(scrollTarget)
-  const action = beginAction()
+  const action = (ctx.currentAction = beginAction())
 
   if (percent !== undefined) {
     // 长列表的目标位置可能在几万像素之外，直接跳转，不播放平滑滚动动画。

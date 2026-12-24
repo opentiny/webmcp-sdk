@@ -360,7 +360,7 @@ async function waitForRequests(
     // 响应为附件下载或 204 时页面不会跳转，浏览器不向页面派发任何事件，与响应慢的跳转无法区分
     return (
       `[等待结果] 已等待 ${((Date.now() - started) / 1000).toFixed(1)}s，操作已发起到 ${displayUrl(leavingTo)} 的跳转或下载，` +
-      '页面尚未切换。返回的是当前页面的状态，不要重复操作；等待几秒后再用 browserState 检查，页面仍未变化时可能是文件下载'
+      '页面尚未切换：可能是目标地址响应较慢，也可能是文件下载，两者无法区分。返回的是当前页面的状态'
     )
   }
   return describePending(firstId, Date.now() - started)
@@ -414,9 +414,16 @@ export function beginAction(maxWaitMs = 2000) {
   }
   const abandonTimer = setTimeout(end, ABANDONED_ACTION_MS)
   return {
+    /** 动作本身是否已执行完：调用 settle() 时为 true，handler 能更早确定时自行标记 */
+    performed: false,
+    /** 到目前为止观察到的整页跳转地址（未脱敏）与写请求 */
+    observed(): { leavingTo?: string; writeRequests: string[] } {
+      return { leavingTo: navigation.pendingUrl(), writeRequests: describeWrites(firstId) }
+    },
     async settle(): Promise<ActionSettleResult> {
       // 等待有自己的上限，结束后在 finally 中清理；计时器从动作开始计时，可能在等待期间到期并清空请求记录
       clearTimeout(abandonTimer)
+      this.performed = true
       try {
         const waitResult = await waitForRequests(firstId, maxWaitMs, navigation)
         const { texts, more } = stopObserving()

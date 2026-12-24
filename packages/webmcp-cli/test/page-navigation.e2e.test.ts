@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 const injectPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist/inject-bundle.js')
 const RESPONSE_DELAY_MS = 1500
-const LEFT_TEXT = '当前页面已离开'
+const LEFT_TEXT = '点击已执行，当前页面随后离开，跳转目标 '
 
 const scenarios: Record<string, string> = {
   link: '<a href="/target">go</a>',
@@ -111,7 +111,7 @@ describe.each([
     page.evaluate(() => JSON.parse(sessionStorage.getItem('result') ?? 'null') as { text: string; elapsed: number } | null)
 
   it.each(['link', 'replaceState', 'samePost'])(
-    '复现：%s 触发整页跳转；步骤 click；期望旧页面离开时返回「页面已离开」，不返回旧页面状态，也不丢失结果',
+    '复现：%s 触发整页跳转；步骤 click；期望旧页面离开时说明点击已执行与跳转目标，不返回旧页面状态，也不丢失结果',
     async (scenario) => {
       const page = await open(scenario)
       await click(page)

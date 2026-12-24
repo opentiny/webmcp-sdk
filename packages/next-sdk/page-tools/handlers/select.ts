@@ -43,7 +43,7 @@ export async function handleSelect(args: any, ctx: ActionContext) {
     return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 元素 ${args.index} 的选项「${label}」已禁用，不能选择`)
   }
 
-  const action = beginAction()
+  const action = (ctx.currentAction = beginAction())
   match.option.selected = true
   // 与用户操作一致：input 为 composed，change 只在 shadow DOM 内需要穿透到宿主外的监听者时设为 composed
   targetSelect.dispatchEvent(new Event('input', { bubbles: true, composed: true }))

@@ -24,6 +24,7 @@ import {
   type PageAgentToolErrorResult,
   type RefActionName
 } from './context'
+import { describePageLeft } from './utils/page-left'
 import { detectPageDialog, detectValidationErrors, detectVisibleTooltips } from './utils/dom'
 import { DEFAULT_PAGE_AGENT_TOOL_CONFIG, getPageAgentToolConfig, setPageAgentToolConfig } from './tool-config'
 
@@ -80,9 +81,6 @@ function acquireSimulatorMask(): SimulatorMask {
   window.__pageAgentSimulatorMask = mask
   return mask
 }
-
-const PAGE_LEFT_TEXT =
-  '工具执行期间当前页面已离开（跳转、刷新或关闭），操作结果未确认。请先用 browserState 查看当前页面，再决定下一步；不要直接重复有副作用的操作。'
 
 type CursorKind = 'host' | 'pointer' | 'observe'
 
@@ -328,9 +326,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
     }
   }
 
-  async function executePageAgentTool(args: PageAgentToolInput) {
-    const invocationGeneration = sessionGeneration
-    const ctx = createInvocationContext(invocationGeneration)
+  async function executePageAgentTool(args: PageAgentToolInput, ctx: ActionContext) {
     try {
       let ret: { content: Array<{ type: 'text'; text: string }> }
 
@@ -420,17 +416,18 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
    * 扩展的 scripting.executeScript 在页面冻结期间一直收不到结果。
    */
   async function runPageAgentTool(args: PageAgentToolInput) {
+    const ctx = createInvocationContext(sessionGeneration)
     let onPageHide!: () => void
     const left = new Promise<{ content: Array<{ type: 'text'; text: string }> }>((resolve) => {
       onPageHide = () => {
         // 从往返缓存恢复后，未完成的动作会继续执行：使其代次失效，避免写入新的状态基线
         endTurn()
-        resolve({ content: [{ type: 'text', text: PAGE_LEFT_TEXT }] })
+        resolve({ content: [{ type: 'text', text: describePageLeft(args.action, ctx.currentAction) }] })
       }
     })
     window.addEventListener('pagehide', onPageHide)
     try {
-      return await Promise.race([executePageAgentTool(args), left])
+      return await Promise.race([executePageAgentTool(args, ctx), left])
     } finally {
       window.removeEventListener('pagehide', onPageHide)
     }
