@@ -235,8 +235,20 @@ export const setupLocalTools = () => {
               res = { success: false, error: err.message }
             }
 
-            if (!res?.success) {
-              return { content: [{ type: 'text', text: `Error: ${res?.error || 'Unknown error'}` }] }
+            // 注入函数总会返回对象；结果为空说明执行期间页面跳转，原文档连同脚本已销毁
+            if (!res) {
+              return {
+                content: [
+                  {
+                    type: 'text',
+                    text: '工具执行期间页面发生了跳转，当前页面已被替换。不要重复操作，请重新获取页面状态。'
+                  }
+                ]
+              }
+            }
+
+            if (!res.success) {
+              return { content: [{ type: 'text', text: `Error: ${res.error || 'Unknown error'}` }] }
             }
 
             let payload: unknown = res.result

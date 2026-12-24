@@ -2,6 +2,7 @@ import { withStateFields } from '../context'
 import { NO_CHANGES_DIFF_TEXT } from '../structured-yaml-diff'
 import { observeAnnouncements, type CollectedAnnouncements } from './announcements'
 import { waitForDomSettled } from './dom'
+import { observeNavigation, type NavigationObserver } from './navigation'
 import { displayUrl } from './url'
 
 interface TrackedRequest {
@@ -39,6 +40,8 @@ const xhrRequestInfo = new WeakMap<XMLHttpRequest, { method: string; url: string
 const xhrPending = new WeakMap<XMLHttpRequest, (status: number) => void>()
 // handler 在 beginAction() 之后提前返回或抛错时不会调用 settle()；超过该时间仍未结束的动作按已结束处理
 const ABANDONED_ACTION_MS = 10_000
+// 从开始等待算起，等待整页跳转的上限
+const NAVIGATION_WAIT_MS = 8_000
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -335,7 +338,11 @@ function describeUnconfirmedWrites(stateText: string, writes: string[]): string 
   )
 }
 
-async function waitForRequests(firstId: number, maxWaitMs: number): Promise<string | undefined> {
+async function waitForRequests(
+  firstId: number,
+  maxWaitMs: number,
+  navigation: NavigationObserver
+): Promise<string | undefined> {
   const started = Date.now()
   // 事件处理函数常在 await 之后才发请求，留一小段时间让请求登记
   await sleep(30)
@@ -346,11 +353,21 @@ async function waitForRequests(firstId: number, maxWaitMs: number): Promise<stri
     while (hasPending() && Date.now() < deadline) await sleep(50)
     await waitForDomSettled()
   } while (hasPending() && Date.now() < deadline)
+  // 新页面替换当前页面时本脚本随之终止，由调用方报告页面已跳转
+  while (navigation.pendingUrl() && Date.now() < started + NAVIGATION_WAIT_MS) await sleep(50)
+  const leavingTo = navigation.pendingUrl()
+  if (leavingTo) {
+    // 响应为附件下载或 204 时页面不会跳转，浏览器不向页面派发任何事件，与响应慢的跳转无法区分
+    return (
+      `[等待结果] 已等待 ${((Date.now() - started) / 1000).toFixed(1)}s，操作已发起到 ${displayUrl(leavingTo)} 的跳转或下载，` +
+      '页面尚未切换。返回的是当前页面的状态，不要重复操作；等待几秒后再用 browserState 检查，页面仍未变化时可能是文件下载'
+    )
+  }
   return describePending(firstId, Date.now() - started)
 }
 
 export interface ActionSettleResult {
-  /** 等待结束时仍有动作期间发起的请求未完成时的说明 */
+  /** 等待结束时仍有动作期间发起的请求或整页跳转未完成时的说明 */
   waitResult?: string
   /** 动作期间出现的提示文本 */
   announcements: string[]
@@ -364,6 +381,7 @@ export interface ActionSettleResult {
  * 在执行动作前调用。返回的 settle() 会先等待动作期间发起的 fetch / XHR 完成（最多 maxWaitMs），再等待 DOM 稳定。
  * 只登记从 beginAction() 到 settle() 结束之间开始的请求：动作开始前已在进行的请求（如轮询、长连接）不计入，
  * 动作之外的请求原样转发。同一时段内观察页面上出现的提示。
+ * 动作触发整页跳转时，继续等到新页面替换当前页面（最多 NAVIGATION_WAIT_MS）。
  * settle() 的结果由 withSettleNote 附加到工具结果中。
  */
 export function beginAction(maxWaitMs = 2000) {
@@ -382,6 +400,7 @@ export function beginAction(maxWaitMs = 2000) {
   }
   activeActions++
   const announcementObserver = observeAnnouncements()
+  const navigation = observeNavigation()
   let announcements: CollectedAnnouncements | undefined
   const stopObserving = () => (announcements ??= announcementObserver.collect())
   let ended = false
@@ -390,13 +409,14 @@ export function beginAction(maxWaitMs = 2000) {
     ended = true
     clearTimeout(abandonTimer)
     stopObserving()
+    navigation.stop()
     endAction()
   }
   const abandonTimer = setTimeout(end, ABANDONED_ACTION_MS)
   return {
     async settle(): Promise<ActionSettleResult> {
       try {
-        const waitResult = await waitForRequests(firstId, maxWaitMs)
+        const waitResult = await waitForRequests(firstId, maxWaitMs, navigation)
         const { texts, more } = stopObserving()
         return { waitResult, announcements: texts, announcementsMore: more, writeRequests: describeWrites(firstId) }
       } finally {

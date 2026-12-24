@@ -34,6 +34,7 @@
 - WebSocket、通过 `EventSource` 建立的 SSE、`navigator.sendBeacon`、图片等资源加载，由定时器延迟渲染的内容，以及 DOM 稳定之后才由定时器发出的请求（如超过约 150ms 的输入防抖）。
 - 新增 `wait` 动作或可配置的等待上限。超过上限的加载由模型根据 `waitResult` 再取一次状态。
 - 同源 iframe 内页面发起的请求。
+- 动作触发的整页跳转，见 `REQ-20261223-action-navigation-wait`。
 
 ## 用户故事与验收标准
 
