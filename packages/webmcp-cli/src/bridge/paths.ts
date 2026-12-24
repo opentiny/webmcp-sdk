@@ -20,6 +20,11 @@ export function hostInstallRoot(): string {
   return path.join(robotWxtHome(), 'host')
 }
 
+/** 已安装本机组件的版本与入口 */
+export function installStatePath(): string {
+  return path.join(hostInstallRoot(), 'install.json')
+}
+
 export function envSnapshotPath(): string {
   return path.join(hostInstallRoot(), 'env.json')
 }

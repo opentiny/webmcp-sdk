@@ -23,6 +23,7 @@ flowchart LR
 | `install.ts`              | `install`、`--refresh-env`、`doctor`                                                                                                                     |
 | `adapters/wxt-adapter.ts` | `WxtBrowserAdapter` 按需连接并固定实例；CLI 与 MCP 共用                                                                                                  |
 | `session.ts`              | `resolveSession`：按 §13 的顺序取会话标识与取值来源                                                                                                      |
+| `legacy-bridge.ts`       | 检测 0.1.x 留下的守护进程与 Token 文件，生成升级与清理提示                                                              |
 
 ## 关键决策
 
@@ -52,4 +53,4 @@ flowchart LR
 - **Windows 未实现安装与权限校验。** Node 不能为命名管道设置 DACL，名称随机且只写在用户自己的目录下；注册表与 `.bat` 包装脚本未实现。
 - **扩展需同时升级。** 协议主版本为 `2`，旧扩展（WebSocket）与新 CLI 不能互通。
 - **并发安装。** 未加跨进程锁：两条 `install` 同时运行时，后写入的清单可能覆盖先写入的 `allowed_origins`，重新执行安装可恢复；npm 安装后的版本复核也不能排除两个安装器同时通过的情况。
-- **旧守护进程。** 升级后旧守护进程不会自动退出，但不影响 host；`doctor` 提示用户手动停止。
+- **旧守护进程。** 升级后旧守护进程不会自动退出，但不影响 host；`install` 与 `doctor` 提示用户手动停止。

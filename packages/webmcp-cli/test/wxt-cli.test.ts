@@ -10,9 +10,14 @@ const binPath = path.join(packageRoot, 'src', 'bin.ts')
 const tempDirs: string[] = []
 
 /** 在隔离的 HOME 下运行 `webmcp-cli --mode wxt ...`：不会读写真实的浏览器清单、安装目录与日志 */
-async function runWxt(args: string[], env: Record<string, string> = {}) {
+async function runWxt(args: string[], env: Record<string, string> = {}, files: Record<string, string> = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wcli-'))
   tempDirs.push(home)
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.join(home, '.robot-wxt', name)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, content)
+  }
   const result = await execa(process.execPath, ['--import', 'tsx', binPath, '--mode', 'wxt', ...args], {
     cwd: packageRoot,
     reject: false,
@@ -77,6 +82,37 @@ describe('WXT 模式已移除的选项', () => {
     expect(result.exitCode).not.toBe(0)
     expect(result.stderr).toContain('--ws-port')
     expect(fs.existsSync(path.join(result.home, '.robot-wxt'))).toBe(false)
+  })
+})
+
+describe('旧版扩展用户的升级提示', () => {
+  it.each([
+    ['token set', ['token', 'set', 'sentinel-secret']],
+    ['--token', ['mcp', '--token', 'sentinel-secret']]
+  ])('复现：旧版扩展面板只提供 %s，CLI 却只提示去面板复制安装命令；应给出升级扩展或改用 0.1 的办法', async (_name, args) => {
+    const result = await runWxt(args)
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain('升级扩展')
+    expect(result.stderr).toContain('@opentiny/webmcp-cli@0.1')
+    expect(result.stdout + result.stderr).not.toContain('sentinel-secret')
+  })
+
+  it('复现：只用过旧版 CLI 时 -32063 让用户检查浏览器；应提示升级扩展或改用 0.1', async () => {
+    const result = await runWxt(['state'], {}, { 'bridge-token': 'sentinel-secret' })
+    expect(result.exitCode).not.toBe(0)
+    expect(result.stderr).toContain('-32063')
+    expect(result.stderr).toContain('@opentiny/webmcp-cli@0.1')
+    expect(result.stdout + result.stderr).not.toContain('sentinel-secret')
+  })
+
+  it.each([
+    ['没有旧版文件', {}],
+    ['已安装本机组件', { 'bridge-token': 'old', 'host/install.json': '{"version":"0.2.0"}' }]
+  ])('%s时 -32063 不提示改用旧版 CLI', async (_name, files) => {
+    const result = await runWxt(['state'], {}, files)
+    expect(result.stderr).toContain('-32063')
+    expect(result.stderr).toContain('请确认浏览器已打开')
+    expect(result.stderr).not.toContain('webmcp-cli@0.1')
   })
 })
 

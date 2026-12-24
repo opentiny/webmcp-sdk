@@ -26,6 +26,7 @@ import {
   tabsBackCommand,
   tabsForwardCommand
 } from './commands/tabs'
+import { LEGACY_EXTENSION_TIP } from './bridge/legacy-bridge.js'
 import packageJson from '../package.json'
 
 // ─── WXT 模式预检：在 Commander 解析前提取 --mode 参数 ──────────────────────
@@ -442,7 +443,7 @@ async function handleWxtMode(filteredArgv: string[], argv: string[]): Promise<vo
   if (removedOption) {
     console.error(
       `[错误] ${removedOption} 选项已移除：WXT 模式改由浏览器启动本机组件，不再使用端口与 Token。\n` +
-        '请删除该选项；尚未安装本机组件时，在扩展的 CLI 桥接面板复制安装命令并在终端执行。'
+        `请删除该选项；尚未安装本机组件时，在扩展的 CLI 桥接面板复制安装命令并在终端执行。${LEGACY_EXTENSION_TIP}`
     )
     process.exit(1)
   }
@@ -455,7 +456,7 @@ async function handleWxtMode(filteredArgv: string[], argv: string[]): Promise<vo
   if (command && ['daemon', 'server', 'stop', 'token'].includes(command)) {
     console.error(
       `[错误] ${command} 命令已移除：WXT 模式改由浏览器启动本机组件，不再使用端口与 Token。\n` +
-        '请在扩展的 CLI 桥接面板复制安装命令并在终端执行。'
+        `请在扩展的 CLI 桥接面板复制安装命令并在终端执行。${LEGACY_EXTENSION_TIP}`
     )
     process.exit(1)
   }

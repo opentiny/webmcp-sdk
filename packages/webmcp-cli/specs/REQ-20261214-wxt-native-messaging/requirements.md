@@ -134,7 +134,7 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
 
 - **连接前校验**（macOS、Linux）：运行目录属主是当前用户、是目录、权限不宽于 0700；socket 在运行目录内、属主是当前用户、是 socket、权限不宽于 0600。否则拒绝连接。
 - **发现与选择**：只认 PID 存活、socket 可连通且已写元数据的 host，按 `instanceId` 去重（保留最新启动的）。目标来自 `--browser <值>` 或环境变量 `WEBMCP_BROWSER`，按 `instanceId`（完整值，或至少 4 个字符的前缀）或浏览器品牌名（不区分大小写的子串；品牌取去掉 GREASE 品牌与 `Chromium` 后的第一个，只剩 `Chromium` 时用 `Chromium`）匹配。前缀至少 4 个字符，避免 `ed` 这类短串同时命中 `instanceId` 前缀与品牌名：
-  - 没有任何 host：`-32063`。
+  - 没有任何 host：`-32063`。存在旧版的 `~/.robot-wxt/bridge-token` 且没有 `~/.robot-wxt/host/install.json`（只用过 0.1.x）时，错误信息改为提示安装本机组件；扩展面板没有「复制安装命令」时，提示升级扩展或改用 `@opentiny/webmcp-cli@0.1`。
   - 没有可连通的 host，且至少一个 socket 的连接返回 `EPERM` 或 `EACCES`（Agent 沙箱拦截 Unix socket 时的常见表现）：`-32066`，错误信息写明运行目录与放行方式：macOS 上为 Claude Code 的 `sandbox.network.allowUnixSockets`；Linux / WSL2 上该设置不生效，提示经用户批准在沙箱外执行；Codex 为 `workspace-write` 模式下的 `sandbox_workspace_write.network_access`。
   - 指定了目标：唯一匹配则使用；没有匹配报 `-32065`，多个匹配报 `-32064`，不改选。
   - 未指定、只有一个 host：使用它；有多个：报 `-32064`，错误信息列出各候选的品牌与 `instanceId`。
@@ -160,14 +160,15 @@ webmcp-cli --mode wxt install --refresh-env
 - 包装脚本内容变化时，向运行中的每个 host 发 `host/restart`；未变化时，只向版本与包装脚本所指版本不同的 host 发送（上次安装中断后重跑时补发）。返回 `-32062` 的 host 在下次重连时使用新版本。发现 host 出错不影响安装结果，在输出中记为一次通知失败。
 - 保存当前终端的 `PATH`、`LANG`、`LC_*` 到 `~/.robot-wxt/host/env.json`，`PATH` 去掉含 `/_npx/` 或 `node_modules/.bin` 的项。参数与已有清单校验通过后才写入。`--refresh-env` 只做这一步，输出也只报告环境快照；与 `--extension-id`、`--user-data-dir`、`--package`、`--force` 同时使用时报错。
 - 环境变量 `ROBOT_WXT_HOME` 可替换 `~/.robot-wxt`，`install` 把它写进包装脚本，供隔离验证。
+- 安装完成后，输出 §11 的旧版残留提示；`--refresh-env` 不输出。
 
 ### 11. `doctor`
 
-输出：安装的版本与包装脚本指向的 node、入口是否存在；各清单的位置、`path` 与 `allowed_origins`；环境快照的保存时间；运行中的 host 及扩展信息；当前会话及其取值来源（§13）；旧守护进程（`~/.robot-wxt/daemon.pid`）是否仍在运行：按进程命令行确认是旧守护进程才提示可以结束；该 PID 已被其他进程复用时说明 PID 文件已过期。不结束任何进程。
+输出：安装的版本与包装脚本指向的 node、入口是否存在；各清单的位置、`path` 与 `allowed_origins`；环境快照的保存时间；运行中的 host 及扩展信息；当前会话及其取值来源（§13）；旧守护进程（`~/.robot-wxt/daemon.pid`）是否仍在运行：按进程命令行确认是旧守护进程才提示可以结束；该 PID 已被其他进程复用时说明 PID 文件已过期；旧版 Token 文件（`~/.robot-wxt/bridge-token`）仍存在时提示可以删除，并提示重新复制从旧版扩展得到的 MCP 配置，不输出文件内容。不结束任何进程，不删除文件。
 
 ### 12. 删除
 
-`daemon`、`server`、`stop`、`token` 子命令与 `--token`、`--ws-port` 选项、18999 端口、Token 文件、PID 文件。执行已删除的命令时提示改用 `install`。命令行出现 `--token`、`--ws-port`（含 `--name=<值>` 写法，位置不限）时，在连接 host、安装、写环境快照与 MCP 初始化之前报错退出；提示只含选项名，stdout、stderr 与日志都不包含参数值。
+`daemon`、`server`、`stop`、`token` 子命令与 `--token`、`--ws-port` 选项、18999 端口、Token 文件、PID 文件。执行已删除的命令时提示改用 `install`；旧版扩展的面板没有安装命令，所以已删除的命令与选项的提示都写明另一种处理：升级扩展，或改用 `@opentiny/webmcp-cli@0.1`。命令行出现 `--token`、`--ws-port`（含 `--name=<值>` 写法，位置不限）时，在连接 host、安装、写环境快照与 MCP 初始化之前报错退出；提示只含选项名，stdout、stderr 与日志都不包含参数值。
 
 ### 13. 会话
 
@@ -204,10 +205,12 @@ webmcp-cli --mode wxt install --refresh-env
 21. 当命令行带 `--token` 或 `--ws-port`（含 `=<值>` 写法）时，CLI 应该报选项已移除并以非零码退出，不连接 host、不启动 MCP server，输出与日志不包含该选项的值。
 22. 当 `install` 的 `--user-data-dir` 后紧跟另一个选项、带值的选项与其后的参数之间夹着全局选项（如 `install --user-data-dir --browser edge /tmp/X`、`state --tab --mode wxt 12`）、`--browser=` 给出空值、同一选项出现两次、`run` 或 `agent run` 带未知选项或多余的位置参数时，CLI 应该报参数错误，且在没有浏览器时也先报参数错误而不是 `-32063`。
 23. 当扩展的反向调用 `id` 为数组、对象或布尔值时，host 应该回 `id` 为 `null`、错误码 `-32602` 的响应，不执行命令；`id` 为 `null` 时照常执行。
+24. 当执行已删除的命令或带已删除的选项时，提示应该包含升级扩展与改用 `@opentiny/webmcp-cli@0.1` 两种处理；只用过旧版 CLI 时 `-32063` 应该包含同样的处理，没有旧版 Token 文件或已安装本机组件时不包含。
+25. 当旧守护进程仍在运行或旧版 Token 文件存在时，`install` 与 `doctor` 应该给出清理提示，不结束进程、不删除文件、不输出 Token。
 
 ## 完成定义
 
 - [x] `design.md`、`tasks.md` 已齐
-- [x] AC1–AC23 有对应单元测试（见 `tasks.md`）并通过
+- [x] AC1–AC25 有对应单元测试（见 `tasks.md`）并通过
 - [x] 旧 Spec 与 `README.md`、`docs/` 中的 Token、端口、守护进程描述已更新
 - [x] macOS 端到端验证通过（见 `tasks.md` T8）

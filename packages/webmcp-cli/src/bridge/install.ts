@@ -2,7 +2,6 @@
  * install / doctor：把 host 安装到 ~/.robot-wxt/host/<版本>/，写包装脚本与 Native Messaging 清单。
  */
 
-import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -10,9 +9,9 @@ import path from 'node:path'
 import { execa } from 'execa'
 import packageJson from '../../package.json'
 import { BRIDGE_ERROR_CODE, NATIVE_HOST_NAME } from './protocol.js'
-import { envSnapshotPath, hostInstallRoot, robotWxtHome } from './paths.js'
+import { envSnapshotPath, hostInstallRoot, installStatePath, robotWxtHome } from './paths.js'
 import { captureEnvSnapshot, loadEnvSnapshot, saveEnvSnapshot } from './host-env.js'
-import { isProcessAlive } from './process-util.js'
+import { describeLegacyResidue } from './legacy-bridge.js'
 import { BridgeError, HostConnection, describeCandidate, discoverHosts } from './host-client.js'
 import type { ResolvedSession } from './session.js'
 
@@ -69,6 +68,8 @@ export interface InstallReport {
   manifests: string[]
   restarts: RestartResult[]
   envSnapshot: string
+  /** 旧版守护进程与 Token 文件的清理提示 */
+  legacyResidue: string[]
 }
 
 /** 数字串按数值比较，不经 Number，避免超过安全整数时失真 */
@@ -114,15 +115,11 @@ function wrapperPath(): string {
   return path.join(hostInstallRoot(), 'native-host')
 }
 
-function statePath(): string {
-  return path.join(hostInstallRoot(), 'install.json')
-}
-
 /** 未安装时返回 null；文件存在但无法解析时抛错，不当作未安装（否则会跳过防降级检查） */
 export function readInstallState(): InstallState | null {
   let text: string
   try {
-    text = fs.readFileSync(statePath(), 'utf8')
+    text = fs.readFileSync(installStatePath(), 'utf8')
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw err
@@ -132,7 +129,7 @@ export function readInstallState(): InstallState | null {
     if (typeof state?.version !== 'string') throw new Error('缺少 version')
     return state
   } catch (err) {
-    throw new Error(`${statePath()} 无法解析（${err instanceof Error ? err.message : String(err)}）`)
+    throw new Error(`${installStatePath()} 无法解析（${err instanceof Error ? err.message : String(err)}）`)
   }
 }
 
@@ -298,7 +295,8 @@ export async function runInstall(options: InstallOptions): Promise<InstallReport
     wrapperChanged: false,
     manifests: [],
     restarts: [],
-    envSnapshot: snapshotFile
+    envSnapshot: snapshotFile,
+    legacyResidue: describeLegacyResidue()
   }
   if (options.refreshEnvOnly) {
     if (options.extensionIds.length > 0 || options.userDataDir || options.packageSpec || options.force) {
@@ -348,7 +346,7 @@ export async function runInstall(options: InstallOptions): Promise<InstallReport
         report.wrapperChanged = true
       }
       const nextState: InstallState = { version, entry, node: process.execPath, installedAt: new Date().toISOString() }
-      writeFileAtomic(statePath(), JSON.stringify(nextState, null, 2), 0o600)
+      writeFileAtomic(installStatePath(), JSON.stringify(nextState, null, 2), 0o600)
     }
   }
   if (!report.keptNewerVersion) delete report.keptNewerVersion
@@ -385,16 +383,8 @@ export function formatInstallReport(report: InstallReport): string {
     else lines.push(`通知 ${restart.host} 重启失败：${restart.detail}`)
   }
   if (report.manifests.length > 0) lines.push('浏览器扩展会在 30 秒内自动重新检测；也可以在扩展面板点击「重新检测」。')
+  lines.push(...report.legacyResidue)
   return lines.join('\n')
-}
-
-/** 进程的命令行；取不到时返回空串 */
-function processCommand(pid: number): string {
-  try {
-    return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).trim()
-  } catch {
-    return ''
-  }
 }
 
 /** doctor：只读检查，不结束旧守护进程 */
@@ -460,15 +450,6 @@ export async function runDoctor(options: { userDataDir?: string; session?: Resol
     lines.push(session ? `当前会话：${session}（来自 ${source}）` : '当前会话：无，归入共享会话（可用 --session 或 WEBMCP_SESSION 指定）')
   }
 
-  const legacyPidFile = path.join(robotWxtHome(), 'daemon.pid')
-  const legacyPid = parseInt(fs.existsSync(legacyPidFile) ? fs.readFileSync(legacyPidFile, 'utf8').trim() : '', 10)
-  if (isProcessAlive(legacyPid)) {
-    // PID 文件可能在重启后残留，PID 已被其他进程复用：按命令行确认是旧守护进程才建议结束
-    if (/--mode wxt (daemon|server)\b/.test(processCommand(legacyPid))) {
-      lines.push(`旧版 WebSocket 守护进程仍在运行（PID ${legacyPid}），已不再使用，可执行 kill ${legacyPid} 停止`)
-    } else {
-      lines.push(`旧版守护进程的 PID 文件已过期（PID ${legacyPid} 不是守护进程），可删除 ${legacyPidFile}`)
-    }
-  }
+  lines.push(...describeLegacyResidue())
   return lines.join('\n')
 }
