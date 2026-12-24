@@ -2,14 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ActionContext } from '../../page-tools/context'
 import { handleClick } from '../../page-tools/handlers/click'
+import { beginAction } from '../../page-tools/utils/network'
 
 /**
  * jsdom 没有 Navigation API。按 Chrome 实测的事件顺序模拟：
- * 整页跳转只派发 navigate，被取消时中止 signal；intercept() 接管的跳转在处理期间 transition 非空，完成后派发 navigatesuccess；
+ * 整页跳转只派发 navigate，被取消时中止 signal；intercept() 接管的跳转在处理期间 transition 非空，transition.to 与事件的
+ * destination 是同一对象，派发 navigatesuccess 时 transition 仍未清空；
  * 跳转期间发生同文档跳转时，先中止前一次的 signal，再派发自己的 navigate，而原来的整页跳转仍会完成
  */
 class FakeNavigation extends EventTarget {
-  transition: object | null = null
+  transition: { to: object } | null = null
   private ongoing?: AbortController
 
   navigate(url: string, options: { sameDocument?: boolean; downloadRequest?: string } = {}) {
@@ -21,9 +23,15 @@ class FakeNavigation extends EventTarget {
       signal: controller.signal
     })
     this.dispatchEvent(event)
-    return { cancel: () => controller.abort() }
+    return {
+      cancel: () => controller.abort(),
+      intercept: () => (this.transition = { to: event.destination })
+    }
   }
 }
+
+// 请求记录在首次动作时包装 window.fetch，须在此之前替换
+window.fetch = async () => new Response('ok')
 
 let navigation: FakeNavigation
 
@@ -86,15 +94,15 @@ describe('handleClick - 点击触发整页跳转', () => {
     [
       '页面用 intercept() 接管、仍在处理中的跳转',
       () => {
-        navigation.navigate('/detail')
-        navigation.transition = {}
+        navigation.navigate('/detail').intercept()
       }
     ],
     [
       '页面用 intercept() 接管、已经完成的跳转',
       () => {
-        navigation.navigate(location.href)
+        navigation.navigate('/detail').intercept()
         navigation.dispatchEvent(new Event('navigatesuccess'))
+        navigation.transition = null
       }
     ]
   ])('%s不会卸载页面，不等待', async (_name, onClick) => {
@@ -103,14 +111,32 @@ describe('handleClick - 点击触发整页跳转', () => {
     expect(state.waitResult).toBeUndefined()
   })
 
-  it('跳转请求进行期间页面更新了地址栏（replaceState）时，仍等待该跳转', async () => {
+  it.each([
+    ['其他地址', '/list?tab=1'],
+    ['跳转的目标地址', '/orders']
+  ])('复现：跳转请求进行期间页面用 replaceState 把地址栏改为%s；步骤 click；期望仍等待该跳转', async (_name, url) => {
+    const before = location.href
     const { elapsed, state } = await clickWith(() => {
       navigation.navigate('/orders')
-      navigation.navigate('/list?tab=1', { sameDocument: true })
+      navigation.navigate(url, { sameDocument: true })
+      history.replaceState(null, '', url)
       navigation.dispatchEvent(new Event('navigatesuccess'))
     })
+    history.replaceState(null, '', before)
     expect(elapsed).toBeGreaterThanOrEqual(8000)
     expect(state.waitResult).toContain('/orders')
+  })
+
+  it('复现：滚动动画结束后才开始等待，总时长超过 10 秒；步骤 beginAction 后 2 秒再 settle；期望写请求记录不丢失', async () => {
+    const action = beginAction()
+    await vi.advanceTimersByTimeAsync(2000)
+    void window.fetch('/api/save', { method: 'POST' })
+    navigation.navigate('/orders')
+    const settling = action.settle()
+    await vi.advanceTimersByTimeAsync(20_000)
+    const settled = await settling
+    expect(settled.waitResult).toContain('/orders')
+    expect(settled.writeRequests).toEqual([expect.stringContaining('POST /api/save')])
   })
 
   it('上一次动作的跳转不影响下一次动作', async () => {

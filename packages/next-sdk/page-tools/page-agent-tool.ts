@@ -81,6 +81,9 @@ function acquireSimulatorMask(): SimulatorMask {
   return mask
 }
 
+const PAGE_LEFT_TEXT =
+  '工具执行期间当前页面已离开（跳转、刷新或关闭），操作结果未确认。请先用 browserState 查看当前页面，再决定下一步；不要直接重复有副作用的操作。'
+
 type CursorKind = 'host' | 'pointer' | 'observe'
 
 function resolveShowCursor(kind: CursorKind, explicit?: boolean): boolean {
@@ -412,6 +415,27 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
     }
   }
 
+  /**
+   * 页面离开时立即返回。之后旧页面被销毁，或被浏览器冻结在往返缓存（bfcache）中，执行中的动作不再继续：
+   * 扩展的 scripting.executeScript 在页面冻结期间一直收不到结果。
+   */
+  async function runPageAgentTool(args: PageAgentToolInput) {
+    let onPageHide!: () => void
+    const left = new Promise<{ content: Array<{ type: 'text'; text: string }> }>((resolve) => {
+      onPageHide = () => {
+        // 从往返缓存恢复后，未完成的动作会继续执行：使其代次失效，避免写入新的状态基线
+        endTurn()
+        resolve({ content: [{ type: 'text', text: PAGE_LEFT_TEXT }] })
+      }
+    })
+    window.addEventListener('pagehide', onPageHide)
+    try {
+      return await Promise.race([executePageAgentTool(args), left])
+    } finally {
+      window.removeEventListener('pagehide', onPageHide)
+    }
+  }
+
   // ─── 工具注册（名称与 inputSchema 与原版完全一致）────────────────────────
   // replace 语义：重复调用前先注销同名工具（polyfill 对重复 register 会抛错）
   const modelContext = (document as any).modelContext
@@ -450,7 +474,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         inputSchema: zodToJsonSchema(inputSchema) as any,
         async execute(args: PageAgentToolInput) {
           try {
-            return await executePageAgentTool(args)
+            return await runPageAgentTool(args)
           } catch (error) {
             return { content: [{ type: 'text' as const, text: `异常: ${String(error)}` }] }
           }
@@ -468,7 +492,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
     console.warn('[next-sdk] page-agent-tool 注册失败:', detail, err)
   })
 
-  setupPageAgentToolEventBridge(executePageAgentTool, pageController, {
+  setupPageAgentToolEventBridge(runPageAgentTool, pageController, {
     getRefMap: () => currentRefMap,
     endTurn
   })

@@ -20,7 +20,7 @@
 
 | Spec                                                                                      | 说明                                                                                                        |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| [`REQ-20261223-action-navigation-wait`](./REQ-20261223-action-navigation-wait/) | `click` / `fill` / `select` / `scroll` 触发整页跳转时等到新页面替换当前页面（最多 8 秒）；到达上限时在 `waitResult` 中说明 |
+| [`REQ-20261223-action-navigation-wait`](./REQ-20261223-action-navigation-wait/) | `click` / `fill` / `select` / `scroll` 触发整页跳转时等到新页面替换当前页面（最多 8 秒）；页面离开时返回说明，到达上限时在 `waitResult` 中说明 |
 | [`REQ-20261215-display-url-omission`](./REQ-20261215-display-url-omission/) | 发给模型的请求地址与 iframe `src` 以 `…` 标出省略的查询串、hash、用户信息与路径参数；无法解析的地址不输出原文；工具说明要求不用这些地址发请求或导航 |
 | [`REQ-20261214-action-feedback`](./REQ-20261214-action-feedback/) | `click` / `fill` / `select` / `scroll` 的结果列出动作期间出现的提示文案（`announcements`）；`diff` 无变化且动作发出过写请求时附加 `actionNote` |
 | [`REQ-20261210-blacklist-text-in-names`](./REQ-20261210-blacklist-text-in-names/) | 配置 `blacklist` 时，黑名单元素的文字与 `title` 不进入祖先、关联控件的名称及序列化时上提的文字 |

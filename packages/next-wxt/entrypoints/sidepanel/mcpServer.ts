@@ -215,7 +215,13 @@ export const setupLocalTools = () => {
                 target: { tabId: registeredTabId },
                 world: 'MAIN',
                 func: async (name: string, inputStr: string) => {
-                  try {
+                  let onPageHide!: () => void
+                  // 页面离开后可能被浏览器冻结在往返缓存（bfcache）中，冻结期间 executeScript 收不到结果，因此离开时立即返回
+                  const left = new Promise<null>((resolve) => {
+                    onPageHide = () => resolve(null)
+                  })
+                  window.addEventListener('pagehide', onPageHide)
+                  const run = async () => {
                     const ctx = (document as any).modelContext
                     if (!ctx) throw new Error('WebMCP is not initialized on this page')
                     const tools = await ctx.getTools()
@@ -223,8 +229,13 @@ export const setupLocalTools = () => {
                     if (!toolObj) throw new Error(`Tool ${name} not found`)
                     const execRes = await ctx.executeTool(toolObj, inputStr)
                     return { success: true, result: execRes }
+                  }
+                  try {
+                    return await Promise.race([run(), left])
                   } catch (e: any) {
-                    return { success: false, error: e.message }
+                    return { success: false, error: e?.message ?? String(e) }
+                  } finally {
+                    window.removeEventListener('pagehide', onPageHide)
                   }
                 },
                 args: [tool.name, JSON.stringify(args)]
@@ -232,16 +243,17 @@ export const setupLocalTools = () => {
               res = execRes[0]?.result
             } catch (err: any) {
               console.warn('syncPageProxy: tool exec failed', err)
-              res = { success: false, error: err.message }
+              // 旧页面在返回结果前被移除时，Chrome 抛出 Frame with ID 0 was removed.
+              res = /^Frame with ID \d+ was removed/.test(err.message) ? null : { success: false, error: err.message }
             }
 
-            // 注入函数总会返回对象；结果为空说明执行期间页面跳转，原文档连同脚本已销毁
+            // 结果为空：执行期间页面离开，或原文档连同脚本已销毁
             if (!res) {
               return {
                 content: [
                   {
                     type: 'text',
-                    text: '工具执行期间页面发生了跳转，当前页面已被替换。不要重复操作，请重新获取页面状态。'
+                    text: '工具执行期间当前页面已离开（跳转、刷新或关闭），操作结果未确认。请先重新获取页面状态，再决定下一步；不要直接重复有副作用的操作。'
                   }
                 ]
               }

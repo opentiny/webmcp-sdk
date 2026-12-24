@@ -5,8 +5,11 @@ interface NavigateEventLike extends Event {
   signal: AbortSignal
 }
 interface NavigationLike extends EventTarget {
-  /** 页面用 intercept() 接管的跳转处理期间非空；整页跳转期间为 null（Chrome 153 实测） */
-  transition: object | null
+  /**
+   * 页面用 intercept() 接管的跳转处理期间非空，派发 navigatesuccess / navigateerror 时仍未清空；整页跳转期间为 null。
+   * to 与 navigate 事件的 destination 是同一对象（Chrome 145、159 实测）；较早的版本没有 to
+   */
+  transition: { to?: object } | null
 }
 
 export interface NavigationObserver {
@@ -24,19 +27,24 @@ export function observeNavigation(): NavigationObserver {
   const navigation = (window as Window & { navigation?: NavigationLike }).navigation
   if (typeof navigation?.addEventListener !== 'function') return { pendingUrl: () => undefined, stop: () => {} }
 
-  let pending: { url: string; dropTimer?: ReturnType<typeof setTimeout> } | undefined
+  let pending: { destination: NavigateEventLike['destination']; dropTimer?: ReturnType<typeof setTimeout> } | undefined
+  // 被 intercept() 接管的跳转不会卸载页面。不能在 navigate 监听器或随后的微任务里判断：页面的监听器可能更晚执行。
+  // 按跳转对象而不是地址判断：跳转期间页面可能用 replaceState 把地址栏改成目标地址，也可能重新提交到当前地址
+  const dropIntercepted = () => {
+    const { transition } = navigation
+    if (transition && (!transition.to || transition.to === pending?.destination)) pending = undefined
+  }
   const onNavigate = (e: Event) => {
     const { destination, downloadRequest, signal } = e as NavigateEventLike
     if (destination.sameDocument) {
       // 跳转期间页面调用 pushState / replaceState 时，浏览器先中止前一次跳转的 signal，再派发本事件，
-      // 但原来的整页跳转仍会完成（Chrome 153 实测），因此撤销刚安排的清除。
-      // 地址栏已是目标地址时，前一次跳转由 intercept() 接管，不会卸载页面
-      if (pending && pending.url !== location.href) clearTimeout(pending.dropTimer)
+      // 但原来的整页跳转仍会完成（Chrome 153 实测），因此撤销刚安排的清除
+      clearTimeout(pending?.dropTimer)
       return
     }
     // 带 download 属性的链接、mailto: 等外部协议不会卸载当前页面
     if (downloadRequest !== null || !/^https?:/.test(destination.url)) return
-    const current: NonNullable<typeof pending> = { url: destination.url }
+    const current: NonNullable<typeof pending> = { destination }
     pending = current
     signal.addEventListener('abort', () => {
       current.dropTimer = setTimeout(() => {
@@ -44,18 +52,19 @@ export function observeNavigation(): NavigationObserver {
       })
     })
   }
-  // 整页跳转不会在旧页面派发 navigatesuccess。intercept() 接管的跳转完成时地址栏已是目标地址；
-  // 地址不同说明完成的是跳转期间的另一次同文档跳转，原跳转仍在进行
-  const onSuccess = () => {
-    if (pending?.url === location.href) pending = undefined
-  }
   navigation.addEventListener('navigate', onNavigate)
-  navigation.addEventListener('navigatesuccess', onSuccess)
+  // 接管的处理函数可能在两次 pendingUrl() 之间结束，结束时也要检查
+  navigation.addEventListener('navigatesuccess', dropIntercepted)
+  navigation.addEventListener('navigateerror', dropIntercepted)
   return {
-    pendingUrl: () => (navigation.transition ? undefined : pending?.url),
+    pendingUrl() {
+      dropIntercepted()
+      return pending?.destination.url
+    },
     stop() {
       navigation.removeEventListener('navigate', onNavigate)
-      navigation.removeEventListener('navigatesuccess', onSuccess)
+      navigation.removeEventListener('navigatesuccess', dropIntercepted)
+      navigation.removeEventListener('navigateerror', dropIntercepted)
     }
   }
 }

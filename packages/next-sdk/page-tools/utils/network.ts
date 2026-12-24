@@ -353,7 +353,7 @@ async function waitForRequests(
     while (hasPending() && Date.now() < deadline) await sleep(50)
     await waitForDomSettled()
   } while (hasPending() && Date.now() < deadline)
-  // 新页面替换当前页面时本脚本随之终止，由调用方报告页面已跳转
+  // 新页面替换当前页面时，由 page-agent-tool 监听 pagehide 返回结果，这里不会等到循环结束
   while (navigation.pendingUrl() && Date.now() < started + NAVIGATION_WAIT_MS) await sleep(50)
   const leavingTo = navigation.pendingUrl()
   if (leavingTo) {
@@ -415,6 +415,8 @@ export function beginAction(maxWaitMs = 2000) {
   const abandonTimer = setTimeout(end, ABANDONED_ACTION_MS)
   return {
     async settle(): Promise<ActionSettleResult> {
+      // 等待有自己的上限，结束后在 finally 中清理；计时器从动作开始计时，可能在等待期间到期并清空请求记录
+      clearTimeout(abandonTimer)
       try {
         const waitResult = await waitForRequests(firstId, maxWaitMs, navigation)
         const { texts, more } = stopObserving()
