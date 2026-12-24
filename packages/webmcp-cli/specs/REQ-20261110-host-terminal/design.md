@@ -1,5 +1,7 @@
 # Spec：宿主机命令与交互终端 - design.md
 
+> 部分取代：下文的 `bridge-client.ts`、`bridge-client.test.ts` 已删除，扩展一侧的桥接由 `src/bridge/native-host.ts`（测试 `test/native-host.test.ts`）实现；「扩展 socket 的 `bufferedAmount`」改为 host stdout 的 `writableLength`；「新扩展连接替换 socket 前 `disposeAll()`」不再适用（每个扩展连接对应一个 host 进程，连接结束时 host 结束全部终端后退出）。见 `REQ-20261214-wxt-native-messaging`。非法请求 id 的规则不变。
+
 ## 方案概述
 
 一次性命令继续用 execa。非 Windows 且 `tty: true` 时，由 Python `pty.fork` 提供终端 stdout，并把子进程 stdin 换成 `/dev/null`，使只读 stdin 的命令立刻遇到 EOF。

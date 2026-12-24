@@ -1,6 +1,6 @@
 ---
 name: webmcp-cli-wxt
-description: 面向第三方 AI Agent 的 WXT 扩展桥接模式执行指南：通过 Tiny Robot 扩展 WebSocket 桥接操控用户真实浏览器，复用登录态/Cookie，支持双向本地 Bash 协同与高层自主 Agent 委托。
+description: 面向第三方 AI Agent 的 WXT 扩展桥接模式执行指南：通过 Tiny Robot 扩展与本机组件操控用户真实浏览器，复用登录态/Cookie，支持双向本地 Bash 协同与高层自主 Agent 委托。
 license: MIT
 metadata:
   author: opentiny
@@ -13,10 +13,10 @@ metadata:
 
 ## 适用场景与特征
 
-- **复用真实用户数据**：直接在用户正在使用的浏览器窗口中工作，**完美继承用户的登录态、Cookie、企业内网 SSO 会话、已有标签页**，告别验证码和重新登录。
+- **复用真实用户数据**：直接在用户正在使用的浏览器窗口中工作，**完美继承用户的登录态、Cookie、企业内网 SSO 会话**，告别验证码和重新登录。外部 Agent 只操作自己用 `tabs open` 打开的标签页（见下文「状态感知与标签页管理」）。
 - **扩展与本地双向协同**：
   - 本地 Agent 可直接操控浏览器中的网页；
-  - 浏览器扩展在遇到需本地环境的任务时，可通过 WebSocket 桥接安全请求本地执行 bash 指令或选择目录。
+  - 浏览器扩展在遇到需本地环境的任务时，可经本机组件请求本地执行 bash 指令或选择目录（只有扩展能发起，CLI 不能）。
 - **高层子代理委托 (`agent run`)**：除了单步交互，可直接将高层任务整包委托给扩展内的 Tiny Robot 自主多轮执行。
 - **标识特征**：
   - 必须携带模式参数：`webmcp-cli --mode wxt <command>`（或在终端设置环境变量 `export WEBMCP_MODE=wxt`）；
@@ -35,32 +35,25 @@ npm install -g @opentiny/webmcp-cli
 
 ## 快速准备与前置排查
 
-### 1. 认证 Token 与配对
+### 1. 本机组件
 
-CLI 与扩展之间通过 Token 进行安全鉴权，默认保存在 `~/.robot-wxt/bridge-token`。
+CLI 不直接连接扩展，而是经浏览器启动的本机组件通信，不使用端口和凭据。用户需要先在扩展的 CLI 桥接面板点击「复制安装命令」，在终端执行一次（形如 `npx -y @opentiny/webmcp-cli@<版本> --mode wxt install --extension-id <扩展 ID>`）。之后每次打开浏览器，本机组件会自动启动。
 
-```bash
-# 查看当前本地 Token（若扩展未连接，可将输出的 Token 配置到扩展设置中）
-webmcp-cli --mode wxt token
+### 2. 连接异常排查
 
-# 将已有的扩展 Token 同步到本地
-webmcp-cli --mode wxt token set <你的Token>
-```
+按命令返回的错误码处理，不要自动重试会改动页面的操作：
 
-### 2. 后台守护进程（Daemon）
-
-无需手动启动服务，执行任何 WXT 命令时 CLI 会**自动拉起**后台 WebSocket 桥接进程（监听 `127.0.0.1:18999`）。
-如需手动释放端口或停止后台服务：
-
-```bash
-webmcp-cli --mode wxt stop
-```
-
-### 3. 连接异常排查
-
-若执行命令报连接超时或等待扩展连接，请指导用户：
-1. 检查 Chrome 右上角是否已安装并启用 Tiny Robot 扩展；
-2. 确认扩展弹窗中的 Bridge Token 是否与 `webmcp-cli --mode wxt token` 一致。
+| 错误码 | 含义 | 处理 |
+| --- | --- | --- |
+| `-32063` | 浏览器未连接 | 请用户确认浏览器已打开、扩展的 CLI 桥接已开启；仍失败时执行 `webmcp-cli --mode wxt doctor` 并把输出交给用户，或请用户重新执行安装命令 |
+| `-32066` | 本机组件在运行，但当前进程无权连接（通常是 Agent 沙箱拦截了 Unix socket） | 浏览器和安装都正常，不要让用户检查浏览器或重装。按错误信息告诉用户如何放行：Claude Code 在 macOS 上把运行目录加入 `sandbox.network.allowUnixSockets`；在 Linux / WSL2 上该列表不生效，请用户批准在沙箱外重新执行该命令。Codex 在 `workspace-write` 模式下设置 `sandbox_workspace_write.network_access = true`。不要建议 `allowAllUnixSockets`（会放开所有 Unix socket） |
+| `-32064` | 多个浏览器同时连接 | 错误信息会列出各浏览器的品牌与 instanceId，询问用户要用哪个，再加 `--browser <品牌或 instanceId>` 重试 |
+| `-32065` | 指定的浏览器不存在 | 请用户打开该浏览器，或改用错误信息里列出的其他浏览器 |
+| `-32061` | 等待结果时连接中断 | 操作可能已经执行。先用 `state` 查看页面，再决定是否重试 |
+| `-32050` | 侧边栏未打开 | 请用户打开扩展侧边栏 |
+| `-32055` | 本会话还没有可操作的 Tab | 先用 `tabs open <URL>` 打开页面，不要去操作用户自己的 Tab |
+| `-32054` | 指定的 Tab 不属于本会话 | 只能操作本会话用 `tabs open` 打开的 Tab，改用 `tabs open` 返回的 tabId |
+| `-32067` | 指定了 `--session` 或 `WEBMCP_SESSION`，但扩展不支持按会话隔离 | 请用户升级扩展；或去掉该参数，按共享会话继续 |
 
 ---
 
@@ -85,15 +78,18 @@ webmcp-cli --mode wxt agent run --tab 1024 "审批当前页面的加班申请，
 
 ### 1. 状态感知与标签页管理
 
-```bash
-# 查询当前活跃标签页与可用工具
-webmcp-cli --mode wxt state
+外部 Agent 只能看到和操作本会话用 `tabs open` 打开的 Tab，看不到用户自己打开的 Tab。`tabs open` 返回 `tabId`，之后的 `state`、`run` 一律带上 `--tab <tabId>`。同一个 Agent 会话里的子代理共用这些 Tab，不带 `--tab` 时请求会落到本会话最近打开或切换到的 Tab，并行操作时容易打到别的子代理的页面。
 
-# 查询指定标签页（注意：WXT 模式下 Tab ID 必须为纯数字）
+扩展支持会话隔离时，不同 Agent 会话互相看不到对方的 Tab；扩展不支持时，自动取得的会话提示一次后与其他会话共用 Tab，显式指定的会话报 `-32067`。CLI 自动读取 Claude Code、Codex 等客户端提供的会话 ID；没取到有效 ID 时，命令使用共享会话（MCP Server 每个进程用一个随机会话）。需要隔离时，用 `--session <标识>` 或环境变量 `WEBMCP_SESSION` 为不同会话指定不同的标识；当前会话及来源可用 `doctor` 查看。
+
+```bash
+# 打开页面，返回 tabId
+webmcp-cli --mode wxt tabs open "https://console.cloud.example.com"
+
+# 查询本会话的 Tab 状态与可用工具（WXT 模式下 Tab ID 为纯数字）
 webmcp-cli --mode wxt state --tab 1024
 
-# 标签页操作
-webmcp-cli --mode wxt tabs open "https://console.cloud.example.com"
+# 标签页操作（只作用于本会话的 Tab）
 webmcp-cli --mode wxt tabs switch 1024
 webmcp-cli --mode wxt tabs close 1024
 webmcp-cli --mode wxt tabs back
@@ -104,6 +100,8 @@ webmcp-cli --mode wxt tabs forward
 
 每个页面均会自动注入该工具。支持动作：
 `browserState`、`searchTree`、`click`、`fill`、`select`、`scroll`、`executeJavascript`。
+
+下面示例中的 `1024` 代表 `tabs open` 返回的 tabId。
 
 #### (1) 终端 JSON 参数转义规则
 - **bash / zsh 终端**：单引号包裹 JSON：`webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 0}'`
@@ -126,15 +124,15 @@ webmcp-cli --mode wxt tabs forward
 **示例：**
 ```bash
 # 精准按关键词搜索元素并获取 #N 索引
-webmcp-cli --mode wxt run page-agent-tool '{"action": "searchTree", "query": "提交"}'
-webmcp-cli --mode wxt run page-agent-tool '{"action": "searchTree", "query": "button"}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "searchTree", "query": "提交"}' --tab 1024
+webmcp-cli --mode wxt run page-agent-tool '{"action": "searchTree", "query": "button"}' --tab 1024
 ```
 
 #### (3) 获取页面无障碍树
 
 ```bash
 # 抓取完整无障碍树
-webmcp-cli --mode wxt run page-agent-tool '{"action": "browserState", "responseMode": "full"}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "browserState", "responseMode": "full"}' --tab 1024
 ```
 
 无障碍树节点格式：`- role #N [tokens] "accessible name"`
@@ -144,16 +142,20 @@ webmcp-cli --mode wxt run page-agent-tool '{"action": "browserState", "responseM
 
 ```bash
 # 点击指定索引
-webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}' --tab 1024
 
 # 输入文本
-webmcp-cli --mode wxt run page-agent-tool '{"action": "fill", "index": 15, "text": "华为商城"}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "fill", "index": 15, "text": "华为商城"}' --tab 1024
 
-# 下拉选择
-webmcp-cli --mode wxt run page-agent-tool '{"action": "select", "index": 8, "value": "option_val"}'
+# 下拉选择：text 填选项文字（去掉首尾空白后需完全一致），不按 value 匹配
+webmcp-cli --mode wxt run page-agent-tool '{"action": "select", "index": 8, "text": "研发部"}' --tab 1024
 
-# 滚动
-webmcp-cli --mode wxt run page-agent-tool '{"action": "scroll", "direction": "down", "amount": 400}'
+# 页面滚动：down 为 true 向下、false 向上；numPages 为页数（0.5 = 半页，1.0 = 一页）
+# 按像素滚动时把 numPages 换成 pixels，down 或 right 仍要提供
+webmcp-cli --mode wxt run page-agent-tool '{"action": "scroll", "down": true, "numPages": 0.5}' --tab 1024
+
+# --tab 也可以写在 JSON 之前，或写成 --tab=1024
+webmcp-cli --mode wxt run page-agent-tool --tab=1024 '{"action": "click", "index": 12}'
 ```
 
 > **提示**：操作完成后工具会自动返回最新界面的 diff 增量，优先分析 diff 决定下一步，无需重复抓取全局树。

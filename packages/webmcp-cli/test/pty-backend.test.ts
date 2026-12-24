@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isProcessAlive } from '../src/bridge/daemon.js'
+import { isProcessAlive } from '../src/bridge/process-util.js'
 import {
   describeSpawnHelperChmodError,
   killPtySession,

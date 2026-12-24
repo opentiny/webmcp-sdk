@@ -38,28 +38,28 @@ CLI 基于 Puppeteer，通过 **CDP（Chrome DevTools Protocol）** 直接连接
 
 ### 方式二：WXT 扩展桥接（`--mode wxt`）
 
-CLI 通过本地 **WebSocket 桥接服务**（`127.0.0.1:18999`）连接 **TinyRobot AI 助手扩展（robot-wxt）**，由扩展操控你**正在使用的真实浏览器**：
+CLI 经**本机组件**连接 **TinyRobot AI 助手扩展（robot-wxt）**，由扩展操控你**正在使用的真实浏览器**：
 
 ```
-webmcp-cli ──WebSocket──→ 本地桥接守护进程(18999) ──→ TinyRobot AI 助手扩展 ──→ 真实浏览器页面
+webmcp-cli ──本机 socket──→ 本机组件（浏览器启动） ──Native Messaging──→ TinyRobot AI 助手扩展 ──→ 真实浏览器页面
 ```
 
-1. **自动拉起桥接服务**：执行任何 WXT 命令时，CLI 会自动在后台启动 WebSocket 桥接守护进程，无需手动启动
-2. **Token 鉴权配对**：CLI 与扩展之间用 Token 做 HMAC-SHA256 安全鉴权，Token 默认保存在 `~/.robot-wxt/bridge-token`
-3. **扩展执行**：命令经桥接发给扩展，由扩展注入/调用页面工具，结果原路返回
+1. **一次安装**：在终端执行扩展面板复制的安装命令（`install --extension-id <扩展 ID>`），把本机组件登记到浏览器的 Native Messaging 清单
+2. **浏览器启动本机组件**：扩展启用桥接后，浏览器按清单启动本机组件，并只允许清单登记的扩展连接；不监听网络端口，也不需要配对凭据
+3. **扩展执行**：CLI 命令经本机组件发给扩展，由扩展注入/调用页面工具，结果原路返回
 
-特点：**完美继承你日常浏览器的登录态、Cookie、企业内网 SSO 会话和已有标签页**，告别验证码和重新登录；还支持把复杂任务整包委托给扩展内的 Tiny Robot 子代理自主执行（`agent run`）。代价是需要用户先安装并启用 TinyRobot AI 助手扩展。
+特点：**完美继承你日常浏览器的登录态、Cookie 和企业内网 SSO 会话**，告别验证码和重新登录（外部 Agent 只操作自己打开的标签页，不操作你已打开的标签页）；还支持把复杂任务整包委托给扩展内的 Tiny Robot 子代理自主执行（`agent run`）。代价是需要用户先安装并启用 TinyRobot AI 助手扩展。
 
 ### 两种模式对比
 
 | 对比项 | CDP 直连（默认） | WXT 扩展桥接（`--mode wxt`） |
 | :--- | :--- | :--- |
-| 连接方式 | Puppeteer + CDP 调试协议 | WebSocket + TinyRobot AI 助手扩展 |
+| 连接方式 | Puppeteer + CDP 调试协议 | 本机组件（Native Messaging）+ TinyRobot AI 助手扩展 |
 | 浏览器实例 | 自动启动独立 Chrome（独立 profile）；若 9222 端口已有实例则直接接管 | 复用用户正在使用的真实浏览器 |
 | 登录态 / Cookie | CLI 自启实例不复用日常浏览器数据；接管已有实例时继承其登录态 | 完整继承（含内网 SSO） |
-| 前置条件 | 本机有 Chrome 即可 | 需安装并启用 TinyRobot AI 助手扩展，并配对 Token |
+| 前置条件 | 本机有 Chrome 即可 | 需安装并启用 TinyRobot AI 助手扩展，并执行一次安装命令 |
 | Tab ID 格式 | 32 位 UUID 字符串（如 `2EA73ED3...`） | 纯数字（Chrome Tab ID，如 `1024`） |
-| 指定标签页参数 | `-t <tabid>`（`state` / `run`） | `--tab <id>`（仅 `state`；`tabs` 子命令用位置参数传 Tab ID） |
+| 指定标签页参数 | `-t <tabid>`（`state` / `run`） | `--tab <id>`（`state` / `run`；`tabs` 子命令用位置参数传 Tab ID） |
 | 无头 / CI | 支持（`WEBMCP_HEADLESS=1`） | 不适用（依赖真实浏览器） |
 | 子代理委托 `agent run` | 不支持 | 支持 |
 | 扩展 Skills 查询 `skills` | 不支持 | 支持 |
@@ -120,11 +120,12 @@ pnpm link --global
 | :--- | :--- |
 | `agent run "<指令>"` | 委托扩展内 Tiny Robot 子代理自主执行高层任务 |
 | `skills list` / `skills get <name>` | 查询 / 读取扩展中注册的业务技能 |
-| `token [get\|set <t>]` | 查看 / 保存桥接认证 Token |
-| `stop` | 停止后台 WebSocket 桥接服务 |
-| `state --tab <id>` | 指定标签页（纯数字 Chrome Tab ID） |
-| `--token <token>` | 显式指定认证 Token（优先于本地凭据文件） |
-| `--ws-port <port>` | 指定桥接端口（默认 `18999`） |
+| `install --extension-id <ID>` | 安装本机组件并授权扩展（可重复 `--extension-id`；`--user-data-dir <目录>` 只写该 profile） |
+| `install --refresh-env` | 重新保存当前终端的 `PATH`、`LANG`，供扩展执行本机命令时使用 |
+| `doctor` | 检查本机组件的安装、清单与运行状态 |
+| `state --tab <id>`、`run <tool> '<json>' --tab <id>` | 指定标签页（纯数字 Chrome Tab ID；`run` 的 `--tab` 写在 JSON 前后均可） |
+| `--browser <品牌或 instanceId>` | 多个浏览器同时连接时指定目标（也可设置环境变量 `WEBMCP_BROWSER`） |
+| `--session <标识>` | 指定外部会话（也可设置环境变量 `WEBMCP_SESSION`）。不指定时依次读取 `CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`DSH_SESSION_ID`；都没取到有效 ID 时，普通命令使用共享会话，MCP Server 每个进程用一个随机会话。扩展支持会话隔离时，不同会话互相看不到对方打开的 Tab；需要隔离时，为不同会话显式指定不同的标识。扩展不支持时，自动取得的会话提示一次后共用 Tab，显式指定的会话报 `-32067`。`doctor` 显示当前会话及来源 |
 | `--json` | 输出纯 JSON 格式（便于程序解析） |
 
 ## CDP 模式命令详解
@@ -233,33 +234,34 @@ webmcp-cli clipboard "需要复制的内容"
 
 ## WXT 扩展桥接模式详解
 
-### 前置准备：安装扩展与配对 Token
+### 前置准备：安装扩展与本机组件
+
+> [!IMPORTANT]
+> 本节适用于 webmcp-cli 0.2.0 及以上版本，并需要支持本机组件的 TinyRobot AI 助手扩展：扩展的桥接面板显示「CLI 待连接」并提供「复制安装命令」。面板显示「WS 待连接」、复制的是 `token set` 命令时，扩展是配对 Token 的旧版本，请使用 webmcp-cli 0.1.x，用法见 [0.1.x 版本的使用指南](https://github.com/opentiny/webmcp-sdk/blob/release/webmcp-cli-0.1/docs/webmcp-cli/webmcp-cli.md)中「前置准备：安装扩展与配对 Token」一节。
 
 1. 安装并启用 **TinyRobot AI 助手扩展（robot-wxt）**，完整步骤见官方 [安装指南](https://docs.opentiny.design/tiny-robot-ai/install.html)。概要：
    - 从 [更新日志](https://docs.opentiny.design/tiny-robot-ai/changelog.html) 下载对应版本的扩展压缩包，解压到一个**固定文件夹**（安装后请勿移动或删除）
    - 打开 `chrome://extensions/`（Edge 为 `edge://extensions/`），开启右上角「开发者模式」，点击「加载已解压的扩展程序」选择该文件夹（要求 Chrome / Edge >= 120）
-   - 在扩展侧边栏的「设置 → 功能管理」中开启 **CLI WebSocket 桥接** 开关（默认关闭）
-2. 配对认证 Token——CLI 与扩展两边的 Token 必须一致。**推荐**：将鼠标悬停在侧边栏顶部的「WS 待连接」徽章上展开桥接面板，点击「复制 CLI 设置命令」，在本地终端执行（形如 `npx @opentiny/webmcp-cli@latest --mode wxt token set <Token>`），命令会自动重启桥接服务完成配对，徽章变为「WS 已连接」即成功。也可手动配对：
+   - 在扩展配置页的「功能管理」中开启 **CLI 桥接**（默认关闭）
+2. 安装本机组件：将鼠标悬停在侧边栏顶部的「CLI 待连接」徽章上展开桥接面板，点击「复制安装命令」，在本地终端执行：
 
 ```bash
-# 查看本地 Token（若扩展未连接，把输出的 Token 填到扩展设置中）
-webmcp-cli --mode wxt token
-
-# 或者反过来：把扩展生成的 Token 同步到本地（保存后自动重启桥接服务）
-webmcp-cli --mode wxt token set <扩展中的Token>
+npx -y @opentiny/webmcp-cli@<版本> --mode wxt install --extension-id <扩展 ID>
 ```
 
-Token 保存在 `~/.robot-wxt/bridge-token`。配对完成后，执行任何 WXT 命令都会自动拉起后台桥接服务（监听 `127.0.0.1:18999`）并等待扩展连接。
-
-> [!WARNING]
-> 环境变量 `ROBOT_WXT_BRIDGE_TOKEN` 的优先级**高于** `token set` 保存的凭据文件。若它已设置为其它值，后续命令会用该值重启桥接服务，导致扩展断连。配对前请先取消该变量，或将其更新为与扩展一致的 Token。
+安装命令把本机组件装到 `~/.robot-wxt/host/<版本>/`，把清单写入 Chrome、Chromium、Edge 的 `NativeMessagingHosts` 目录（只写已安装的浏览器），并保存当前终端的 `PATH`、`LANG`。扩展会在 30 秒内自动重新检测，徽章变为「CLI 已连接」即成功，不需要重启浏览器。再次执行安装命令即升级；已安装更高版本时不会降级，需要降级时加 `--force`。
 
 > [!TIP]
-> 命令报连接超时或一直等待扩展连接时：① 检查扩展是否已安装启用、桥接开关是否打开；② 核对扩展中的 Token 与 `webmcp-cli --mode wxt token` 输出是否一致；③ 检查 `ROBOT_WXT_BRIDGE_TOKEN` 是否覆盖了已保存的 Token。需要停止后台服务时执行 `webmcp-cli --mode wxt stop`。
+> 命令报 `-32063 浏览器未连接` 时：① 确认浏览器已打开、扩展的 CLI 桥接已开启；② 执行 `webmcp-cli --mode wxt doctor`，检查清单是否登记了当前扩展 ID、包装脚本指向的 node 是否还存在；③ 升级或切换 Node 版本后重新执行安装命令。多个浏览器同时连接时命令报 `-32064` 并列出候选，用 `--browser <品牌或 instanceId>` 指定。
+>
+> 命令报 `-32066` 时，浏览器的本机组件在运行，但当前进程无权连接 `~/.robot-wxt/run/` 中的 socket，通常是 Agent 的沙箱拦截了 Unix socket。Claude Code 开启 Bash 沙箱时：macOS 上在 `sandbox.network.allowUnixSockets` 中加入该目录的绝对路径；Linux / WSL2 上该列表不生效，请批准在沙箱外重新执行该命令，或在 `sandbox.excludedCommands` 中加入尽量窄的命令模式（如 `"webmcp-cli --mode wxt state *"`，被排除的命令不受沙箱限制）。`allowAllUnixSockets: true` 会放开所有 Unix socket（包括 Docker 的 socket），不推荐。Codex 在 `workspace-write` 模式下设置 `sandbox_workspace_write.network_access = true`。
+
+> [!NOTE]
+> Windows 暂不支持 `install`。从旧版本升级时，旧的 WebSocket 守护进程不会自动退出，但已不再使用；`doctor` 会提示其 PID，可手动结束。脚本或 MCP 配置中的 `--token`、`--ws-port` 需要删除，带这两个选项的命令会报错退出。
 
 ### state / run / tabs —— 与 CDP 模式同构
 
-三个核心命令的语义与 CDP 模式一致，主要区别：**加 `--mode wxt`**、**Tab ID 是纯数字**。指定标签页时：`state` 用 `--tab <id>`，`tabs` 子命令用位置参数传 Tab ID；`run` 目前作用于当前活跃标签页（不支持 `--tab`）。另外 WXT 的 `run` **只接受内联 JSON 参数**，不支持 CDP 模式的 `-f <file>` 文件参数与 `@file:` / `@base64file:` 占位符——长参数请自行读取文件内容后拼入内联 JSON：
+三个核心命令的语义与 CDP 模式一致，主要区别：**加 `--mode wxt`**、**Tab ID 是纯数字**。指定标签页时：`state` 与 `run` 用 `--tab <id>`，`tabs` 子命令用位置参数传 Tab ID。另外 WXT 的 `run` **只接受内联 JSON 参数**，不支持 CDP 模式的 `-f <file>` 文件参数与 `@file:` / `@base64file:` 占位符——长参数请自行读取文件内容后拼入内联 JSON：
 
 ```bash
 # 查看当前活跃标签页与可用工具
@@ -275,6 +277,7 @@ webmcp-cli --mode wxt tabs back
 # 调用页面工具（page-agent-tool 动作与 CDP 模式完全相同）
 webmcp-cli --mode wxt run page-agent-tool '{"action": "searchTree", "query": "提交"}'
 webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}'
+webmcp-cli --mode wxt run page-agent-tool '{"action": "click", "index": 12}' --tab 1024
 ```
 
 ### agent run —— 委托 Tiny Robot 子代理（推荐）
@@ -314,7 +317,7 @@ WXT 桥接是**双向**的：不仅本地 Agent 能操控浏览器，浏览器�
 - **`terminal/*`**：打开交互式伪终端会话（依赖可选包 `node-pty`），支持输入、调整窗口大小、关闭，输出实时推回扩展；多个会话可按 `sessionId` 并行运行，默认最多 12 个
 - **`system/pick_directory`**：弹出系统目录选择器，让用户安全地授权工作目录
 
-这些能力由扩展侧发起、受 Token 鉴权保护，供"浏览器里下载文件后让本地 Agent 接着处理"这类跨端协作场景使用。
+这些能力只能由扩展经 Native Messaging 通道发起，CLI 与 MCP 客户端无法调用，供"浏览器里下载文件后让本地 Agent 接着处理"这类跨端协作场景使用。
 
 ## page-agent-tool 内置动作
 
@@ -475,6 +478,8 @@ webmcp-cli --mode wxt mcp --agent
   }
 }
 ```
+
+WXT 模式的 MCP Server 启动时不连接浏览器，浏览器晚于 Agent 打开也能正常初始化。第一次调用工具时才查找浏览器，找不到时该次调用返回 `-32063`；连上后固定到该浏览器实例，实例关闭后返回 `-32065`，不会改连其他浏览器。多个浏览器同时连接时，在 `args` 中加 `"--browser", "<品牌或 instanceId>"` 指定目标。
 
 WXT 模式的 MCP Server 还提供三层 Skills 资源（渐进式披露，按需加载省 Token）：
 

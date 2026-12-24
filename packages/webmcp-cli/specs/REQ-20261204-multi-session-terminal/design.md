@@ -1,5 +1,7 @@
 # 设计：交互式本机终端多会话并行
 
+> 部分取代：下文第 3 点的 WebSocket 背压与重连同步、第 6 点的 `BRIDGE_AUTH_OK` 握手已由 `REQ-20261214-wxt-native-messaging` 取代（背压按 stdout 的 `writableLength` 计算，握手改用 `hello_ok.capabilities.terminal`）。
+
 ## 架构变更
 
 `TerminalSessionManager`（`packages/webmcp-cli/src/bridge/terminal-session.ts`）内部状态从单一 `this.session` 改为 `Map<string, ManagedTerminalSession>`，并额外保留 `retainedSessions` 核算 `kill()` 失败的会话：

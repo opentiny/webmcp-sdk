@@ -7,7 +7,15 @@ import pc from 'picocolors'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { getFileBaseDir } from './expand-file-refs'
-import { prepareRunArgsJson } from './parse-run-args'
+import {
+  findRemovedWxtOption,
+  parseTabId as parseWxtTabId,
+  parseWxtArgs,
+  prepareRunArgsJson,
+  rejectExtraArgs,
+  toAgentRunArgs,
+  toWxtRunArgs
+} from './parse-run-args'
 import { stateCommand } from './commands/state'
 import { runCommand } from './commands/run'
 import { setClipboard } from './commands/clipboard'
@@ -228,7 +236,7 @@ program
   .description(
     'WebMCP CLI — 支持两种浏览器连接模式：\n' +
     '  --mode cdp（默认）: 基于 Puppeteer + CDP 直连浏览器（独立 profile）\n' +
-    '  --mode wxt        : 基于 WebSocket + Chrome 扩展桥接（复用用户数据）'
+    '  --mode wxt        : 经浏览器扩展与本机组件桥接（复用用户数据）'
   )
   .version(packageJson.version)
   .option('-w, --workspace <path>', '指定自定义的浏览器工作空间（用户配置目录）路径，仅 CDP 模式有效')
@@ -412,75 +420,78 @@ program
 // ─── 模式路由 ────────────────────────────────────────────────────────────────
 if (CLI_MODE === 'wxt') {
   // WXT 模式：路由到独立的 WXT 命令处理器
-  void handleWxtMode(FILTERED_ARGV.slice(2)).catch((error: unknown) => {
-    handleCommandError(error, `wxt:${FILTERED_ARGV[2] ?? 'help'}`, {})
+  // 命令名用固定值：原始参数可能含已移除选项的凭据，不能写进错误输出与日志
+  // native-host 由清单包装脚本以固定参数启动；其余命令读原始参数，--mode 与其他选项一起按原顺序解析
+  void handleWxtMode(FILTERED_ARGV.slice(2), process.argv.slice(2)).catch((error: unknown) => {
+    handleCommandError(error, 'wxt', {})
   })
 } else {
   // CDP 模式（默认）：走 Commander 原有逻辑，完全向后兼容
   program.parse(FILTERED_ARGV)
 }
 
-async function handleWxtMode(args: string[]): Promise<void> {
-  const command = args[0]
-
-  // 生命周期命令（无需 adapter）
-  if (command === 'daemon' || command === 'server') {
-    const { runDaemonProcess } = await import('./bridge/daemon.js')
-    await runDaemonProcess(args.slice(1))
+async function handleWxtMode(filteredArgv: string[], argv: string[]): Promise<void> {
+  // 由浏览器按 Native Messaging 清单启动，stdout 只能输出帧
+  if (filteredArgv[0] === 'native-host') {
+    const { runNativeHost } = await import('./bridge/native-host.js')
+    runNativeHost(filteredArgv.slice(1))
     return
   }
 
-  if (command === 'stop') {
-    const { stopBridgeDaemon } = await import('./bridge/daemon.js')
-    const stopped = await stopBridgeDaemon()
-    console.log(stopped ? '✅ 已停止后台 WebSocket 桥接服务' : 'ℹ️ 当前没有运行中的后台桥接服务')
+  const removedOption = findRemovedWxtOption(argv)
+  if (removedOption) {
+    console.error(
+      `[错误] ${removedOption} 选项已移除：WXT 模式改由浏览器启动本机组件，不再使用端口与 Token。\n` +
+        '请删除该选项；尚未安装本机组件时，在扩展的 CLI 桥接面板复制安装命令并在终端执行。'
+    )
+    process.exit(1)
+  }
+
+  const options = parseWxtArgs(argv)
+  const { command, rest: commandArgs } = options
+  const browser = options.values['--browser']?.[0] ?? (process.env.WEBMCP_BROWSER || undefined)
+  const sessionFlag = options.values['--session']?.[0]
+
+  if (command && ['daemon', 'server', 'stop', 'token'].includes(command)) {
+    console.error(
+      `[错误] ${command} 命令已移除：WXT 模式改由浏览器启动本机组件，不再使用端口与 Token。\n` +
+        '请在扩展的 CLI 桥接面板复制安装命令并在终端执行。'
+    )
+    process.exit(1)
+  }
+
+  if (command === 'install') {
+    rejectExtraArgs(commandArgs, 'install 只接受选项')
+    const { runInstall, formatInstallReport } = await import('./bridge/install.js')
+    const report = await runInstall({
+      extensionIds: options.values['--extension-id'] ?? [],
+      userDataDir: options.values['--user-data-dir']?.[0],
+      packageSpec: options.values['--package']?.[0],
+      force: options.flags.has('--force'),
+      refreshEnvOnly: options.flags.has('--refresh-env')
+    })
+    console.log(formatInstallReport(report))
     return
   }
 
-  if (command === 'token') {
-    const subArgs = args.slice(1)
-    let wsPort: number | undefined
-    const cleanArgs: string[] = []
-    for (let i = 0; i < subArgs.length; i++) {
-      if ((subArgs[i] === '--ws-port' || subArgs[i] === '--port') && subArgs[i + 1]) {
-        wsPort = parseInt(subArgs[++i], 10) || undefined
-      } else {
-        cleanArgs.push(subArgs[i])
-      }
-    }
-
-    const action = cleanArgs[0]
-    let tokenToSet: string | undefined
-    if (action === 'set' && cleanArgs[1]) {
-      tokenToSet = cleanArgs[1].trim()
-    } else if (action && action !== 'get' && !action.startsWith('-')) {
-      tokenToSet = action.trim()
-    }
-
-    const { resolveOrCreateAuthToken } = await import('./bridge/bridge-client.js')
-    if (tokenToSet) {
-      resolveOrCreateAuthToken(tokenToSet)
-      console.log('✅ Token 已成功保存至 ~/.robot-wxt/bridge-token')
-      const { stopBridgeDaemon, ensureBridgeDaemon } = await import('./bridge/daemon.js')
-      await stopBridgeDaemon(wsPort)
-      await ensureBridgeDaemon({ token: tokenToSet, port: wsPort, restartOnAuthMismatch: true })
-      console.log('💡 后续所有 CLI 命令与 MCP 工具均将自动使用此凭据，无需重复输入。')
-      return
-    }
-
-    console.log(resolveOrCreateAuthToken())
+  if (command === 'doctor') {
+    rejectExtraArgs(commandArgs, 'doctor 只接受 --user-data-dir')
+    const { runDoctor } = await import('./bridge/install.js')
+    const { resolveSession } = await import('./bridge/session.js')
+    console.log(
+      await runDoctor({
+        userDataDir: options.values['--user-data-dir']?.[0],
+        session: resolveSession({ flag: sessionFlag })
+      })
+    )
     return
   }
 
   if (command === 'mcp') {
-    // MCP Server 模式（WXT 底层）
+    rejectExtraArgs(commandArgs, 'mcp 只接受 --agent')
     const { startMcpServer } = await import('./mcp/server.js')
-    const isAgent = args.includes('--agent') || args.includes('--mode=agent')
-    const tokenIdx = args.indexOf('--token')
-    const token = tokenIdx !== -1 ? args[tokenIdx + 1] : undefined
-    const wsPortIdx = args.indexOf('--ws-port')
-    const wsPort = wsPortIdx !== -1 ? parseInt(args[wsPortIdx + 1], 10) || undefined : undefined
-    await startMcpServer({ mode: 'wxt', agentMode: isAgent ? 'agent' : 'tools', token, wsPort })
+    const agentMode = options.flags.has('--agent') ? 'agent' : 'tools'
+    await startMcpServer({ mode: 'wxt', agentMode, browser, session: sessionFlag })
     return
   }
 
@@ -489,39 +500,41 @@ async function handleWxtMode(args: string[]): Promise<void> {
     return
   }
 
-  // 需要 adapter 的命令：提取 token、ws-port、tab 等公共选项
-  let token: string | undefined
-  let wsPort: number | undefined
-  const commandArgs: string[] = []
-  for (let i = 1; i < args.length; i++) {
-    if (args[i] === '--token' && args[i + 1]) { token = args[++i] }
-    else if (args[i] === '--ws-port' && args[i + 1]) { wsPort = parseInt(args[++i], 10) || undefined }
-    else { commandArgs.push(args[i]) }
+  // 参数错误先于连接报出：没有浏览器时不被 -32063 掩盖，也不会带着错误的参数发出请求
+  let stateTabId: number | undefined
+  let runArgs: ReturnType<typeof toWxtRunArgs> | undefined
+  let agentRunArgs: ReturnType<typeof toAgentRunArgs> | undefined
+  if (command === 'state') {
+    rejectExtraArgs(commandArgs, 'state 只接受 --tab 与 --json')
+    const tabValue = options.values['--tab']?.[0]
+    stateTabId = tabValue === undefined ? undefined : parseWxtTabId(tabValue)
+  } else if (command === 'run') {
+    runArgs = toWxtRunArgs(options)
+    if (!runArgs.toolName) throw new Error('请提供工具名称')
+  } else if (command === 'agent run') {
+    agentRunArgs = toAgentRunArgs(options)
   }
 
-  const { ensureBridgeDaemon } = await import('./bridge/daemon.js')
-  const isJson = commandArgs.includes('--json')
-  await ensureBridgeDaemon({ token, port: wsPort, silent: isJson })
-
   const { WxtBrowserAdapter } = await import('./adapters/wxt-adapter.js')
-  const adapter = new WxtBrowserAdapter(token, wsPort)
+  const { resolveSession } = await import('./bridge/session.js')
+  const adapter = new WxtBrowserAdapter({
+    target: browser,
+    clientName: 'webmcp-cli',
+    session: resolveSession({ flag: sessionFlag })
+  })
   await adapter.ensureConnected()
 
   try {
     switch (command) {
       case 'state': {
-        const tabIdx = commandArgs.indexOf('--tab')
-        const tabId = tabIdx !== -1 ? commandArgs[tabIdx + 1] : undefined
-        const result = await adapter.getState(tabId ? parseInt(tabId, 10) : undefined)
+        const result = await adapter.getState(stateTabId)
         console.log(JSON.stringify(result, null, 2))
         break
       }
       case 'run': {
-        const toolName = commandArgs.find((a) => !a.startsWith('-'))
-        const argsStr = commandArgs.slice(commandArgs.indexOf(toolName!) + 1).find((a) => !a.startsWith('-'))
-        if (!toolName) { console.error('[错误] 请提供工具名称'); process.exit(1) }
-        const toolArgs = argsStr ? JSON.parse(argsStr) : {}
-        const result = await adapter.callTool(toolName, toolArgs)
+        const { toolName, argsJson, tabId } = runArgs!
+        const toolArgs = argsJson ? JSON.parse(argsJson) : {}
+        const result = await adapter.callTool(toolName!, toolArgs, tabId)
         console.log(JSON.stringify(result, null, 2))
         break
       }
@@ -537,9 +550,14 @@ async function handleWxtMode(args: string[]): Promise<void> {
         console.log(JSON.stringify(result, null, 2))
         break
       }
+      case 'agent run': {
+        const { handleAgentRun } = await import('./commands/agent.js')
+        await handleAgentRun(adapter, agentRunArgs!)
+        break
+      }
       case 'agent': {
         const { handleAgentCommand } = await import('./commands/agent.js')
-        await handleAgentCommand(adapter, commandArgs)
+        handleAgentCommand(commandArgs)
         break
       }
       case 'skills':
@@ -560,26 +578,34 @@ async function handleWxtMode(args: string[]): Promise<void> {
 
 function printWxtHelp(): void {
   console.log(`
-webmcp-cli --mode wxt — WXT 桥接模式（通过 Chrome 扩展连接，复用用户数据）
+webmcp-cli --mode wxt — WXT 桥接模式（经浏览器扩展操作页面，复用用户数据）
 
 命令：
   state                   获取当前活跃 tab 信息与页面工具列表
-  run <tool> [args]       调用页面 WebMCP 工具
+  run <tool> [args] [--tab <id>]
+                          调用页面 WebMCP 工具（--tab 指定 Tab，位置不限）
   tabs <action> [...]     管理标签页（open/close/switch/back/forward）
   agent run "<指令>"      委托 Tiny Robot 子代理自主执行高层任务
   skills list             列出已注册的 Skills 技能
   skills get <name>       读取指定技能的详细指令
-  token [get|set <t>]     查看或保存认证 Token
-  stop                    停止后台 WebSocket 桥接服务
   mcp                     以 MCP Server 模式启动
+  install --extension-id <ID>
+                          安装本机组件并授权扩展（命令可从扩展的 CLI 桥接面板复制）
+  install --refresh-env   重新保存当前终端的 PATH、LANG 供本机命令使用
+  doctor                  检查本机组件的安装与运行状态
 
 选项：
-  --token <token>         认证 Token（优先于 ~/.robot-wxt/bridge-token）
-  --ws-port <port>        WS 桥接端口（默认 18999）
+  --browser <品牌或 instanceId>
+                          多个浏览器同时连接时指定目标（也可设置 WEBMCP_BROWSER）
+  --session <标识>        指定外部会话（也可设置 WEBMCP_SESSION）；不指定时取 Agent 客户端
+                          注入的会话 ID，没取到时使用共享会话（mcp 每个进程随机）。扩展支持
+                          会话隔离时，不同会话互相看不到对方打开的 Tab；需要隔离时为不同会话
+                          指定不同的标识。扩展不支持时，显式指定的会话报 -32067
   --json                  输出 JSON 格式
 
 示例：
   webmcp-cli --mode wxt state
+  webmcp-cli --mode wxt --browser edge state
   webmcp-cli --mode wxt agent run "帮我把商品加入购物车"
   webmcp-cli --mode wxt mcp --agent
   `.trim())

@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { executeBash, resolveShell, BashTimeoutError, BashInvalidParamsError } from '../src/bridge/bash-executor.js'
-import { isProcessAlive } from '../src/bridge/daemon.js'
+import { isProcessAlive } from '../src/bridge/process-util.js'
 
 describe('BashExecutor', () => {
   it('应成功执行简单命令并捕获 stdout', async () => {
@@ -231,6 +231,68 @@ describe('BashExecutor', () => {
     expect(fs.existsSync(pidFile)).toBe(true)
     expect(stillAlive).toBe(false)
     fs.unlinkSync(pidFile)
+  })
+
+  describe('伪终端模式结束整个命令会话', () => {
+    // trap 让 shell 与后台 sleep 都忽略 SIGHUP：PTY 关闭不会结束它们。
+    // sleep 有限寿命：修复失效时进程自行结束，测试不对从输出解析出的 PID 发信号
+    const command = 'trap "" HUP; echo "shell=$$"; sleep 10 & echo "child=$!"; wait'
+
+    async function runUntilPids(options: { signal?: AbortSignal; timeoutMs?: number }) {
+      let output = ''
+      let resolvePids!: (pids: number[]) => void
+      const pidsReady = new Promise<number[]>((resolve) => (resolvePids = resolve))
+      const result = executeBash({
+        command,
+        tty: true,
+        ...options,
+        onOutput: (chunk) => {
+          output += chunk.text
+          // 输出可能在 PID 中间分块，只认以换行结束的整行
+          const shell = /^shell=([1-9]\d*)\r?\n/m.exec(output)
+          const child = /^child=([1-9]\d*)\r?\n/m.exec(output)
+          if (shell && child) resolvePids([Number(shell[1]), Number(child[1])])
+        }
+      }).catch((err) => err)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const pids = await Promise.race([
+          pidsReady,
+          result.then((settled) => {
+            throw new Error(`命令在输出 PID 前结束：${settled?.message ?? JSON.stringify(settled)}；输出：${output}`)
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`5 秒内没有读到 PID；输出：${output}`)), 5000)
+          })
+        ])
+        return { pids, result }
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+
+    async function survivors(pids: number[]): Promise<number[]> {
+      for (let i = 0; i < 40 && pids.some(isProcessAlive); i++) await new Promise((r) => setTimeout(r, 50))
+      return pids.filter(isProcessAlive)
+    }
+
+    it('复现：host 退出时中止 tty 命令，忽略 SIGHUP 的命令与其后台进程仍在运行；应全部结束', async () => {
+      if (process.platform === 'win32') return
+      const controller = new AbortController()
+      const { pids, result } = await runUntilPids({ signal: controller.signal, timeoutMs: 20_000 })
+
+      controller.abort()
+      await result
+      expect(await survivors(pids)).toEqual([])
+    })
+
+    it('复现：tty 命令超时后，忽略 SIGHUP 的命令与其后台进程仍在运行；应全部结束', async () => {
+      if (process.platform === 'win32') return
+      const { pids, result } = await runUntilPids({ timeoutMs: 1500 })
+
+      expect(await result).toBeInstanceOf(BashTimeoutError)
+      expect(await survivors(pids)).toEqual([])
+    })
   })
 
   it('应支持自定义环境变量与工作目录', async () => {
