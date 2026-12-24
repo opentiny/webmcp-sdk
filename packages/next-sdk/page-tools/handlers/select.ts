@@ -102,7 +102,7 @@ function matchOption(
       const byValue = matched.filter((o) => o.value === text)
       if (byValue.length === 1) return { option: byValue[0] }
       return {
-        error: `中有 ${matched.length} 个选项与「${text}」匹配，请改用 value 指定${masked}：${describeOptions(matched, sensitive)}`
+        error: `中有 ${matched.length} 个选项与「${text}」匹配，未选择${masked}：${describeOptions(matched, sensitive)}`
       }
     }
   }

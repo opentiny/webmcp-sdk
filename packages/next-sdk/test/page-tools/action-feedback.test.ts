@@ -585,7 +585,7 @@ describe('动作结果的 announcements', () => {
 })
 
 describe('动作结果的 actionNote', () => {
-  it('复现：点击发出 POST、请求立即完成、页面数秒后才更新；步骤 click；期望结果说明观察到写请求且无法确认结果', async () => {
+  it('复现：点击发出 POST、请求立即完成、页面数秒后才更新；步骤 click；期望结果列出写请求并说明页面可能稍后才更新', async () => {
     document.body.innerHTML = '<button>提交审批</button><p id="state">草稿</p>'
     const stateEl = document.getElementById('state')!
     document.querySelector('button')!.addEventListener('click', async () => {
@@ -599,7 +599,10 @@ describe('动作结果的 actionNote', () => {
 
     expect(requests).toEqual(['POST api/submit?token=abc'])
     expect(state.content).toBe('# (no changes)')
-    expect(state.actionNote).toContain('POST /api/submit')
+    expect(state.actionNote).toBe(
+      '[动作结果] 动作期间发出了 POST /api/submit?…（200），页面快照没有变化。' +
+        '页面可能在请求结束数秒后才显示结果，快照没有变化不代表操作没有生效'
+    )
     expect(state.actionNote).not.toContain('token')
     expect(state.actionNote).not.toContain('成功')
   })
