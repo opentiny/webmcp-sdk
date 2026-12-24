@@ -9,7 +9,7 @@ import fs from 'node:fs'
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/
 
-const ALLOWED_TAGS = new Set(['alpha', 'beta', 'rc', 'latest'])
+const ALLOWED_TAGS = new Set(['alpha', 'beta', 'rc', 'next', 'latest'])
 const CHANNELS = new Set(['alpha', 'beta', 'rc'])
 const PACKAGE_NAME_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 
@@ -108,17 +108,17 @@ export function compareSemver(left, right) {
 
 function tagError(version, tag) {
   if (!ALLOWED_TAGS.has(tag)) {
-    return `tag「${tag || '空'}」不在 alpha、beta、rc、latest 中。`
+    return `tag「${tag || '空'}」不在 alpha、beta、rc、next、latest 中。`
   }
   const id = prereleaseId(version)
   if (!id) {
-    if (tag !== 'latest') {
-      return `版本 ${version} 是正式版本，tag 请选 latest，当前是 ${tag}。`
+    if (tag !== 'latest' && tag !== 'next') {
+      return `版本 ${version} 是正式版本，tag 请选 latest 或 next，当前是 ${tag}。`
     }
     return null
   }
-  if (tag === 'latest') {
-    return `版本 ${version} 是预发布版本，不能发布到 latest 标签。`
+  if (tag === 'latest' || tag === 'next') {
+    return `版本 ${version} 是预发布版本，不能发布到 ${tag} 标签。`
   }
   if (CHANNELS.has(id) && tag !== id) {
     return `版本 ${version} 的预发布通道是 ${id}，与 tag「${tag}」不一致。请把 tag 改成 ${id}。`

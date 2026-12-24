@@ -76,6 +76,32 @@ test('已发布版本、latest 标签和通道不一致时拒绝', () => {
   assert.equal(custom.publish, true)
 })
 
+test('正式版本可以先挂 next，latest 不变；预发布版本不能挂 next', () => {
+  const stable = validatePublishRequest({ packument, version: '1.2.0', tag: 'next' })
+  assert.equal(stable.ok, true)
+  assert.equal(stable.publish, true)
+  assert.match(stable.message, /dist-tag 为 next/)
+
+  for (const version of ['1.2.0-rc.1', '1.2.0-next.1']) {
+    const prerelease = validatePublishRequest({ packument, version, tag: 'next' })
+    assert.equal(prerelease.publish, false)
+    assert.match(prerelease.message, /next/)
+  }
+
+  const onNext = { ...packument, 'dist-tags': { ...packument['dist-tags'], next: '1.3.0' } }
+  assert.equal(validatePublishRequest({ packument: onNext, version: '1.2.0', tag: 'next' }).publish, false)
+  assert.equal(validatePublishRequest({ packument: onNext, version: '1.0.1', tag: 'latest' }).publish, true)
+})
+
+test('webmcp-cli 的发布表单提供 next，next-sdk 的不提供', () => {
+  const options = (workflow) => {
+    const text = fs.readFileSync(path.join(repoRoot, workflow), 'utf8').replaceAll('\r\n', '\n')
+    return text.split('        options:\n')[1].split('      #')[0]
+  }
+  assert.match(options('.github/workflows/dispatch-webmcp-cli-publish.yml'), /- next\n/)
+  assert.doesNotMatch(options('.github/workflows/dispatch-nextsdk-publish.yml'), /- next\n/)
+})
+
 test('发布表单默认回显对应 package.json 的版本号', () => {
   for (const [workflow, pkg] of [
     ['.github/workflows/dispatch-nextsdk-publish.yml', 'packages/next-sdk/package.json'],
