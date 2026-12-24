@@ -26,6 +26,6 @@ function describeProgress(actionName: string, action: ActionContext['currentActi
   const label = REF_ACTION_LABELS[actionName as keyof typeof REF_ACTION_LABELS]
   if (!action) return `${label}尚未执行，当前页面已离开`
   if (action.performed) return `${label}已执行，当前页面随后离开`
-  // click 在派发点击事件时标记为已执行，此前只移动了指针
+  // click 在派发鼠标按下、抬起等事件前标记为已执行，此前只移动了光标
   return actionName === 'click' ? `${label}尚未执行，当前页面已离开` : `${label}已开始，尚未完成，当前页面已离开`
 }

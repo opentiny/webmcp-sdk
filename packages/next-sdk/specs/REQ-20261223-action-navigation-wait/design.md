@@ -6,17 +6,29 @@
 
 新页面替换当前页面时，旧页面先派发 `pagehide`，随后被销毁，或被冻结在往返缓存（bfcache）中，`settle()` 不会返回。`page-agent-tool` 的入口让动作与 `pagehide` 竞速，页面离开时立即返回说明，并使当前会话代次失效：页面从 bfcache 恢复后，未完成的动作不会写入新的状态基线。
 
+旧页面从 bfcache 恢复后，动作从冻结处继续执行。每次调用因此创建一个 `AbortController`，`signal` 经 `ActionContext` 传给 handler。`pagehide` 时依次生成说明、收起本次动作的遮罩、中止 `signal`：
+
+| 动作 | 检查 `signal` 的位置 |
+| --- | --- |
+| `click` | `clickElement` 移动光标后的两次等待之后，派发事件之前 |
+| `fill` | `inputTextElement` 点击输入框的各次等待之后、写值之前；`inputTextElement` 返回后，派发 `change` 与失去焦点之前；进入降级写值之前 |
+| `scroll` | 等待滚动结束之后，派发合成 `wheel` 事件之前 |
+
+`clickElement` 与 `inputTextElement` 来自 `@page-agent/page-controller`，没有取消参数，由 `patches/@page-agent__page-controller@1.12.4.patch` 增加 `signal` 与 `onDispatch`。
+
+遮罩在 `pagehide` 时收起，因为动作可能永不结束（如 `executeJavascript` 返回未完成的 Promise）。`signal` 中止后，动作自身不再操作遮罩，避免关闭恢复后新调用显示的遮罩。`clipboard` 不显示遮罩，离开时不收起宿主显示的遮罩。
+
 页面离开的说明由 `utils/page-left.ts` 生成。handler 调用 `beginAction()` 后把返回的动作写入 `ctx.currentAction`，入口据此读取动作进度、跳转目标与写请求：
 
 | 页面离开的时机 | 说明中的动作进度 |
 | --- | --- |
-| `beginAction()` 之前；`click` 派发点击事件之前 | 尚未执行 |
+| `beginAction()` 之前；`click` 派发鼠标事件之前 | 尚未执行 |
 | `fill` / `scroll` 调用 `settle()` 之前 | 已开始，尚未完成 |
-| 调用 `settle()` 之后；`click` 派发点击事件之后 | 已执行 |
+| 调用 `settle()` 之后；`click` 开始派发鼠标事件之后 | 已执行 |
 | `executeJavascript` | 脚本已开始执行，没有返回结果 |
 | `browserState`、`searchTree`、`hover`、`clipboard` | 没有返回结果 |
 
-`click` 在事件派发时就标记为已执行：`clickElement` 派发事件后还等待 0.2 秒，响应快的新页面会在此期间出现。
+`click` 在派发鼠标按下、抬起、`click` 等事件之前，由 `clickElement` 的 `onDispatch` 回调标记为已执行：派发后还要等待 0.2 秒，响应快的新页面会在此期间出现。不用 `click` 事件监听器标记：页面可以在捕获阶段拦截该事件。
 
 ## 调用方收到的结果
 
@@ -40,7 +52,7 @@
 | `pushState`、hash | `sameDocument` 为 `true` | 不记录 |
 | 带 `download` 属性的链接、`mailto:` | `downloadRequest` 非 `null` / 目标不是 http(s) | 不记录 |
 | `intercept()` 接管 | 处理期间 `navigation.transition` 非空，派发 `navigatesuccess` / `navigateerror` 时仍未清空；`transition.to` 与 `navigate` 事件的 `destination` 是同一对象 | 检查等待状态时与派发上述事件时，`transition.to` 是所记录的跳转则清除；没有 `to` 的版本只判断 `transition` 非空 |
-| `preventDefault()`、`window.stop()`、离开确认框中选择留下 | 中止 `signal` | 在下一个任务中清除 |
+| `preventDefault()`、`window.stop()`、离开确认框中选择留下 | 中止 `signal`；页面更早注册的 `navigate` 监听器已取消时，工具收到事件时 `signal` 已中止，不再派发 `abort` | 在下一个任务中清除，注册监听时先检查 `signal.aborted` |
 | 跳转期间调用 `pushState` / `replaceState` | 同步中止原跳转的 `signal`，再派发新的 `navigate`；原跳转仍会完成 | 收到新的同文档 `navigate` 时撤销清除 |
 | 响应为附件下载（链接不带 `download` 属性）或 204 | 不派发任何事件，页面不变 | 无法识别，等到上限 |
 
@@ -52,8 +64,11 @@
 | --- | --- |
 | `packages/next-sdk/page-tools/utils/navigation.ts` | 新增：判断当前页面是否有进行中的整页跳转 |
 | `packages/next-sdk/page-tools/utils/network.ts` | `settle()` 等待跳转，到达上限时生成 `waitResult` |
-| `packages/next-sdk/page-tools/page-agent-tool.ts` | 页面离开时立即返回，工具注册与事件桥共用同一入口 |
+| `packages/next-sdk/page-tools/page-agent-tool.ts` | 页面离开时立即返回、收起遮罩并中止动作，工具注册与事件桥共用同一入口 |
 | `packages/next-sdk/page-tools/utils/page-left.ts` | 新增：生成页面离开的说明 |
+| `packages/next-sdk/page-tools/handlers/{click,fill,scroll}.ts` | 等待之后检查 `signal`；`click` 用 `onDispatch` 标记进度 |
+| `patches/@page-agent__page-controller@1.12.4.patch` | `clickElement` 增加 `signal`、`onDispatch`，`inputTextElement` 增加 `signal` |
+| `.gitattributes` | 补丁文件不转换换行符：补丁包含 CRLF 行，转换后无法应用 |
 | `packages/next-wxt/entrypoints/sidepanel/mcpServer.ts` | 注入函数监听 `pagehide`；结果为空或旧页面被移除时返回页面已离开的说明 |
 | `packages/webmcp-cli/test/page-navigation.e2e.test.ts` | 真实 Chrome 测试，由 CI 的 Browser E2E 执行 |
 
@@ -70,7 +85,9 @@
 - **附件下载与 204**：链接不带 `download` 属性时，动作等到 8 秒上限才返回。`waitResult` 注明可能是文件下载。
 - **经 CDP 调用的嵌入方**：收不到页面离开时的说明，需要处理执行上下文已销毁的错误。不能只比较地址：刷新和提交到当前地址时地址不变。
 - **测试环境掩盖冻结问题**：Playwright 默认关闭 bfcache，用它启动的浏览器不会冻结旧页面。浏览器测试在开启和关闭 bfcache 时各执行一遍，并断言旧页面确实进入了 bfcache。
-- **跳转期间调用 `pushState` 后又取消跳转**：`signal` 已经中止，无法得知后来的取消，动作等到上限。
+- **跳转期间调用 `pushState` / `replaceState` 与取消跳转同时出现**：先调用 `pushState` 再取消，或 `window.stop()` 后立即调用 `replaceState`，都与跳转仍在进行的情况无法区分，动作等到上限。
+- **用户脚本**：`signal` 不能强制中止 `executeJavascript` 中的代码，旧页面从 bfcache 恢复后，尚未结束的脚本可能继续运行。
+- **`next-wxt` 的旧版 page-agent-tool**：`public/vendor/runtime.js` 不含 `signal` 检查，旧页面恢复后动作仍可能继续操作页面。
 
 ## 备选方案（未采用）
 

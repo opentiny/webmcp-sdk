@@ -20,7 +20,20 @@ const scenarios: Record<string, string> = {
   replaceState: `<a href="/target" onclick="setTimeout(() => history.replaceState(null, '', '/target'), 150)">go</a>`,
   samePost: `<form method="post" onsubmit="setTimeout(() => history.replaceState({ a: 1 }, ''), 150)"><button>go</button></form>`,
   cancelled: '<a href="/target" onclick="setTimeout(() => window.stop(), 300)">go</a>',
-  pushState: `<button onclick="history.pushState(null, '', '/pushed')">go</button>`
+  pushState: `<button onclick="history.pushState(null, '', '/pushed')">go</button>`,
+  // 工具注册监听之前，页面的 navigate 监听器已经取消跳转
+  cancelledEarly: `<a href="/target">go</a><script>navigation.addEventListener('navigate', () => window.stop(), { once: true })</script>`,
+  // 点击通知被页面拦截，新页面立即返回
+  intercepted: `<button>go</button><script>
+    document.addEventListener('click', (e) => { e.stopImmediatePropagation(); location.href = '/fast' }, true)
+  </script>`,
+  // 页面记录收到的事件，保存在旧页面的内存中，从 bfcache 恢复后可以读取
+  recorded: `<button>go</button><input aria-label="name"><script>
+    window.events = []
+    for (const type of ['pointerdown', 'click', 'input', 'change', 'wheel'])
+      document.addEventListener(type, () => events.push(type), true)
+    addEventListener('pageshow', (e) => (window.restored = e.persisted))
+  </script>`
 }
 // 页面的 navigate 监听器在点击时才注册，晚于工具的监听器；表单提交时，两个监听器之间会执行微任务
 const intercept = (options: string) => `navigation.addEventListener('navigate', (e) => e.intercept(${options}), { once: true })`
@@ -55,6 +68,7 @@ describe.each([
       const url = new URL(req.url!, 'http://localhost')
       if (url.pathname === '/inject.js') return void res.end(bundle)
       const slow = url.pathname === '/target' || req.method === 'POST'
+      if (url.pathname === '/fast') return void res.end('<h1 id="new">new page</h1>')
       setTimeout(
         () => {
           const scenario = scenarios[url.searchParams.get('case') ?? '']
@@ -142,7 +156,65 @@ describe.each([
     await page.close()
   })
 
-  it.each(['interceptLink', 'interceptForm', 'interceptRejected', 'pushState', 'cancelled'])(
+  it('复现：页面拦截 click 事件并跳转；步骤 click；期望说明点击已执行，不说尚未执行', async () => {
+    const page = await open('intercepted')
+    await click(page)
+    await page.waitForSelector('#new', { timeout: 15_000 })
+    expect((await readResult(page))?.text).toContain('点击已执行')
+    await page.close()
+  })
+
+  /**
+   * 执行动作，100 毫秒后离开，再后退恢复旧页面，返回旧页面收到的事件。
+   * 浏览器可能在冻结后淘汰旧页面，此时后退会重新加载，没有测到恢复的情况，需要重试。
+   */
+  async function eventsAfterRestore(role: string, args: object) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const page = await open('recorded')
+      await page.evaluate(
+        async (role, args) => {
+          const ctx = (document as any).modelContext
+          const tool = (await ctx.getTools()).find((t: any) => t.name === 'page-agent-tool')
+          const raw = await ctx.executeTool(tool, '{"action":"browserState"}')
+          const state = JSON.parse((typeof raw === 'string' ? JSON.parse(raw) : raw).content[0].text)
+          const index = Number(new RegExp(`${role}[^\\n]*?#(\\d+)`).exec(state.content)?.[1])
+          if (role && Number.isNaN(index)) throw new Error(`没有找到 ${role} 的编号`)
+          setTimeout(() => {
+            void ctx.executeTool(tool, JSON.stringify(role ? { ...args, index } : args))
+            setTimeout(() => (location.href = '/fast'), 100)
+          })
+        },
+        role,
+        args
+      )
+      await page.waitForSelector('#new', { timeout: 15_000 })
+      await page.evaluate(() => void setTimeout(() => history.back()))
+      await page.waitForSelector('input', { timeout: 15_000 })
+      // 超过 scroll 等待滚动结束的 2 秒
+      await new Promise((resolve) => setTimeout(resolve, 2500))
+      const result = await page.evaluate(() => ({
+        restored: (window as any).restored as boolean,
+        events: (window as any).events as string[],
+        value: document.querySelector('input')!.value,
+        maskVisible: !!document.querySelector('.webmcp-page-agent-wrapper.visible')
+      }))
+      await page.close()
+      if (result.restored) return result
+    }
+    throw new Error('旧页面 3 次都没有从 bfcache 恢复')
+  }
+
+  it.runIf(bfcache).each([
+    ['click', 'button', { action: 'click' }],
+    ['fill', 'textbox', { action: 'fill', text: 'abc' }],
+    ['scroll', '', { action: 'scroll', down: true }],
+    ['executeJavascript', '', { action: 'executeJavascript', script: 'new Promise(() => {})' }]
+  ])('复现：%s 执行中离开，后退恢复旧页面；期望旧动作不再操作页面，遮罩消失', async (_name, role, args) => {
+    const result = await eventsAfterRestore(role, args)
+    expect(result).toEqual({ restored: true, events: [], value: '', maskVisible: false })
+  })
+
+  it.each(['interceptLink', 'interceptForm', 'interceptRejected', 'pushState', 'cancelled', 'cancelledEarly'])(
     '%s 不会离开当前页面：返回当前页面状态，不等到 8 秒上限',
     async (scenario) => {
       const page = await open(scenario)

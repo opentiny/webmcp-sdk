@@ -15,9 +15,17 @@
 - [x] Task 4: 更新工具说明、用户文档、Skill、Spec 索引与相关 Spec
   - 产物：`packages/next-sdk/page-tools/page-agent-prompt.md`、`docs/webmcp-sdk/page-agent-tool.md`、`packages/next-sdk/skills/page-agent/SKILL.md`、`packages/next-sdk/specs/`
 
+- [x] Task 5: 页面离开时中止执行中的动作并收起遮罩
+  - 产物：`packages/next-sdk/page-tools/context.ts`、`packages/next-sdk/page-tools/handlers/`、`packages/next-sdk/page-tools/page-agent-tool.ts`、`patches/@page-agent__page-controller@1.12.4.patch`、`.gitattributes`
+  - [x] 测试：`packages/next-sdk/test/page-tools/page-left-stop.test.ts`（恢复后不再操作页面、遮罩）
+  - [x] 测试：`packages/webmcp-cli/test/page-navigation.e2e.test.ts`（从 bfcache 恢复旧页面）
+- [x] Task 6: 识别注册监听前已取消的跳转，`waitResult` 不把跳转归因于动作
+  - 产物：`packages/next-sdk/page-tools/utils/navigation.ts`、`packages/next-sdk/page-tools/utils/network.ts`
+  - [x] 测试：`packages/next-sdk/test/page-tools/action-navigation.test.ts`
+
 ## 依赖顺序
 
-1 → 2 → 3 → 4
+1 → 2 → 3 → 4；5 依赖 2，6 依赖 1
 
 ## 验收命令
 

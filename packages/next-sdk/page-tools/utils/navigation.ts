@@ -46,11 +46,14 @@ export function observeNavigation(): NavigationObserver {
     if (downloadRequest !== null || !/^https?:/.test(destination.url)) return
     const current: NonNullable<typeof pending> = { destination }
     pending = current
-    signal.addEventListener('abort', () => {
+    const scheduleDrop = () => {
       current.dropTimer = setTimeout(() => {
         if (pending === current) pending = undefined
       })
-    })
+    }
+    // 页面更早注册的 navigate 监听器可能已经取消本次跳转，此时不会再派发 abort
+    if (signal.aborted) scheduleDrop()
+    else signal.addEventListener('abort', scheduleDrop)
   }
   navigation.addEventListener('navigate', onNavigate)
   // 接管的处理函数可能在两次 pendingUrl() 之间结束，结束时也要检查

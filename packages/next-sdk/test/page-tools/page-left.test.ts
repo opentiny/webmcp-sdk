@@ -100,6 +100,17 @@ describe('page-agent-tool - 执行期间页面离开', () => {
     expect(onClick).not.toHaveBeenCalled()
   })
 
+  it('复现：页面在捕获阶段拦截 click 并跳转；步骤 click；期望说明点击已执行，不说尚未执行', async () => {
+    const index = await refOf('button')
+    const onClick = vi.fn((e: Event) => {
+      e.stopImmediatePropagation()
+      setTimeout(leave, 20)
+    })
+    document.addEventListener('click', onClick, { capture: true, once: true })
+    expect(await call({ action: 'click', index })).toMatch(/^点击已执行，当前页面随后离开/)
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
   it('填写过程中离开：说明填写尚未完成', async () => {
     const index = await refOf('textbox')
     const result = call({ action: 'fill', index, text: '张三' })

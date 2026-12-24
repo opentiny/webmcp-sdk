@@ -359,7 +359,7 @@ async function waitForRequests(
   if (leavingTo) {
     // 响应为附件下载或 204 时页面不会跳转，浏览器不向页面派发任何事件，与响应慢的跳转无法区分
     return (
-      `[等待结果] 已等待 ${((Date.now() - started) / 1000).toFixed(1)}s，操作已发起到 ${displayUrl(leavingTo)} 的跳转或下载，` +
+      `[等待结果] 已等待 ${((Date.now() - started) / 1000).toFixed(1)}s，期间页面发起了到 ${displayUrl(leavingTo)} 的跳转或下载，` +
       '页面尚未切换：可能是目标地址响应较慢，也可能是文件下载，两者无法区分。返回的是当前页面的状态'
     )
   }

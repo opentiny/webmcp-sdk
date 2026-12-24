@@ -14,6 +14,11 @@ class FakeNavigation extends EventTarget {
   transition: { to: object } | null = null
   private ongoing?: AbortController
 
+  /** 对应 window.stop() */
+  stop() {
+    this.ongoing?.abort()
+  }
+
   navigate(url: string, options: { sameDocument?: boolean; downloadRequest?: string } = {}) {
     this.ongoing?.abort()
     const controller = (this.ongoing = new AbortController())
@@ -55,6 +60,7 @@ const clickWith = async (onClick: () => void) => {
   const button = document.querySelector('button')!
   button.addEventListener('click', onClick)
   const ctx = {
+    signal: new AbortController().signal,
     resolveRefOrError: async () => ({ ok: true, el: button }),
     buildBrowserStateResponse: async () => ({
       content: [{ type: 'text' as const, text: JSON.stringify({ kind: 'diff', content: '# (no changes)' }) }]
@@ -85,6 +91,19 @@ describe('handleClick - 点击触发整页跳转', () => {
     expect(elapsed).toBeGreaterThanOrEqual(1000)
     expect(elapsed).toBeLessThan(4000)
     expect(state.waitResult).toBeUndefined()
+  })
+
+  it('复现：页面更早注册的 navigate 监听器已取消跳转；步骤 click；期望不等到上限', async () => {
+    navigation.addEventListener('navigate', () => navigation.stop(), { once: true })
+    const { elapsed, state } = await clickWith(() => navigation.navigate('/orders'))
+    expect(elapsed).toBeLessThan(3000)
+    expect(state.waitResult).toBeUndefined()
+  })
+
+  it('复现：与操作无关的定时器触发跳转；步骤 click；期望只说明期间页面发起了跳转，不归因于操作', async () => {
+    const { state } = await clickWith(() => setTimeout(() => navigation.navigate('/orders'), 100))
+    expect(state.waitResult).toContain('期间页面发起了到 /orders 的跳转或下载')
+    expect(state.waitResult).not.toContain('操作已发起')
   })
 
   it.each([
