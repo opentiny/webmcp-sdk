@@ -23,6 +23,8 @@ const scenarios: Record<string, string> = {
   pushState: `<button onclick="history.pushState(null, '', '/pushed')">go</button>`,
   // 工具注册监听之前，页面的 navigate 监听器已经取消跳转
   cancelledEarly: `<a href="/target">go</a><script>navigation.addEventListener('navigate', () => window.stop(), { once: true })</script>`,
+  // 工具注册监听之前，页面的 navigate 监听器已经改跳其他页面
+  redirected: `<a href="/other">go</a><script>navigation.addEventListener('navigate', () => (location.href = '/target'), { once: true })</script>`,
   // 点击通知被页面拦截，新页面立即返回
   intercepted: `<button>go</button><script>
     document.addEventListener('click', (e) => { e.stopImmediatePropagation(); location.href = '/fast' }, true)
@@ -38,6 +40,12 @@ const scenarios: Record<string, string> = {
 // 页面的 navigate 监听器在点击时才注册，晚于工具的监听器；表单提交时，两个监听器之间会执行微任务
 const intercept = (options: string) => `navigation.addEventListener('navigate', (e) => e.intercept(${options}), { once: true })`
 const wait = (then: string) => `() => new Promise((resolve, reject) => setTimeout(${then}, 200))`
+// 路由守卫：取消整页跳转后异步切换路由；等待接口后才调用 preventDefault() 时已不能取消
+const guard = (body: string) => `<a href="/target" onclick="navigation.addEventListener('navigate', (e) => { ${body} }, { once: true })">go</a>`
+scenarios.guardPushState = guard(`e.preventDefault(); Promise.resolve().then(() => history.pushState(null, '', '/login'))`)
+scenarios.guardTooLate = guard(`setTimeout(() => { e.preventDefault(); history.pushState(null, '', '/login') }, 50)`)
+// 表单提交在监听器之间执行微任务；页面在下一个任务中切换路由
+scenarios.guardForm = `<form method="post" action="/target" onsubmit="navigation.addEventListener('navigate', (e) => { e.preventDefault(); setTimeout(() => history.pushState(null, '', '/login')) }, { once: true })"><button>go</button></form>`
 scenarios.interceptLink = `<a href="/target" onclick="${intercept(`{ handler: ${wait('resolve')} }`)}">go</a>`
 scenarios.interceptForm = `<form method="post" action="/target" onsubmit="${intercept(`{ handler: ${wait('resolve')} }`)}"><button>go</button></form>`
 scenarios.interceptRejected = `<form method="post" action="/target" onsubmit="${intercept(`{ handler: ${wait('reject')} }`)}"><button>go</button></form>`
@@ -124,7 +132,7 @@ describe.each([
   const readResult = (page: Page) =>
     page.evaluate(() => JSON.parse(sessionStorage.getItem('result') ?? 'null') as { text: string; elapsed: number } | null)
 
-  it.each(['link', 'replaceState', 'samePost'])(
+  it.each(['link', 'replaceState', 'samePost', 'redirected', 'guardTooLate'])(
     '复现：%s 触发整页跳转；步骤 click；期望旧页面离开时说明点击已执行与跳转目标，不返回旧页面状态，也不丢失结果',
     async (scenario) => {
       const page = await open(scenario)
@@ -132,6 +140,7 @@ describe.each([
       await page.waitForSelector('#new', { timeout: 15_000 })
       const result = await readResult(page)
       expect(result?.text).toContain(LEFT_TEXT)
+      if (scenario === 'redirected') expect(result?.text).toContain(`${LEFT_TEXT}/target`)
       expect(result?.elapsed).toBeGreaterThanOrEqual(RESPONSE_DELAY_MS - 100)
       // 普通链接跳转后旧页面应进入 bfcache，否则没有测到冻结的情况
       if (scenario === 'link') expect(await page.evaluate(() => sessionStorage.getItem('persisted'))).toBe(String(bfcache))
@@ -214,7 +223,7 @@ describe.each([
     expect(result).toEqual({ restored: true, events: [], value: '', maskVisible: false })
   })
 
-  it.each(['interceptLink', 'interceptForm', 'interceptRejected', 'pushState', 'cancelled', 'cancelledEarly'])(
+  it.each(['interceptLink', 'interceptForm', 'interceptRejected', 'pushState', 'cancelled', 'cancelledEarly', 'guardPushState', 'guardForm'])(
     '%s 不会离开当前页面：返回当前页面状态，不等到 8 秒上限',
     async (scenario) => {
       const page = await open(scenario)

@@ -6,7 +6,7 @@ import { beginAction } from '../../page-tools/utils/network'
 
 /**
  * jsdom 没有 Navigation API。按 Chrome 实测的事件顺序模拟：
- * 整页跳转只派发 navigate，被取消时中止 signal；intercept() 接管的跳转在处理期间 transition 非空，transition.to 与事件的
+ * 整页跳转只派发 navigate，被取消时中止 signal（preventDefault() 在派发结束后中止，派发结束后才调用则不能取消跳转）；intercept() 接管的跳转在处理期间 transition 非空，transition.to 与事件的
  * destination 是同一对象，派发 navigatesuccess 时 transition 仍未清空；
  * 跳转期间发生同文档跳转时，先中止前一次的 signal，再派发自己的 navigate，而原来的整页跳转仍会完成
  */
@@ -27,7 +27,7 @@ class FakeNavigation extends EventTarget {
       downloadRequest: options.downloadRequest ?? null,
       signal: controller.signal
     })
-    this.dispatchEvent(event)
+    if (!this.dispatchEvent(event)) controller.abort()
     return {
       cancel: () => controller.abort(),
       intercept: () => (this.transition = { to: event.destination })
@@ -98,6 +98,47 @@ describe('handleClick - 点击触发整页跳转', () => {
     const { elapsed, state } = await clickWith(() => navigation.navigate('/orders'))
     expect(elapsed).toBeLessThan(3000)
     expect(state.waitResult).toBeUndefined()
+  })
+
+  it('复现：页面更早注册的 navigate 监听器改跳其他页面；步骤 click；期望等待改跳后的页面', async () => {
+    navigation.addEventListener('navigate', () => navigation.navigate('/login'), { once: true })
+    const { elapsed, state } = await clickWith(() => navigation.navigate('/orders'))
+    expect(elapsed).toBeGreaterThanOrEqual(8000)
+    expect(state.waitResult).toContain('/login')
+  })
+
+  const toLogin = () => void navigation.navigate('/login', { sameDocument: true })
+  /** 页面在点击时才注册监听器，晚于工具的监听器 */
+  const clickWithGuard = (guard: (e: Event) => void) =>
+    clickWith(() => {
+      navigation.addEventListener('navigate', guard, { once: true })
+      navigation.navigate('/orders')
+    })
+
+  it.each<[string, (e: Event) => void]>([
+    ['在监听器中直接 pushState', toLogin],
+    [
+      'preventDefault() 后异步 pushState',
+      (e) => {
+        e.preventDefault()
+        void Promise.resolve().then(toLogin)
+      }
+    ]
+  ])('复现：路由守卫取消整页跳转，%s；步骤 click；期望不等到上限', async (_name, guard) => {
+    const { elapsed, state } = await clickWithGuard(guard)
+    expect(elapsed).toBeLessThan(3000)
+    expect(state.waitResult).toBeUndefined()
+  })
+
+  it('路由守卫在派发结束后才调用 preventDefault()，跳转不会取消，仍等待', async () => {
+    const { elapsed, state } = await clickWithGuard((e) =>
+      setTimeout(() => {
+        e.preventDefault()
+        toLogin()
+      }, 50)
+    )
+    expect(elapsed).toBeGreaterThanOrEqual(8000)
+    expect(state.waitResult).toContain('/orders')
   })
 
   it('复现：与操作无关的定时器触发跳转；步骤 click；期望只说明期间页面发起了跳转，不归因于操作', async () => {

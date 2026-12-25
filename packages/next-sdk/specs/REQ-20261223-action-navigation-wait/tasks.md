@@ -22,10 +22,13 @@
 - [x] Task 6: 识别注册监听前已取消的跳转，`waitResult` 不把跳转归因于动作
   - 产物：`packages/next-sdk/page-tools/utils/navigation.ts`、`packages/next-sdk/page-tools/utils/network.ts`
   - [x] 测试：`packages/next-sdk/test/page-tools/action-navigation.test.ts`
+- [x] Task 7: 区分页面监听器的改跳、有效取消与失效的取消
+  - 产物：`packages/next-sdk/page-tools/utils/navigation.ts`
+  - [x] 测试：`packages/next-sdk/test/page-tools/action-navigation.test.ts`、`packages/webmcp-cli/test/page-navigation.e2e.test.ts`
 
 ## 依赖顺序
 
-1 → 2 → 3 → 4；5 依赖 2，6 依赖 1
+1 → 2 → 3 → 4；5 依赖 2，6、7 依赖 1
 
 ## 验收命令
 

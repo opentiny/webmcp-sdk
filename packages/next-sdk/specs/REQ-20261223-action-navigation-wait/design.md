@@ -44,7 +44,7 @@
 
 ## 跳转状态的判断
 
-以下行为在 Chrome 153 实测；`intercept()` 一行在 Chrome 145、159 实测：
+以下行为在 Chrome 153 实测；`intercept()` 一行在 Chrome 145、159 实测，监听器改跳、取消与派发结束后调用 `preventDefault()` 的行为在 Chrome 151、159 实测：
 
 | 情况 | 浏览器行为 | 处理 |
 | --- | --- | --- |
@@ -52,7 +52,9 @@
 | `pushState`、hash | `sameDocument` 为 `true` | 不记录 |
 | 带 `download` 属性的链接、`mailto:` | `downloadRequest` 非 `null` / 目标不是 http(s) | 不记录 |
 | `intercept()` 接管 | 处理期间 `navigation.transition` 非空，派发 `navigatesuccess` / `navigateerror` 时仍未清空；`transition.to` 与 `navigate` 事件的 `destination` 是同一对象 | 检查等待状态时与派发上述事件时，`transition.to` 是所记录的跳转则清除；没有 `to` 的版本只判断 `transition` 非空 |
-| `preventDefault()`、`window.stop()`、离开确认框中选择留下 | 中止 `signal`；页面更早注册的 `navigate` 监听器已取消时，工具收到事件时 `signal` 已中止，不再派发 `abort` | 在下一个任务中清除，注册监听时先检查 `signal.aborted` |
+| `preventDefault()`、`window.stop()`、离开确认框中选择留下 | 中止 `signal`，其中 `preventDefault()` 在派发结束后同步中止；页面更早注册的 `navigate` 监听器调用 `window.stop()` 时，工具收到事件时 `signal` 已中止，不再派发 `abort` | 收到事件时已中止则不记录；派发期间中止或被有效的 `preventDefault()` 取消则立即清除；其余在下一个任务中清除 |
+| 监听器在派发期间改跳其他页面 | 先派发改跳后的 `navigate`，再向其余监听器派发原跳转；此时原跳转的 `signal` 已中止 | 不记录原跳转，保留改跳后的记录 |
+| 派发结束后才调用 `preventDefault()` | `defaultPrevented` 变为 `true`，跳转不会取消 | 在 `navigate` 监听器中排入微任务，执行后不再认 `defaultPrevented`；表单提交时该微任务在监听器之间执行，则推迟到下一个任务 |
 | 跳转期间调用 `pushState` / `replaceState` | 同步中止原跳转的 `signal`，再派发新的 `navigate`；原跳转仍会完成 | 收到新的同文档 `navigate` 时撤销清除 |
 | 响应为附件下载（链接不带 `download` 属性）或 204 | 不派发任何事件，页面不变 | 无法识别，等到上限 |
 
@@ -86,6 +88,8 @@
 - **经 CDP 调用的嵌入方**：收不到页面离开时的说明，需要处理执行上下文已销毁的错误。不能只比较地址：刷新和提交到当前地址时地址不变。
 - **测试环境掩盖冻结问题**：Playwright 默认关闭 bfcache，用它启动的浏览器不会冻结旧页面。浏览器测试在开启和关闭 bfcache 时各执行一遍，并断言旧页面确实进入了 bfcache。
 - **跳转期间调用 `pushState` / `replaceState` 与取消跳转同时出现**：先调用 `pushState` 再取消，或 `window.stop()` 后立即调用 `replaceState`，都与跳转仍在进行的情况无法区分，动作等到上限。
+- **跳转进行中又发起没有替换它的跳转**：下载、被 `preventDefault()` 取消或被 `intercept()` 接管的跳转会中止原跳转的 `signal`，但原跳转仍会完成；工具提前返回当前页面。不恢复原跳转的记录：原跳转随后被 `window.stop()` 停止时没有事件，会等到上限。
+- **更早注册的监听器在微任务中调用已失效的 `preventDefault()`，并立即切换路由**：与有效的取消无法区分，工具提前返回当前页面。
 - **用户脚本**：`signal` 不能强制中止 `executeJavascript` 中的代码，旧页面从 bfcache 恢复后，尚未结束的脚本可能继续运行。
 - **`next-wxt` 的旧版 page-agent-tool**：`public/vendor/runtime.js` 不含 `signal` 检查，旧页面恢复后动作仍可能继续操作页面。
 

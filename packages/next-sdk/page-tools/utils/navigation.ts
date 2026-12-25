@@ -42,18 +42,24 @@ export function observeNavigation(): NavigationObserver {
       clearTimeout(pending?.dropTimer)
       return
     }
+    // 收到事件时已中止：页面更早注册的监听器已停止该跳转或改跳，pending 可能已是改跳后的地址，不能覆盖。
     // 带 download 属性的链接、mailto: 等外部协议不会卸载当前页面
-    if (downloadRequest !== null || !/^https?:/.test(destination.url)) return
+    if (signal.aborted || downloadRequest !== null || !/^https?:/.test(destination.url)) return
     const current: NonNullable<typeof pending> = { destination }
     pending = current
-    const scheduleDrop = () => {
-      current.dropTimer = setTimeout(() => {
+    // 派发期间调用的 preventDefault() 在派发结束后同步中止 signal；派发结束后才调用时 defaultPrevented 同样为 true，但跳转不会取消。
+    // 没有派发结束的通知，用微任务近似；表单提交时微任务在监听器之间执行，此时推迟到下一个任务
+    let preventable = true
+    const endPreventable = () => (preventable = false)
+    queueMicrotask(() => (e.eventPhase === Event.NONE ? endPreventable() : setTimeout(endPreventable)))
+    signal.addEventListener('abort', () => {
+      const drop = () => {
         if (pending === current) pending = undefined
-      })
-    }
-    // 页面更早注册的 navigate 监听器可能已经取消本次跳转，此时不会再派发 abort
-    if (signal.aborted) scheduleDrop()
-    else signal.addEventListener('abort', scheduleDrop)
+      }
+      // 派发期间中止或被有效的 preventDefault() 取消的跳转不会继续，立即清除，不受随后的同文档跳转影响
+      if (e.eventPhase !== Event.NONE || (preventable && e.defaultPrevented)) drop()
+      else current.dropTimer = setTimeout(drop)
+    })
   }
   navigation.addEventListener('navigate', onNavigate)
   // 接管的处理函数可能在两次 pendingUrl() 之间结束，结束时也要检查
