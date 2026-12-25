@@ -18,7 +18,7 @@
 | `packages/next-sdk/page-tools/utils/network.ts` | `actionNote` |
 | `packages/next-sdk/page-tools/a11y/search.ts` | `searchTree` 结果文字；截断时计算未列出的命中行数 |
 | `packages/next-sdk/page-tools/handlers/select.ts` | 匹配到多个选项时的错误 |
-| `packages/next-sdk/page-tools/page-agent-prompt.md` | 上述字段与错误码的说明 |
+| `packages/next-sdk/page-tools/page-agent-prompt.md` | 上述字段与错误码，以及 `dialogs`、`validationErrors`、`waitResult` 的说明 |
 | `packages/next-sdk/agent/AgentModelProvider.ts` | ReAct 模式的截图说明 |
 | `packages/webmcp-cli/src/commands/run.ts`、`src/adapters/cdp-adapter.ts` | 执行期间页面跳转的结果 |
 
