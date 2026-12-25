@@ -9,7 +9,7 @@ import fs from 'node:fs'
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/
 
-const ALLOWED_TAGS = new Set(['alpha', 'beta', 'rc', 'next', 'latest'])
+const ALLOWED_TAGS = new Set(['alpha', 'beta', 'rc', 'latest'])
 const CHANNELS = new Set(['alpha', 'beta', 'rc'])
 const PACKAGE_NAME_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 
@@ -108,17 +108,17 @@ export function compareSemver(left, right) {
 
 function tagError(version, tag) {
   if (!ALLOWED_TAGS.has(tag)) {
-    return `tag「${tag || '空'}」不在 alpha、beta、rc、next、latest 中。`
+    return `tag「${tag || '空'}」不在 alpha、beta、rc、latest 中。`
   }
   const id = prereleaseId(version)
   if (!id) {
-    if (tag !== 'latest' && tag !== 'next') {
-      return `版本 ${version} 是正式版本，tag 请选 latest 或 next，当前是 ${tag}。`
+    if (tag !== 'latest') {
+      return `版本 ${version} 是正式版本，tag 请选 latest，当前是 ${tag}。`
     }
     return null
   }
-  if (tag === 'latest' || tag === 'next') {
-    return `版本 ${version} 是预发布版本，不能发布到 ${tag} 标签。`
+  if (tag === 'latest') {
+    return `版本 ${version} 是预发布版本，不能发布到 latest 标签。`
   }
   if (CHANNELS.has(id) && tag !== id) {
     return `版本 ${version} 的预发布通道是 ${id}，与 tag「${tag}」不一致。请把 tag 改成 ${id}。`
@@ -164,20 +164,6 @@ export function validatePublishRequest({ packument, version, tag }) {
   }
 
   if (packument?.versions && Object.hasOwn(packument.versions, requested)) {
-    // npm 不允许重复发布同一版本，从 next 提升到 latest 只能移动 dist-tag。
-    const promotable =
-      tag === 'latest' &&
-      !prereleaseId(requested) &&
-      packument['dist-tags']?.next === requested &&
-      (!latestTagVersion || compareSemver(requested, latestTagVersion) > 0)
-    if (promotable) {
-      return {
-        ...base,
-        ok: false,
-        publish: false,
-        message: `版本 ${requested} 已经发布到 next，本工作流不能把它提升到 latest。请由有 npm 发布权限的维护者执行：npm dist-tag add ${packument.name}@${requested} latest`
-      }
-    }
     return {
       ...base,
       ok: false,

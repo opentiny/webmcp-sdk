@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'npm dist-tag。预发布版本选 alpha/beta/rc，正式版本选 latest；暂不改变 latest 时选 next，之后由维护者执行 npm dist-tag add 提升到 latest'
+        description: 'npm dist-tag。预发布版本选 alpha/beta/rc，正式版本选 latest'
         required: true
         default: 'alpha'
         type: choice
@@ -17,7 +17,6 @@ on:
           - alpha
           - beta
           - rc
-          - next
           - latest
       # 表单只能回显 YAML 里的 default，这里与 packages/webmcp-cli/package.json 的 version 保持一致。
       # 改成新的 alpha/beta 后再运行；版本号只改本次构建，不提交仓库。清空则只查询 npm 最近一次发布。
