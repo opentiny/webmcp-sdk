@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'npm dist-tag。预发布版本选 alpha/beta/rc，正式版本选 latest；暂不改变 latest 时选 next'
+        description: 'npm dist-tag。预发布版本选 alpha/beta/rc，正式版本选 latest；暂不改变 latest 时选 next，之后由维护者执行 npm dist-tag add 提升到 latest'
         required: true
         default: 'alpha'
         type: choice

@@ -164,6 +164,20 @@ export function validatePublishRequest({ packument, version, tag }) {
   }
 
   if (packument?.versions && Object.hasOwn(packument.versions, requested)) {
+    // npm 不允许重复发布同一版本，从 next 提升到 latest 只能移动 dist-tag。
+    const promotable =
+      tag === 'latest' &&
+      !prereleaseId(requested) &&
+      packument['dist-tags']?.next === requested &&
+      (!latestTagVersion || compareSemver(requested, latestTagVersion) > 0)
+    if (promotable) {
+      return {
+        ...base,
+        ok: false,
+        publish: false,
+        message: `版本 ${requested} 已经发布到 next，本工作流不能把它提升到 latest。请由有 npm 发布权限的维护者执行：npm dist-tag add ${packument.name}@${requested} latest`
+      }
+    }
     return {
       ...base,
       ok: false,

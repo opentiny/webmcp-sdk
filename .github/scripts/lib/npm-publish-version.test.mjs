@@ -93,6 +93,25 @@ test('正式版本可以先挂 next，latest 不变；预发布版本不能挂 n
   assert.equal(validatePublishRequest({ packument: onNext, version: '1.0.1', tag: 'latest' }).publish, true)
 })
 
+test('已挂 next 的正式版本改选 latest 时，提示用 npm dist-tag add 提升', () => {
+  const onNext = {
+    ...packument,
+    name: '@scope/pkg',
+    versions: { ...packument.versions, '1.2.0': {} },
+    'dist-tags': { ...packument['dist-tags'], next: '1.2.0' }
+  }
+  const promote = validatePublishRequest({ packument: onNext, version: '1.2.0', tag: 'latest' })
+  assert.equal(promote.ok, false)
+  assert.equal(promote.publish, false)
+  assert.match(promote.message, /npm dist-tag add @scope\/pkg@1\.2\.0 latest/)
+  assert.doesNotMatch(promote.message, /请改成一个新版本/)
+
+  const movedOn = { ...onNext, 'dist-tags': { ...onNext['dist-tags'], latest: '1.3.0' } }
+  const downgrade = validatePublishRequest({ packument: movedOn, version: '1.2.0', tag: 'latest' })
+  assert.equal(downgrade.ok, false)
+  assert.doesNotMatch(downgrade.message, /npm dist-tag add/)
+})
+
 test('webmcp-cli 的发布表单提供 next，next-sdk 的不提供', () => {
   const options = (workflow) => {
     const text = fs.readFileSync(path.join(repoRoot, workflow), 'utf8').replaceAll('\r\n', '\n')
