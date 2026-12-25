@@ -301,6 +301,41 @@ describe('install 与 doctor 检查旧版残留', () => {
     expect(await runDoctor()).toContain(tokenFile)
   })
 
+  it('复现：旧 daemon.pid 无法读取时 install 与 doctor 报错退出；应照常完成，并继续提示 Token 文件', async () => {
+    // 目录让 readFileSync 稳定失败，root 用户下同样有效
+    fs.mkdirSync(path.join(home, 'daemon.pid'), { recursive: true })
+    const tokenFile = path.join(home, 'bridge-token')
+    fs.writeFileSync(tokenFile, 'sentinel-secret')
+
+    const output = formatInstallReport(await install())
+    expect(output).toContain('已安装')
+    expect(output).toContain(path.join(home, 'daemon.pid'))
+    expect(output).toContain(tokenFile)
+    expect(await runDoctor()).toContain(tokenFile)
+  })
+
+  it('复现：旧 daemon.pid 无法读取时 --refresh-env 报错退出；应照常保存环境快照', async () => {
+    fs.mkdirSync(path.join(home, 'daemon.pid'), { recursive: true })
+    await install({ refreshEnvOnly: true, extensionIds: [], userDataDir: undefined })
+    expect(fs.existsSync(path.join(home, 'host', 'env.json'))).toBe(true)
+  })
+
+  it('复现：旧守护进程在安装期间退出时，install 仍建议 kill 该 PID；应按安装完成后的状态提示', async () => {
+    const pid = startProcess([process.execPath, '-e', 'setTimeout(() => {}, 30000)', 'bin.js', '--mode', 'wxt', 'daemon'])
+    writeLegacyPid(pid)
+    const child = children[children.length - 1]
+
+    const report = await install({
+      installPackage: async (spec, prefix) => {
+        await fakeInstallPackage(spec, prefix)
+        const exited = new Promise((resolve) => child.once('exit', resolve))
+        child.kill('SIGKILL')
+        await exited
+      }
+    })
+    expect(formatInstallReport(report)).not.toContain(`kill ${pid}`)
+  })
+
   it('没有旧版残留时 install 不输出清理提示', async () => {
     expect(formatInstallReport(await install())).not.toContain('旧版')
   })

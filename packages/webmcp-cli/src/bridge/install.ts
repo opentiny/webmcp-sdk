@@ -9,7 +9,7 @@ import path from 'node:path'
 import { execa } from 'execa'
 import packageJson from '../../package.json'
 import { BRIDGE_ERROR_CODE, NATIVE_HOST_NAME } from './protocol.js'
-import { envSnapshotPath, hostInstallRoot, installStatePath, robotWxtHome } from './paths.js'
+import { envSnapshotPath, hostInstallRoot, installStatePath } from './paths.js'
 import { captureEnvSnapshot, loadEnvSnapshot, saveEnvSnapshot } from './host-env.js'
 import { describeLegacyResidue } from './legacy-bridge.js'
 import { BridgeError, HostConnection, describeCandidate, discoverHosts } from './host-client.js'
@@ -296,7 +296,7 @@ export async function runInstall(options: InstallOptions): Promise<InstallReport
     manifests: [],
     restarts: [],
     envSnapshot: snapshotFile,
-    legacyResidue: describeLegacyResidue()
+    legacyResidue: []
   }
   if (options.refreshEnvOnly) {
     if (options.extensionIds.length > 0 || options.userDataDir || options.packageSpec || options.force) {
@@ -362,6 +362,7 @@ export async function runInstall(options: InstallOptions): Promise<InstallReport
     version: report.keptNewerVersion ?? version,
     wrapperChanged: report.wrapperChanged
   })
+  report.legacyResidue = describeLegacyResidue()
   return report
 }
 

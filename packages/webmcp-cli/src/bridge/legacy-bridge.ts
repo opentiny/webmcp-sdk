@@ -34,7 +34,13 @@ function processCommand(pid: number): string {
 export function describeLegacyResidue(): string[] {
   const lines: string[] = []
   const pidFile = path.join(robotWxtHome(), 'daemon.pid')
-  const pid = parseInt(fs.existsSync(pidFile) ? fs.readFileSync(pidFile, 'utf8').trim() : '', 10)
+  let pid = NaN
+  try {
+    pid = parseInt(fs.readFileSync(pidFile, 'utf8').trim(), 10)
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException
+    if (code !== 'ENOENT') lines.push(`旧版守护进程的 PID 文件无法读取（${code}）：${pidFile}`)
+  }
   if (isProcessAlive(pid)) {
     // PID 文件可能在重启后残留，PID 已被其他进程复用：按命令行确认是旧守护进程才建议结束
     if (/--mode wxt (daemon|server)\b/.test(processCommand(pid))) {
