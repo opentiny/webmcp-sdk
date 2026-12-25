@@ -73,7 +73,7 @@ export function escapePowerShellString(str: string): string {
   return str.replace(/`/g, '``').replace(/"/g, '`"').replace(/\$/g, '`$')
 }
 
-function pickDirectoryWindows(title: string, defaultPath?: string): Promise<string | null> {
+export function buildWindowsPickerScript(title: string, defaultPath?: string): string {
   // 使用 IFileOpenDialog COM 接口（Windows Vista+ 原生文件夹选择器）。
   // 不能用 FolderBrowserDialog：Node.js 以 CREATE_NO_WINDOW 启动子进程时，
   // WinForms ShowDialog() 拿不到桌面上下文，对话框永久阻塞直到超时。
@@ -81,8 +81,12 @@ function pickDirectoryWindows(title: string, defaultPath?: string): Promise<stri
   const safeTitle = escapePowerShellString(title)
   const safeDefaultPath = escapePowerShellString(defaultPath ?? '')
 
-  // 用内联 C# 通过 COM interop 调用 IFileOpenDialog，避免 WinForms 消息循环依赖
-  const psScript = `
+  // 用内联 C# 通过 COM interop 调用 IFileOpenDialog，避免 WinForms 消息循环依赖。
+  // 默认按系统代码页输出，中文路径会变成乱码，固定为 UTF-8；
+  // 默认遇到异常会继续执行并以 0 退出，与「取消」无法区分，改为 Stop。
+  return `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $code = @'
 using System;
 using System.Runtime.InteropServices;
@@ -150,7 +154,8 @@ public static class FolderPicker {
             }
         }
         int hr = dialog.Show(IntPtr.Zero);
-        if (hr != 0) return null; // 用户取消 (HRESULT_FROM_WIN32(ERROR_CANCELLED) = 0x800704C7)
+        if (hr == unchecked((int)0x800704C7)) return null; // 用户取消：HRESULT_FROM_WIN32(ERROR_CANCELLED)
+        Marshal.ThrowExceptionForHR(hr);
         IntPtr ppsi;
         dialog.GetResult(out ppsi);
         var shellItem = (IShellItem)Marshal.GetTypedObjectForIUnknown(ppsi, typeof(IShellItem));
@@ -165,7 +170,14 @@ Add-Type -TypeDefinition $code
 $result = [FolderPicker]::Pick("${safeTitle}", "${safeDefaultPath}")
 if ($result) { Write-Output $result }
 `
+}
 
+function pickDirectoryWindows(title: string, defaultPath?: string): Promise<string | null> {
+  return runWindowsPickerScript(buildWindowsPickerScript(title, defaultPath))
+}
+
+/** 执行选择脚本：输出为空表示用户取消，非零退出码表示失败 */
+export function runWindowsPickerScript(psScript: string): Promise<string | null> {
   return new Promise((resolve, reject) => {
     // 隐藏 PowerShell 控制台窗口：
     // 1. -WindowStyle Hidden 指示 PowerShell 不展示宿主控制台
@@ -177,11 +189,12 @@ if ($result) { Write-Output $result }
     })
     let stdout = ''
     let stderr = ''
-    child.stdout?.on('data', (d: Buffer) => {
-      stdout += d.toString()
+    // setEncoding 会拼接跨块的多字节字符
+    child.stdout?.setEncoding('utf8').on('data', (text: string) => {
+      stdout += text
     })
-    child.stderr?.on('data', (d: Buffer) => {
-      stderr += d.toString()
+    child.stderr?.setEncoding('utf8').on('data', (text: string) => {
+      stderr += text
     })
     child.on('close', (code: number | null) => {
       if (code === 0) {

@@ -5,6 +5,7 @@ import path from 'node:path'
 import { constants } from 'node:os'
 import type { IPty } from 'node-pty'
 import { resolveShell } from './bash-executor.js'
+import { windowsSystemExe } from './process-util.js'
 
 export interface HostPtyExit {
   exitCode: number | null
@@ -169,7 +170,10 @@ export function killPtySession(term: Pick<IPty, 'pid' | 'kill'>): boolean {
   if (pid && pid > 0) {
     if (process.platform === 'win32') {
       try {
-        const result = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 3000 })
+        const result = spawnSync(windowsSystemExe('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          timeout: 3000
+        })
         // 128：进程不存在；其它非零且进程仍在则视为失败
         if (result.error || (result.status !== 0 && result.status !== 128 && isPidAlive(pid))) {
           shellKillFailed = true
@@ -193,8 +197,11 @@ export function killPtySession(term: Pick<IPty, 'pid' | 'kill'>): boolean {
       }
     }
   }
+  // Windows 上不能提前到 taskkill 之前：断开时 host 关闭终端后立即退出，提前调用会让 host 进程残留
   try {
-    term.kill('SIGHUP')
+    // Windows 版 node-pty 不接受信号参数，终端未就绪时会延后抛错，下面的 catch 捕获不到，host 会随之退出
+    if (process.platform === 'win32') term.kill()
+    else term.kill('SIGHUP')
   } catch {
     // node-pty 侧可能已退出
   }

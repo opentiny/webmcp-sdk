@@ -86,7 +86,7 @@ flowchart TB
 
 ### 1. 本机组件由浏览器启动
 
-- **安装**：用户在终端执行一次 `webmcp-cli --mode wxt install --extension-id <ID>`。命令把本机组件装到 `~/.robot-wxt/host/<版本>/`，写一个以绝对路径 node 启动它的包装脚本，并把 Native Messaging 清单（`com.opentiny.robot_wxt`）写入各浏览器的 `NativeMessagingHosts` 目录，`allowed_origins` 只列出登记的扩展 ID。
+- **安装**：用户在终端执行一次 `webmcp-cli --mode wxt install --extension-id <ID>`。命令把本机组件装到 `~/.robot-wxt/host/<版本>/`，写一个以绝对路径 node 启动它的包装脚本，并把 Native Messaging 清单（`com.opentiny.robot_wxt`）写入各浏览器的 `NativeMessagingHosts` 目录（Windows 上写一份清单，并登记到 Chrome、Chromium、Edge 的当前用户注册表键），`allowed_origins` 只列出登记的扩展 ID。
 - **启动与保活**：扩展启用桥接后调用 `connectNative`，浏览器按清单启动本机组件并核对扩展 ID。端口存在期间 Service Worker 不被回收，不需要心跳；扩展停用桥接或浏览器退出时，本机组件收到 stdin 结束，结束终端会话、删除 socket 与元数据后退出。
 - **Sidepanel 存活感知与未就绪拦截**：
   Sidepanel 挂载时通过 `browser.runtime.connect({ name: 'ws-bridge-sidepanel' })` 建立专有长连接通道。Background 监听 `port.onDisconnect`，在侧边栏关闭时立即让未决请求失败（`-32050`）。
@@ -95,7 +95,7 @@ flowchart TB
 ### 2. 角色由通道决定
 
 - **扩展一侧**：只有浏览器核对过 ID 的扩展能连上 stdio。本机组件只执行这一侧发来的 `system/bash`、`system/pick_directory`、`terminal/*`。
-- **客户端一侧**：CLI 与 MCP server 连接 `~/.robot-wxt/run/<pid>.sock`（目录 0700、socket 0600，连接前客户端检查属主与权限）。客户端只能发页面请求；发送 `system/`、`terminal/`、`fs/` 开头的方法会收到 `-32600`，不执行、不转发。
+- **客户端一侧**：CLI 与 MCP server 连接 `~/.robot-wxt/run/<pid>.sock`（目录 0700、socket 0600，连接前客户端检查属主与权限；Windows 上为随机名的命名管道，权限为系统默认）。客户端只能发页面请求；发送 `system/`、`terminal/`、`fs/` 开头的方法会收到 `-32600`，不执行、不转发。
 - **路由**：本机组件把客户端请求的 `id` 改写为 `<随机前缀>:<客户端编号>:<序号>`，响应与 `notification/sub_agent_progress` 只送回发起的客户端并还原原 `id`。同一连接内请求 `id` 不得复用。扩展 10 分钟内没有回复时本机组件回 `-32000` 并丢弃迟到的响应；本机组件重启后前缀改变，旧请求迟到的响应同样被丢弃。
 - **信任边界**：同一操作系统用户的其他进程可以连接 socket，与读取本地凭据文件的边界相同。扩展面板列出已连接的客户端，并可逐个断开。
 - **协议版本**：握手双方携带 `protocolVersion`（当前 `2.0.0`），主版本不同时本机组件回 `hello_error` 并退出，扩展提示重新安装。

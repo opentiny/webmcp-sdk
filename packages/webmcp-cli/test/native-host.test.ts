@@ -80,6 +80,10 @@ describe('native-host 与扩展握手', () => {
 
     const metadata = JSON.parse(fs.readFileSync(path.join(runDir, `${id}.json`), 'utf8'))
     expect(metadata.extension).toMatchObject({ instanceId: 'inst-a', extensionVersion: '1.4.0' })
+    if (process.platform === 'win32') {
+      expect(metadata.socketPath).toMatch(/^\\\\\.\\pipe\\robot-wxt-[0-9a-f]{32}$/)
+      return
+    }
     expect(fs.statSync(runDir).mode & 0o777).toBe(0o700)
     expect(fs.statSync(metadata.socketPath).mode & 0o777).toBe(0o600)
   })

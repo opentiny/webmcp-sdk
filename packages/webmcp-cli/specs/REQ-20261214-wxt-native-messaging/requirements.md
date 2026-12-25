@@ -2,7 +2,7 @@
 
 ## 元信息
 
-- 状态：已实现（Windows 待实现，见 `tasks.md`）
+- 状态：已实现（Windows 尚未在有界面的真机上验证，见 `tasks.md`）
 - 主责包：`packages/webmcp-cli`
 - 取代：`REQ-20260921-wxt-bridge-merge` 中的 WebSocket 传输、Token 鉴权、守护进程与 `token` / `stop` 命令；该 Spec 的 JSON-RPC 方法与参数继续有效。`REQ-20261110-host-terminal`、`REQ-20261204-multi-session-terminal` 的终端语义不变，只是承载通道从 WebSocket 换成 stdio；其中「新扩展连接替换旧连接」不再适用（每个扩展连接对应一个 host 进程），背压改按 stdout 的 `writableLength` 计算。
 
@@ -22,7 +22,7 @@ WXT 模式原先由 CLI 在 `127.0.0.1:18999` 拉起守护进程，扩展与 CLI
 
 - `native-host`：浏览器启动的 host 进程。stdio 一侧对扩展，本机 socket 一侧对客户端；转发页面请求、执行扩展的反向调用、检查发往扩展的帧大小。
 - 客户端：发现、校验与选择 host，断线即报错；CLI 命令与 MCP server 改用它。
-- `install`：安装 host、写包装脚本与清单、保存终端环境。`doctor`：输出安装与运行状态。
+- `install`：安装 host、写包装脚本与清单（Windows 另写注册表）、保存终端环境。`doctor`：输出安装与运行状态。
 - 删除守护进程、Token、18999 端口与 `token`、`stop`、`daemon` 命令。
 
 ### Out of Scope
@@ -31,7 +31,8 @@ WXT 模式原先由 CLI 在 `127.0.0.1:18999` 拉起守护进程，扩展与 CLI
 - 分片传输：host → 扩展只做大小检查（§5），不切分大消息。
 - 对每个新客户端弹确认：信任边界与原 Token 文件相同，都是同一操作系统用户。
 - WebSocket 回退。
-- Windows 的注册表清单、`.bat` 包装脚本与命名管道访问控制（host 与客户端已按命名管道路径实现，未验证；`install` 在 Windows 上报不支持）。
+- Windows 命名管道的额外身份验证：沿用随机管道名与系统默认权限，其他普通用户不能写入。
+- Windows 的 `.exe` 启动器：浏览器默认同样经 `cmd.exe` 启动 `.exe`，不能绕过对 `cmd.exe` 的限制。
 
 ## 契约
 
@@ -124,10 +125,10 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
 
 ### 8. host 生命周期
 
-- 收到扩展 `hello` 后才在运行目录写 `<pid>.sock` 与 `<pid>.json`，然后回 `hello_ok`。运行目录为 `~/.robot-wxt/run/`（0700），socket 为 0600；Windows 为随机名命名管道，元数据写在 `%LOCALAPPDATA%\robot-wxt\run\`。写入前删除 PID 已不存在的元数据与 socket。发布过程中退出（例如 `hello` 与无效帧在同一块到达）时删除已创建的 socket，不写元数据。
-- stdin EOF、`SIGTERM`、`SIGINT`、`SIGHUP` 时结束全部终端会话与运行中的 bash，删除自己的 socket 与元数据后退出。bash 按命令所在的进程组结束（`tty: true` 的命令也一样，包括忽略 `SIGHUP` 的命令）；命令自行 `setsid` 或另建进程组的后代不在范围内。
+- 收到扩展 `hello` 后才在运行目录写 `<pid>.sock` 与 `<pid>.json`，然后回 `hello_ok`。运行目录为 `~/.robot-wxt/run/`（0700），socket 为 0600；Windows 为随机名命名管道，元数据写在 `%LOCALAPPDATA%\robot-wxt\run\`（设置了 `ROBOT_WXT_HOME` 时为其下的 `run\`）。写入前删除 PID 已不存在的元数据与 socket。发布过程中退出（例如 `hello` 与无效帧在同一块到达）时删除已创建的 socket，不写元数据。
+- stdin EOF、`SIGTERM`、`SIGINT`、`SIGHUP` 时结束全部终端会话与运行中的 bash，删除自己的 socket 与元数据后退出。bash 按命令所在的进程组结束（`tty: true` 的命令也一样，包括忽略 `SIGHUP` 的命令）；命令自行 `setsid` 或另建进程组的后代不在范围内。Windows 上用 `taskkill /T /F` 结束进程树；host 自身卡死时浏览器只能结束外层的 `cmd.exe`，host 进程会残留。
 - 来自扩展的畸形帧使 host 退出；来自客户端的只断开该客户端。
-- 启动时把 `~/.robot-wxt/host/env.json` 中的变量写入自身环境，`system/bash` 与宿主终端以此为基础。宿主终端在 macOS、Linux 上以登录式交互 shell（`-il`）启动。
+- 启动时把 `~/.robot-wxt/host/env.json` 中的变量写入自身环境，`system/bash` 与宿主终端以此为基础。宿主终端在 macOS、Linux 上以登录式交互 shell（`-il`）启动。Windows 上的 shell 见 §14。
 - 日志只写 stderr；stdout 只承载帧。
 
 ### 9. 客户端
@@ -135,7 +136,7 @@ host 对带 `id` 的控制消息以 JSON-RPC 响应答复（`{ jsonrpc: '2.0', i
 - **连接前校验**（macOS、Linux）：运行目录属主是当前用户、是目录、权限不宽于 0700；socket 在运行目录内、属主是当前用户、是 socket、权限不宽于 0600。否则拒绝连接。
 - **发现与选择**：只认 PID 存活、socket 可连通且已写元数据的 host，按 `instanceId` 去重（保留最新启动的）。目标来自 `--browser <值>` 或环境变量 `WEBMCP_BROWSER`，按 `instanceId`（完整值，或至少 4 个字符的前缀）或浏览器品牌名（不区分大小写的子串；品牌取去掉 GREASE 品牌与 `Chromium` 后的第一个，只剩 `Chromium` 时用 `Chromium`）匹配。前缀至少 4 个字符，避免 `ed` 这类短串同时命中 `instanceId` 前缀与品牌名：
   - 没有任何 host：`-32063`。存在旧版的 `~/.robot-wxt/bridge-token` 且没有 `~/.robot-wxt/host/install.json`（只用过 0.1.x）时，错误信息改为提示安装本机组件；扩展面板没有「复制安装命令」时，提示升级扩展或改用 `@opentiny/webmcp-cli@0.1`。
-  - 没有可连通的 host，且至少一个 socket 的连接返回 `EPERM` 或 `EACCES`（Agent 沙箱拦截 Unix socket 时的常见表现）：`-32066`，错误信息写明运行目录与放行方式：macOS 上为 Claude Code 的 `sandbox.network.allowUnixSockets`；Linux / WSL2 上该设置不生效，提示经用户批准在沙箱外执行；Codex 为 `workspace-write` 模式下的 `sandbox_workspace_write.network_access`。
+  - 没有可连通的 host，且至少一个 socket 的连接返回 `EPERM` 或 `EACCES`（Agent 沙箱拦截 Unix socket 时的常见表现）：`-32066`，错误信息写明运行目录与放行方式：macOS 上为 Claude Code 的 `sandbox.network.allowUnixSockets`；Linux / WSL2 上该设置不生效，提示经用户批准在沙箱外执行；Codex 为 `workspace-write` 模式下的 `sandbox_workspace_write.network_access`。Windows 上提示命令需与浏览器使用同一个用户，在沙箱中运行时经用户批准在沙箱外执行。
   - 指定了目标：唯一匹配则使用；没有匹配报 `-32065`，多个匹配报 `-32064`，不改选。
   - 未指定、只有一个 host：使用它；有多个：报 `-32064`，错误信息列出各候选的品牌与 `instanceId`。
 - **断线**：连接断开时所有等待中的请求以 `-32061` 结束，客户端不自动重试。
@@ -159,12 +160,18 @@ webmcp-cli --mode wxt install --refresh-env
 - 已安装版本高于当前版本时不改包装脚本，只合并清单；`--force` 才降级。版本按 SemVer 2.0.0 的优先级比较（预发布标识逐段比较，数字段按数值）。npm 安装完成后、写包装脚本前重读 `install.json` 再比较一次。`install.json` 存在但无法解析时报错，加 `--force` 才覆盖。
 - 包装脚本内容变化时，向运行中的每个 host 发 `host/restart`；未变化时，只向版本与包装脚本所指版本不同的 host 发送（上次安装中断后重跑时补发）。返回 `-32062` 的 host 在下次重连时使用新版本。发现 host 出错不影响安装结果，在输出中记为一次通知失败。
 - 保存当前终端的 `PATH`、`LANG`、`LC_*` 到 `~/.robot-wxt/host/env.json`，`PATH` 去掉含 `/_npx/` 或 `node_modules/.bin` 的项。参数与已有清单校验通过后才写入。`--refresh-env` 只做这一步，输出也只报告环境快照；与 `--extension-id`、`--user-data-dir`、`--package`、`--force` 同时使用时报错。
+- Windows 上的差异：
+  - 包装脚本为 `native-host.cmd`（UTF-8 无 BOM、CRLF），先执行 `chcp 65001` 再出现含路径的内容；启动 node 与退出写在同一行，host 运行期间脚本被替换时不会执行新文件的内容。
+  - 清单只有一份，位于 `~/.robot-wxt/host/com.opentiny.robot_wxt.json`。Chrome、Chromium、Edge 的 `HKCU\Software\…\NativeMessagingHosts\com.opentiny.robot_wxt` 默认值都写为该路径，不论浏览器是否已安装。键原先指向其他清单时，合并其中的 `allowed_origins`；该清单损坏时同样报错。
+  - 注册表无法读取时在安装前报错，不写任何文件。
+  - 不支持 `--user-data-dir`（浏览器只查注册表），`install` 与 `doctor` 带该选项时报错。
+  - 变量名不区分大小写，`Path` 保存为 `PATH`。
 - 环境变量 `ROBOT_WXT_HOME` 可替换 `~/.robot-wxt`，`install` 把它写进包装脚本，供隔离验证。
 - 安装完成后检测旧版残留并输出 §11 的提示，检测失败不影响安装结果；`--refresh-env` 不检测。
 
 ### 11. `doctor`
 
-输出：安装的版本与包装脚本指向的 node、入口是否存在；各清单的位置、`path` 与 `allowed_origins`；环境快照的保存时间；运行中的 host 及扩展信息；当前会话及其取值来源（§13）；旧守护进程（`~/.robot-wxt/daemon.pid`）是否仍在运行：按进程命令行确认是旧守护进程才提示可以结束；该 PID 已被其他进程复用时说明 PID 文件已过期；PID 文件存在但无法读取时说明原因，继续其余检查；旧版 Token 文件（`~/.robot-wxt/bridge-token`）仍存在时提示可以删除，并提示重新复制从旧版扩展得到的 MCP 配置，不输出文件内容。不结束任何进程，不删除文件。
+输出：安装的版本与包装脚本指向的 node、入口是否存在；各清单的位置、`path` 与 `allowed_origins`（Windows 上按注册表键查找，区分未登记、登记的清单不存在与注册表无法读取）；环境快照的保存时间；运行中的 host 及扩展信息；当前会话及其取值来源（§13）；旧守护进程（`~/.robot-wxt/daemon.pid`）是否仍在运行：按进程命令行确认是旧守护进程才提示可以结束；该 PID 已被其他进程复用时说明 PID 文件已过期；读不到该进程的命令行时说明不能确认；PID 文件存在但无法读取时说明原因，继续其余检查；旧版 Token 文件（`~/.robot-wxt/bridge-token`）仍存在时提示可以删除，并提示重新复制从旧版扩展得到的 MCP 配置，不输出文件内容。不结束任何进程，不删除文件。
 
 ### 12. 删除
 
@@ -179,6 +186,14 @@ webmcp-cli --mode wxt install --refresh-env
 - **host**：记录扩展 `hello` 的 `capabilities.session`，写入发给客户端的 `hello_ok.capabilities.session`；转给扩展的每个页面请求写入 `client: { id, name, session? }`，`id` 为 host 分配的客户端编号，`name`、`session` 取自客户端 `hello`，覆盖请求中的同名字段。
 - **能力缺失**：客户端带了会话而 `hello_ok.capabilities.session` 不为 `true` 时，显式会话报 `-32067`、断开且不发请求；自动取得的会话在 stderr 提示一次，照常发送请求（扩展按共享会话处理）。
 - 嵌套启动时子进程会继承外层客户端的会话变量，按上述顺序取值可能取到外层的标识；会话隔离只防误操作，接受这一偏差，由 `doctor` 显示取值来源。
+
+### 14. Windows 上的反向调用
+
+- **`system/bash`** 只用 bash 执行，依次查找：`PATH` 中 `git.exe` 所在的 Git for Windows、常见安装目录、`PATH` 中其他 `bash.exe`；系统目录与 `WindowsApps` 下的 `bash.exe` 是 WSL 的启动器，不使用。找不到时不执行，回 `-32002` 并提示安装 Git for Windows。不改用 PowerShell：命令与扩展的风险判断都按 bash 语法，`echo (Remove-Item …)` 这类文本在 bash 中是语法错误，在 PowerShell 中会执行删除。
+- **宿主终端**按同样的顺序查找 bash，找不到时使用 PowerShell。关闭终端时先用 `taskkill` 结束进程树，再不带信号参数关闭 node-pty。
+- **`system/pick_directory`** 的脚本以 UTF-8 输出路径；只有 `0x800704C7`（`ERROR_CANCELLED`）按取消处理，其他失败回 `-32002`。
+
+`system/bash` 超时后，结束进程失败时也在约 3 秒内（另加 `taskkill` 自身最多两次、每次 3 秒的等待）返回 `-32001`，错误信息说明命令可能仍在运行。该规则适用于所有平台。Windows 上 Git Bash 启动的部分进程（如用 `&` 放到后台的命令）不在 Windows 进程树中，`taskkill /T` 结束不到，超时时同样返回这一说明。
 
 ## 验收标准（AC）
 
@@ -207,10 +222,18 @@ webmcp-cli --mode wxt install --refresh-env
 23. 当扩展的反向调用 `id` 为数组、对象或布尔值时，host 应该回 `id` 为 `null`、错误码 `-32602` 的响应，不执行命令；`id` 为 `null` 时照常执行。
 24. 当执行已删除的命令或带已删除的选项时，提示应该包含升级扩展与改用 `@opentiny/webmcp-cli@0.1` 两种处理；只用过旧版 CLI 时 `-32063` 应该包含同样的处理，没有旧版 Token 文件或已安装本机组件时不包含。
 25. 当旧守护进程仍在运行或旧版 Token 文件存在时，`install` 与 `doctor` 应该给出清理提示，不结束进程、不删除文件、不输出 Token；`install` 按安装完成后的状态提示。旧 PID 文件无法读取时，`install`、`--refresh-env` 与 `doctor` 应该照常完成，`install` 与 `doctor` 说明原因。
+26. 当在 Windows 上执行 `install` 时，三个浏览器的注册表键应该指向同一份清单，清单合并已登记的 `allowed_origins`；路径含中文、空格与 `& % ! ^` 时包装脚本应该能启动 host；host 运行期间替换包装脚本，旧 `cmd.exe` 不应该执行新文件的内容。
+27. 当 Windows 注册表无法读取，或带 `--user-data-dir` 时，`install` 应该报错且不写任何文件。
+28. 当在 Windows 上执行 `doctor` 时，应该按注册表报告各浏览器的清单，不查找 `.config` 目录。
+29. 当 Windows 的环境变量名为 `Path` 时，环境快照应该保存 `PATH`，写回后只有一个该变量。
+30. 当终端尚未就绪就被关闭时，Windows 上的 host 应该继续运行。
+31. 当 `PATH` 只有 `System32` 与 `Git\cmd` 时，`system/bash` 应该使用 Git for Windows 的 bash；没有 bash 时不执行命令，错误信息提示安装 Git for Windows。
+32. 当 Windows 文件夹选择器返回中文路径时应该原样返回；对话框失败时应该报错，不当作取消。
+33. 当命令超时而进程结束不了，或 Windows 上仍有脱离进程树的进程占用输出时，`system/bash` 应该在 §14 的时限内返回 `-32001`，并说明命令可能仍在运行。
 
 ## 完成定义
 
 - [x] `design.md`、`tasks.md` 已齐
-- [x] AC1–AC25 有对应单元测试（见 `tasks.md`）并通过
+- [x] AC1–AC33 有对应单元测试（见 `tasks.md`）并通过
 - [x] 旧 Spec 与 `README.md`、`docs/` 中的 Token、端口、守护进程描述已更新
 - [x] macOS 端到端验证通过（见 `tasks.md` T8）

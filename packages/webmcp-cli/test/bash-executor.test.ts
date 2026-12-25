@@ -1,9 +1,16 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { executeBash, resolveShell, BashTimeoutError, BashInvalidParamsError } from '../src/bridge/bash-executor.js'
+import {
+  executeBash,
+  findWindowsBash,
+  resolveShell,
+  BashTimeoutError,
+  BashInvalidParamsError
+} from '../src/bridge/bash-executor.js'
 import { isProcessAlive } from '../src/bridge/process-util.js'
+import { stubPlatform, stubWindowsLocations } from './helpers/platform.js'
 
 describe('BashExecutor', () => {
   it('应成功执行简单命令并捕获 stdout', async () => {
@@ -29,7 +36,7 @@ describe('BashExecutor', () => {
   })
 
   it('执行超时应被终止并抛出 BashTimeoutError 且子进程被彻底杀死', async () => {
-    const pidFile = path.join(os.tmpdir(), `test-bash-timeout-${Date.now()}.pid`)
+    const pidFile = path.join(os.tmpdir(), `test-bash-timeout-${Date.now()}.pid`).replace(/\\/g, '/')
     let thrownError: any = null
     try {
       await executeBash({
@@ -233,6 +240,20 @@ describe('BashExecutor', () => {
     fs.unlinkSync(pidFile)
   })
 
+  it.runIf(process.platform === 'win32')(
+    'Windows 上超时后按时返回；有脱离进程树的后台进程时说明命令可能仍在运行',
+    async () => {
+      const timeoutOf = (command: string) => executeBash({ command, timeoutMs: 1000 }).catch((err) => err)
+
+      expect((await timeoutOf('sleep 9')).message).toBe('命令执行超时 (1s)')
+
+      const started = Date.now()
+      expect((await timeoutOf('sleep 9 & wait')).message).toContain('可能仍在运行')
+      expect(Date.now() - started).toBeLessThan(8000)
+    },
+    20_000
+  )
+
   describe('伪终端模式结束整个命令会话', () => {
     // trap 让 shell 与后台 sleep 都忽略 SIGHUP：PTY 关闭不会结束它们。
     // sleep 有限寿命：修复失效时进程自行结束，测试不对从输出解析出的 PID 发信号
@@ -313,6 +334,67 @@ describe('BashExecutor', () => {
   it('跨平台 resolveShell: Windows 平台应返回可用 shell（bash.exe 或 powershell.exe）', () => {
     const winShell = resolveShell('win32')
     expect(winShell).toMatch(/(bash\.exe|powershell\.exe)$/i)
+  })
+
+  describe('Windows 上选择 bash', () => {
+    let restorePlatform: () => void = () => {}
+    let root: string
+
+    beforeEach(() => {
+      root = fs.mkdtempSync(path.join(os.tmpdir(), 'win-bash-'))
+    })
+
+    afterEach(() => {
+      restorePlatform()
+      vi.unstubAllEnvs()
+    })
+
+    /** 在临时目录里放置空的可执行文件，返回其完整路径 */
+    function place(...segments: string[]): string {
+      const file = path.join(root, ...segments)
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, '')
+      return file
+    }
+
+    it('复现：PATH 只有 System32 与 Git\\cmd 时选中 WSL 的 bash.exe，命令没有执行；应选 Git for Windows 的 bash', () => {
+      const wsl = place('Windows', 'System32', 'bash.exe')
+      const git = place('自定义 Git', 'cmd', 'git.exe')
+      const bash = place('自定义 Git', 'bin', 'bash.exe')
+      stubWindowsLocations(root, [path.dirname(wsl), path.dirname(git)])
+      expect(findWindowsBash()).toBe(bash)
+      expect(resolveShell('win32')).toBe(bash)
+    })
+
+    it('Git 不在 PATH 中时查找默认安装目录；只有 WSL 的 bash.exe 时终端用 PowerShell', () => {
+      const wsl = place('Windows', 'System32', 'bash.exe')
+      const alias = place('Microsoft', 'WindowsApps', 'bash.exe')
+      stubWindowsLocations(root, [path.dirname(wsl), path.dirname(alias)])
+      expect(findWindowsBash()).toBeNull()
+      expect(resolveShell('win32')).toBe('powershell.exe')
+
+      const bash = place('ProgramFiles', 'Git', 'bin', 'bash.exe')
+      expect(findWindowsBash()).toBe(bash)
+    })
+
+    it('没有 Git for Windows 时使用 PATH 中其他非 WSL 的 bash.exe', () => {
+      const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'win-msys-'))
+      const bash = place('msys64', 'usr', 'bin', 'bash.exe')
+      stubWindowsLocations(empty, [path.dirname(bash)])
+      expect(findWindowsBash()).toBe(bash)
+    })
+
+    it('复现：没有 bash 时改用 PowerShell，echo (Remove-Item ...) 会真的删除文件；应不执行并提示安装 Git for Windows', async () => {
+      const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'win-nobash-'))
+      fs.mkdirSync(path.join(workspace, 'src'))
+      stubWindowsLocations(workspace, [])
+      restorePlatform = stubPlatform('win32')
+
+      await expect(
+        executeBash({ command: 'echo (Remove-Item -Recurse -Force src)', workspacePath: workspace })
+      ).rejects.toThrow('Git for Windows')
+      expect(fs.existsSync(path.join(workspace, 'src'))).toBe(true)
+    })
   })
 
   it('当 timeoutMs 为 0、负数、NaN 或 Infinity 时应安全回退至默认超时而不立即触发', async () => {

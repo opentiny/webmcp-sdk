@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
 import { execa } from 'execa'
+import { isProcessAlive, windowsSystemExe } from './process-util.js'
 import { resolveWorkspaceDir, BashInvalidParamsError } from './workspace-manager.js'
 
 export { BashInvalidParamsError }
@@ -42,8 +43,9 @@ export class BashTimeoutError extends Error {
   readonly code = 'TIMEOUT' as const
   readonly timeoutMs: number
 
-  constructor(timeoutMs: number) {
-    super(`命令执行超时 (${timeoutMs / 1000}s)`)
+  /** @param mayStillRun 不能确认命令的进程已全部结束 */
+  constructor(timeoutMs: number, mayStillRun = false) {
+    super(`命令执行超时 (${timeoutMs / 1000}s)${mayStillRun ? '，未能结束全部进程，命令可能仍在运行' : ''}`)
     this.name = 'BashTimeoutError'
     this.timeoutMs = timeoutMs
   }
@@ -53,78 +55,61 @@ const DEFAULT_TIMEOUT_MS = 30_000
 const MAX_TIMEOUT_MS = 600_000 // 最大执行超时 10 分钟，避免超出 Node.js setTimeout 32 位有符号整数上限 (2147483647) 导致立即触发
 const DEFAULT_MAX_BUFFER = 512 * 1024 // 512KB
 
-let cachedShell: string | null = null
+/** WSL 的启动器也叫 bash.exe（系统目录与 WindowsApps 下），用它执行命令会进入 Linux 环境，未安装发行版时只返回提示 */
+function isWslLauncherDir(dir: string): boolean {
+  const normalized = path.resolve(dir).toLowerCase()
+  const systemRoot = path.resolve(process.env.SystemRoot || 'C:\\Windows').toLowerCase()
+  return normalized.startsWith(systemRoot + path.sep) || path.basename(normalized) === 'windowsapps'
+}
 
-function findWindowsBash(): string | null {
-  // 1. 检查 PATH 中是否存在 bash.exe
-  const pathDirs = (process.env.PATH || '').split(path.delimiter)
-  for (const dir of pathDirs) {
-    if (!dir) continue
-    const candidate = path.join(dir, 'bash.exe')
-    try {
-      if (fs.existsSync(candidate)) return candidate
-    } catch {
-      // 忽略
-    }
-  }
-
-  // 2. 检查常见 Git for Windows 与系统级 bash 安装路径
-  const localAppData = process.env.LOCALAPPDATA || ''
+/** 依次查找：PATH 中 git.exe 所在的 Git for Windows、常见安装目录、PATH 中其他非 WSL 的 bash.exe（MSYS2 等） */
+export function findWindowsBash(): string | null {
+  const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
   const programFiles = process.env.ProgramFiles || 'C:\\Program Files'
-  const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'
-  const programW6432 = process.env.ProgramW6432 || programFiles
+  // Git for Windows 默认只把 Git\cmd 加入 PATH，bash.exe 在同级的 bin 下；mingw64\bin 里也有 git.exe
+  const gitRoots = pathDirs
+    .filter((dir) => fs.existsSync(path.join(dir, 'git.exe')))
+    .flatMap((dir) => [path.dirname(dir), path.dirname(path.dirname(dir))])
+  gitRoots.push(
+    path.join(programFiles, 'Git'),
+    path.join(process.env.ProgramW6432 || programFiles, 'Git'),
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Git')
+  )
+  if (process.env.LOCALAPPDATA) gitRoots.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'Git'))
 
-  const commonGitBashPaths = [
-    path.join(programFiles, 'Git', 'bin', 'bash.exe'),
-    path.join(programFiles, 'Git', 'usr', 'bin', 'bash.exe'),
-    path.join(programW6432, 'Git', 'bin', 'bash.exe'),
-    path.join(programFilesX86, 'Git', 'bin', 'bash.exe'),
-    path.join(localAppData, 'Programs', 'Git', 'bin', 'bash.exe'),
-    path.join(localAppData, 'Programs', 'Git', 'usr', 'bin', 'bash.exe'),
-    path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'bash.exe')
+  const candidates = [
+    ...gitRoots.flatMap((root) => [path.join(root, 'bin', 'bash.exe'), path.join(root, 'usr', 'bin', 'bash.exe')]),
+    ...pathDirs.filter((dir) => !isWslLauncherDir(dir)).map((dir) => path.join(dir, 'bash.exe'))
   ]
-
-  for (const candidate of commonGitBashPaths) {
-    try {
-      if (fs.existsSync(candidate)) return candidate
-    } catch {
-      // 忽略
-    }
-  }
-  return null
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? null
 }
 
 /**
- * 跨平台解析可用的 Bash/Shell 路径：
+ * 交互终端使用的 shell：
  * - POSIX (macOS/Linux): 优先读取 process.env.SHELL，兜底 /bin/bash
- * - Windows: 优先探测系统中真实的 bash.exe（PATH、Git for Windows 常见安装目录、WSL），
- *   若存在则能 100% 完美执行原生 Bash 脚本；若未安装，降级回退至 powershell.exe（具备常用 Unix 别名）
+ * - Windows: 优先 bash.exe（见 findWindowsBash），没有时用 powershell.exe
  */
-export function resolveShell(forcePlatform?: string): string {
-  const currentPlatform = forcePlatform || process.platform
-  if (!forcePlatform && cachedShell) {
-    return cachedShell
-  }
+export function resolveShell(platform: string = process.platform): string {
+  if (platform !== 'win32') return process.env.SHELL || '/bin/bash'
+  return findWindowsBash() ?? 'powershell.exe'
+}
 
-  if (currentPlatform !== 'win32') {
-    const posixShell = process.env.SHELL || '/bin/bash'
-    if (!forcePlatform) cachedShell = posixShell
-    return posixShell
+/**
+ * system/bash 使用的 shell。Windows 上没有 bash 时报错，不改用 PowerShell：
+ * 命令与扩展的风险判断都按 bash 语法，同一段文本在 PowerShell 中含义不同（如 `echo (Remove-Item src)` 会执行删除）。
+ */
+function resolveCommandShell(): string {
+  if (process.platform !== 'win32') return resolveShell()
+  const bash = findWindowsBash()
+  if (!bash) {
+    throw new Error('未找到 Git Bash，命令未执行。请安装 Git for Windows（https://git-scm.com/downloads/win）后重试')
   }
-
-  const winBash = findWindowsBash()
-  if (winBash) {
-    if (!forcePlatform) cachedShell = winBash
-    return winBash
-  }
-
-  // 次选：PowerShell（自带 ls, cat, pwd, rm, cp 等常用 Unix 别名）
-  const fallback = 'powershell.exe'
-  if (!forcePlatform) cachedShell = fallback
-  return fallback
+  return bash
 }
 
 const FORCE_KILL_AFTER_DELAY_MS = 2000
+/** 强制结束后仍等不到进程退出时，再过这段时间就返回超时 */
+const ABANDON_AFTER_DELAY_MS = 1000
 
 // pty.fork() 让命令在新会话中运行，向 helper 的进程组发信号到不了命令。
 // helper 收到 SIGTERM / SIGHUP 时结束命令所在的进程组；fork 前先屏蔽这两个信号，处理函数运行时已登记子进程 PID。
@@ -334,15 +319,22 @@ function decodeLimited(state: LimitedOutput, removeAnsi = false): string {
   return (removeAnsi ? stripAnsi(decoded) : decoded).trim()
 }
 
-function signalProcessTree(pid: number | undefined, signal: NodeJS.Signals): void {
-  if (!pid || pid <= 0) return
+/** @returns false 表示不能确认整棵进程树已结束（只在 Windows 上判断） */
+function signalProcessTree(pid: number | undefined, signal: NodeJS.Signals): boolean {
+  if (!pid || pid <= 0) return true
   if (process.platform === 'win32') {
+    const result = spawnSync(windowsSystemExe('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], {
+      windowsHide: true,
+      timeout: 3000
+    })
+    // 子进程先于 taskkill 退出时也返回非零，以命令进程是否还在为准
+    if (!result.error && (result.status === 0 || !isProcessAlive(pid))) return true
     try {
-      spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 })
+      process.kill(pid, 'SIGKILL')
     } catch {
-      // 进程已退出
+      // 进程已退出或无权结束
     }
-    return
+    return false
   }
   try {
     process.kill(-pid, signal)
@@ -353,6 +345,7 @@ function signalProcessTree(pid: number | undefined, signal: NodeJS.Signals): voi
       // 进程已退出
     }
   }
+  return true
 }
 
 function ignoreStreamError(stream: Readable | null | undefined): void {
@@ -387,7 +380,7 @@ export async function executeBash(params: ExecBashParams): Promise<ExecBashResul
       : DEFAULT_TIMEOUT_MS
   const { env = {}, maxBuffer = DEFAULT_MAX_BUFFER } = params
 
-  const shell = resolveShell()
+  const shell = resolveCommandShell()
   const useTty = params.tty === true && process.platform !== 'win32'
   const detached = process.platform !== 'win32'
   const subprocess = useTty
@@ -427,14 +420,22 @@ export async function executeBash(params: ExecBashParams): Promise<ExecBashResul
   if (params.signal?.aborted) onAbort()
   else params.signal?.addEventListener('abort', onAbort, { once: true })
   let timedOut = false
+  let mayStillRun = false
   let forceTimer: ReturnType<typeof setTimeout> | undefined
+  let abandon!: () => void
+  const abandoned = new Promise<never>((_, reject) => {
+    abandon = () => reject(new BashTimeoutError(normalizedTimeoutMs, true))
+  })
   const timer = setTimeout(() => {
     timedOut = true
-    signalProcessTree(subprocess.pid, 'SIGTERM')
+    if (!signalProcessTree(subprocess.pid, 'SIGTERM')) mayStillRun = true
     forceTimer = setTimeout(() => {
-      signalProcessTree(subprocess.pid, 'SIGKILL')
+      if (!signalProcessTree(subprocess.pid, 'SIGKILL')) mayStillRun = true
+      // Git Bash 启动的部分进程脱离了 Windows 进程树，taskkill /T 结束不到；此时管道仍被占用，才会等到这里
+      if (process.platform === 'win32') mayStillRun = true
       subprocess.stdout?.destroy()
       subprocess.stderr?.destroy()
+      forceTimer = setTimeout(abandon, ABANDON_AFTER_DELAY_MS)
     }, FORCE_KILL_AFTER_DELAY_MS)
   }, normalizedTimeoutMs)
   const emit = (stream: BashOutputChunk['stream']) => (text: string) => {
@@ -445,9 +446,9 @@ export async function executeBash(params: ExecBashParams): Promise<ExecBashResul
   const stderrState = collectLimited(subprocess.stderr, maxBuffer, emit('stderr'))
   let result: ExecaRunResult
   try {
-    result = (await subprocess) as ExecaRunResult
+    result = (await Promise.race([subprocess, abandoned])) as ExecaRunResult
   } catch (err) {
-    if (timedOut) throw new BashTimeoutError(normalizedTimeoutMs)
+    if (timedOut && !(err instanceof BashTimeoutError)) throw new BashTimeoutError(normalizedTimeoutMs, mayStillRun)
     throw err
   } finally {
     clearTimeout(timer)
@@ -456,7 +457,7 @@ export async function executeBash(params: ExecBashParams): Promise<ExecBashResul
   }
 
   if (timedOut) {
-    throw new BashTimeoutError(normalizedTimeoutMs)
+    throw new BashTimeoutError(normalizedTimeoutMs, mayStillRun)
   }
   if (result.failed && result.exitCode == null && result.signal == null && !result.isTerminated) {
     throw new Error(result.shortMessage || result.message || '命令启动失败')

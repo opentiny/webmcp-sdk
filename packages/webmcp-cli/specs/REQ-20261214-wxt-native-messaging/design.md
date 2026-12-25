@@ -23,6 +23,7 @@ flowchart LR
 | `install.ts`              | `install`、`--refresh-env`、`doctor`                                                                                                                     |
 | `adapters/wxt-adapter.ts` | `WxtBrowserAdapter` 按需连接并固定实例；CLI 与 MCP 共用                                                                                                  |
 | `session.ts`              | `resolveSession`：按 §13 的顺序取会话标识与取值来源                                                                                                      |
+| `windows-registry.ts`     | 用 `reg.exe` 读写 `HKCU` 键的默认值；读取经 `reg export`，它固定输出 UTF-16，不受代码页影响                                                              |
 | `legacy-bridge.ts`       | 检测 0.1.x 留下的守护进程与 Token 文件，生成升级与清理提示                                                              |
 
 ## 关键决策
@@ -45,12 +46,20 @@ flowchart LR
 | host 的环境          | 启动时把 `env.json` 写入 `process.env`                                                                 | 只给 bash 用：宿主终端也需要终端里的 `PATH`                                                               |
 | 安装方式             | `npm install --prefix ~/.robot-wxt/host/<版本>`                                                        | 复制 npx 缓存目录：缓存布局随 npm 版本变化，且依赖可能被提升到别处                                        |
 | 清单写到哪些浏览器   | 浏览器数据目录已存在的才写                                                                             | 全部写：会为没装的浏览器创建目录                                                                          |
+| Windows 清单登记     | 一份清单，三个浏览器的注册表键都指向它，不检测浏览器是否已安装                                         | 只登记已安装的浏览器：之后再装 Edge 等浏览器时需要重新安装                                               |
+| Windows 启动器       | `native-host.cmd`                                                                                      | `.exe`：浏览器默认仍经 `cmd.exe` 启动，且需要编译与签名                                                  |
+| Windows 没有 bash 时 | `system/bash` 报错，只有宿主终端使用 PowerShell                                                        | `system/bash` 改用 PowerShell：扩展按 bash 语法判断风险，会把含删除操作的命令判为低风险                 |
 | MCP 固定实例         | 按 `instanceId` 固定；host 重启（升级）后同一扩展实例仍可连上                                          | 按 socket 或 PID 固定：升级重启后会被当作实例消失                                                         |
 
 ## 风险与已知限制
 
 - **信任边界是同一操作系统用户。** 同用户的其他进程能连 socket，与原先能读 0600 Token 文件相同。
-- **Windows 未实现安装与权限校验。** Node 不能为命名管道设置 DACL，名称随机且只写在用户自己的目录下；注册表与 `.bat` 包装脚本未实现。
+- **Windows 不校验命名管道的权限。** Node 不能为命名管道设置 DACL，使用系统默认权限：其他普通用户能以只读方式打开管道，但不能写入，host 收到握手前也不发送业务数据；管理员可以完成握手。管道名随机且只写在用户自己的目录下。
+- **Windows 依赖 `cmd.exe` 与 `reg.exe`。** 系统策略禁止其中任何一个时无法安装或启动。
+- **Windows 上 Git Bash 的部分子进程会残留。** MSYS2 的 fork 与 exec 会让 `sleep` 等程序脱离 Windows 父子关系，`taskkill /T` 结束不到。命令超时与 host 退出时，这些进程继续运行到自行结束。
+- **Windows 上每关闭一个终端会留下一个 `conhost.exe`**，host 退出时一起结束。先关闭 node-pty 再结束进程树可以减少残留，但断开时 host 进程自身会残留，因此不采用。
+- **Windows 上 host 卡死时会残留。** 浏览器只结束外层的 `cmd.exe`；正常断开与浏览器退出时 host 自行退出。
+- **Windows 上重装正在使用的同一版本。** 终端打开期间 node-pty 的原生模块被占用，`install --force` 覆盖同一版本目录可能失败，关闭终端后重试。
 - **扩展需同时升级。** 协议主版本为 `2`，旧扩展（WebSocket）与新 CLI 不能互通。
 - **并发安装。** 未加跨进程锁：两条 `install` 同时运行时，后写入的清单可能覆盖先写入的 `allowed_origins`，重新执行安装可恢复；npm 安装后的版本复核也不能排除两个安装器同时通过的情况。
 - **旧守护进程。** 升级后旧守护进程不会自动退出，但不影响 host；`install` 与 `doctor` 提示用户手动停止。
