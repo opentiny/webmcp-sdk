@@ -16,6 +16,7 @@ import {
   type HostCapabilities
 } from './protocol.js'
 import { FrameDecoder, encodeFrame } from './frame.js'
+import { LEGACY_EXTENSION_TIP, isLegacyOnly } from './legacy-bridge.js'
 import { defaultRunDir } from './paths.js'
 import { isProcessAlive } from './process-util.js'
 import type { HostMetadata } from './native-host.js'
@@ -47,6 +48,8 @@ export interface HostHello {
 
 const NOT_CONNECTED_TIP =
   '浏览器未连接：请确认浏览器已打开、扩展的 CLI 桥接插件已启用，并已在终端执行过扩展面板中的安装命令'
+
+const LEGACY_NOT_CONNECTED_TIP = `浏览器未连接：本机用过旧版 CLI，尚未安装本机组件。请在扩展的 CLI 桥接面板复制安装命令并在终端执行；${LEGACY_EXTENSION_TIP}`
 
 function isOwnedByCurrentUser(stat: fs.Stats): boolean {
   return typeof process.getuid !== 'function' || stat.uid === process.getuid()
@@ -183,7 +186,10 @@ function listCandidates(candidates: HostCandidate[]): string {
 /** 按目标选择 host：指定了目标必须唯一匹配；未指定时只能有一个候选 */
 export function selectHost(candidates: HostCandidate[], target?: string): HostCandidate {
   if (candidates.length === 0) {
-    throw new BridgeError(BRIDGE_ERROR_CODE.BROWSER_NOT_CONNECTED, NOT_CONNECTED_TIP)
+    throw new BridgeError(
+      BRIDGE_ERROR_CODE.BROWSER_NOT_CONNECTED,
+      isLegacyOnly() ? LEGACY_NOT_CONNECTED_TIP : NOT_CONNECTED_TIP
+    )
   }
   if (target) {
     const matches = candidates.filter((candidate) => matchesTarget(candidate, target))

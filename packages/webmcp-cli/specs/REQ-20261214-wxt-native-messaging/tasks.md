@@ -18,6 +18,7 @@
 - [x] T11：WXT 命令参数一次扫描解析，各命令只接受全局选项与自己的选项，`state` / `run` / `agent run` 在连接前校验，`--tab` 限安全整数；全局选项（含 `--mode`）夹在缺值的选项与其后的参数之间时报缺值，重复的开关报错（AC22，`test/parse-run-args.test.ts`、`test/wxt-cli.test.ts`）
 - [x] T12：`FrameDecoder` 每字节只复制一次（`test/frame.test.ts`）
 - [x] T13：`WxtBrowserAdapter` 在扩展未提供 `instanceId` 时断线后不改连，连接时核对元数据与握手的 `instanceId`（AC12，`test/wxt-mcp-server.test.ts`）
+- [x] T19：旧版用户的升级提示：已删除的命令与选项、`-32063`、`install` 与 `doctor` 的旧版残留（AC24、AC25，`test/wxt-cli.test.ts`、`test/install.test.ts`）
 
 ## 后续（不在本 Spec 范围）
 

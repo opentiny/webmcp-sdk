@@ -28,8 +28,10 @@ metadata:
 当 shell 终端提示找不到工具时执行：
 
 ```bash
-npm install -g @opentiny/webmcp-cli
+npm install -g @opentiny/webmcp-cli@0.2
 ```
+
+本 Skill 适用于 webmcp-cli 0.2.x，需要扩展的 CLI 桥接面板提供「复制安装命令」。面板上只有 `token set` 命令时，扩展是旧版本：请用户升级扩展，或改用 [0.1.x 版本的 Skill](https://github.com/opentiny/webmcp-sdk/blob/release/webmcp-cli-0.1/packages/webmcp-cli-skill/wxt/SKILL.md)。
 
 ---
 
