@@ -2,6 +2,7 @@ import type { PageController } from '@page-agent/page-controller'
 import type { SnapshotKind } from './page-state-cache'
 import type { RefMap, RefAllocator } from './a11y-tree'
 import type { DetectedDialog } from './utils/dom'
+import type { beginAction } from './utils/network'
 
 export const REF_NOT_PRESENTED_ERROR_CODE = 'REF_NOT_PRESENTED' as const
 export const SESSION_RESET_ERROR_CODE = 'SESSION_RESET' as const
@@ -141,6 +142,10 @@ export async function createActionErrorResult(
 }
 
 export interface ActionContext {
+  /** 页面离开时中止。旧页面从往返缓存（bfcache）恢复后会继续执行，每次等待之后、操作页面之前都要检查 */
+  signal: AbortSignal
+  /** 本次调用登记的动作，由 handler 在 beginAction() 时写入；页面离开时据此说明动作进度 */
+  currentAction?: ReturnType<typeof beginAction>
   pageController: PageController
   refAllocator: RefAllocator
   setRefMap: (map: RefMap) => void

@@ -19,8 +19,9 @@ export async function handleClick(args: any, ctx: ActionContext) {
       targetEl = innerClickable
     }
   }
-  const action = beginAction()
-  await clickElement(targetEl)
+  const action = (ctx.currentAction = beginAction())
+  // 派发事件后 clickElement 还会等待，新页面可能在此期间出现；页面可以拦截事件，因此不用监听器判断是否已派发
+  await clickElement(targetEl, { signal: ctx.signal, onDispatch: () => (action.performed = true) })
   // 等待动作期间发起的请求完成、框架异步插入的内容稳定后再采集状态
   const settled = await action.settle()
   // 操作成功后自动返回 diff/both/full

@@ -14,6 +14,7 @@ beforeEach(() => {
 
 const contextFor = (el: HTMLElement) =>
   ({
+    signal: new AbortController().signal,
     resolveRefOrError: async () => ({ ok: true, el }),
     buildBrowserStateResponse: async () => ({ content: [{ type: 'text' as const, text: 'state' }] }),
     actionError: async (msg: string) => ({ content: [{ type: 'text' as const, text: msg }], isError: true })

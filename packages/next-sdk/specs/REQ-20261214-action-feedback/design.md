@@ -85,7 +85,7 @@ export function observeAnnouncements(): { collect(): CollectedAnnouncements }
 | 工具结果 `actionNote` 字段 | 新增 | `diff` 模式下快照无变化、动作窗口内有非 `GET` / `HEAD` 请求时出现，列出请求的状态码 |
 | `beginAction().settle()` 返回值 | 修改（模块内） | 由说明文字改为 `ActionSettleResult` |
 | `withSettleNote()` 参数 | 修改（模块内） | 由说明文字改为 `ActionSettleResult` |
-| `waitResult` 字段 | 不变 | 生成条件与内容不变 |
+| `waitResult` 字段 | 不变 | 本需求不改变其生成条件与内容；整页跳转的说明见 `REQ-20261223-action-navigation-wait` |
 
 ## 风险与兼容
 

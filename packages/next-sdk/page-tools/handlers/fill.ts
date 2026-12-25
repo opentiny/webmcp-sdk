@@ -31,7 +31,7 @@ export async function handleFill(args: any, ctx: ActionContext) {
     return ctx.actionError(`${REF_ACTION_LABELS.fill}结果: ${subject}已禁用，不能填写`)
   }
 
-  const action = beginAction()
+  const action = (ctx.currentAction = beginAction())
   if (isInput(targetEl) && targetEl.readOnly) {
     targetEl.value = args.text
     // composed:true 确保事件穿透 shadow boundary，事件委托框架可捕获
@@ -41,7 +41,8 @@ export async function handleFill(args: any, ctx: ActionContext) {
     let fillSuccess = false
     const isTextField = isInput(targetEl) || isTextArea(targetEl)
     try {
-      await inputTextElement(targetEl, args.text)
+      await inputTextElement(targetEl, args.text, { signal: ctx.signal })
+      ctx.signal.throwIfAborted()
       fillSuccess = true
       if (isTextField) {
         // inputTextElement 对 input/textarea 只派发 input 并保持焦点。Knockout 的 value 绑定、Vue 的 v-model.lazy
@@ -51,6 +52,8 @@ export async function handleFill(args: any, ctx: ActionContext) {
         targetEl.blur()
       }
     } catch (fillErr) {
+      // 页面离开导致的中止不能进入下面的降级写值
+      ctx.signal.throwIfAborted()
       // inputTextElement 失败时（如 Angular/React 组件包装的密码框），
       // 降级使用原生 input value 描述符触发框架变更检测
       // 取元素所在 realm 的原生 HTMLInputElement / HTMLTextAreaElement 原型上的 setter：

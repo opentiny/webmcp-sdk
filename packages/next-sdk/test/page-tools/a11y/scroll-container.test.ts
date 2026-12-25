@@ -50,6 +50,7 @@ describe('browserState 快照标出可滚动区域', () => {
     const { yaml, refMap } = buildA11yTree(document.body)
     const index = Number(/#(\d+) \[scrollable=/.exec(yaml)![1])
     const ctx = {
+      signal: new AbortController().signal,
       resolveRefOrError: async (_action: string, i: number) => ({ ok: true, el: refMap.get(i) }),
       buildBrowserStateResponse: async () => ({ content: [{ type: 'text' as const, text: '{}' }] })
     } as unknown as ActionContext

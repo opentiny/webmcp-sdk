@@ -69,7 +69,7 @@ export async function handleScroll(args: any, ctx: ActionContext) {
 
   // 滚动前快照
   const before = getScrollInfo(scrollTarget)
-  const action = beginAction()
+  const action = (ctx.currentAction = beginAction())
 
   if (percent !== undefined) {
     // 长列表的目标位置可能在几万像素之外，直接跳转，不播放平滑滚动动画。
@@ -90,6 +90,7 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   // 位置没变时浏览器不派发 scrollend，直接采集，不等满超时
   if (percent === undefined || Math.abs(getScrollInfo(scrollTarget).scrollY - before.scrollY) >= 1)
     await waitForScrollEnd(scrollTarget)
+  ctx.signal.throwIfAborted()
   // 位移按滚动结束时的位置计算：之后等待请求期间，页面重渲染可能再次改变滚动位置
   const moved = getScrollInfo(scrollTarget)
   // 滚动或滚轮常触发「加载更多」请求；派发滚轮时在 dispatchWheel 观察期内等待，否则在下方等待，整个流程只执行一次
