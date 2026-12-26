@@ -93,14 +93,14 @@ describe('handleSelect - 选项匹配与失败提示', () => {
     expect(select.value).toBe('北京')
   })
 
-  it('多个选项文字相同时返回错误，提示改用 value', async () => {
+  it('多个选项文字相同时返回错误，列出文字与 value', async () => {
     const select = setup('<option value="a">标准</option><option value="b">标准</option>')
 
     const res = await handleSelect({ index: 0, text: '标准' }, contextFor(select))
 
     expect(res).toMatchObject({
       isError: true,
-      content: [{ text: '选择结果: 元素 0 中有 2 个选项与「标准」匹配，请改用 value 指定：标准（value=a）、标准（value=b）' }],
+      content: [{ text: '选择结果: 元素 0 中有 2 个选项与「标准」匹配，未选择：标准（value=a）、标准（value=b）' }],
     })
     expect(select.value).toBe('a')
   })
@@ -162,7 +162,7 @@ describe('handleSelect - 选项匹配与失败提示', () => {
       isError: true,
       content: [
         {
-          text: '选择结果: 元素 1 中有 2 个选项与「Visa 1111」匹配，请改用 value 指定（含数字的部分已打码）：Visa ####、Visa ####'
+          text: '选择结果: 元素 1 中有 2 个选项与「Visa 1111」匹配，未选择（含数字的部分已打码）：Visa ####、Visa ####'
         }
       ]
     })

@@ -46,7 +46,7 @@ export async function runCommand({
         }
 
         if (res === undefined || res === null) {
-          throw new Error('工具 execute 未返回结果，请检查工具实现是否缺少 return')
+          throw new Error('工具 execute 未返回结果')
         }
 
         if (typeof res === 'object' && (res as { success?: boolean }).success === false) {
@@ -60,7 +60,7 @@ export async function runCommand({
       const errMsg = evalError instanceof Error ? evalError.message : String(evalError)
 
       // 识别"执行上下文已销毁"错误：这通常是工具执行期间页面发生了正常导航（如发布后跳转）
-      // 此时工具实际上已经成功执行，跳转本身就是成功的副作用，不应报错
+      // 跳转通常由工具的操作触发，不按错误处理；但收不到工具的返回结果，只能说明页面跳转到了哪里
       const isContextDestroyed =
         errMsg.includes('context was destroyed') ||
         errMsg.includes('Execution context was destroyed') ||
@@ -75,11 +75,11 @@ export async function runCommand({
           newUrl = page.url()
         } catch { /* 忽略 */ }
 
-        // 如果 URL 已经发生变化，认为是正常导航触发的上下文销毁（工具执行成功）
+        // 如果 URL 已经发生变化，认为上下文因页面跳转而销毁
         if (newUrl && newUrl !== urlBefore) {
           return {
             success: true,
-            message: `工具 ${toolName} 执行完成，页面已导航至 ${newUrl}`,
+            message: `工具 ${toolName} 执行期间页面跳转到 ${newUrl}，没有收到工具的返回结果，新页面的内容未检查`,
             navigatedTo: newUrl
           }
         }

@@ -332,9 +332,8 @@ function describeUnconfirmedWrites(stateText: string, writes: string[]): string 
   // writes 已按方法、地址与结果去重，条数不是请求数
   const more = writes.length > 3 ? `，另有 ${writes.length - 3} 项不同的请求未列出` : ''
   return (
-    `[动作结果] 动作期间发出了 ${writes.slice(0, 3).join('、')}${more}，页面快照没有变化，无法确认操作结果：` +
-    '页面可能在请求结束数秒后才显示结果，快照没有变化不代表操作没有生效。' +
-    '该操作如有副作用，先等待几秒再用 browserState 检查页面，不要通过 click 或 executeJavascript 重复执行'
+    `[动作结果] 动作期间发出了 ${writes.slice(0, 3).join('、')}${more}，页面快照没有变化。` +
+    '页面可能在请求结束数秒后才显示结果，快照没有变化不代表操作没有生效'
   )
 }
 

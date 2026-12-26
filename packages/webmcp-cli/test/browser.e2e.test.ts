@@ -190,4 +190,14 @@ describe('webmcp-cli browser e2e', () => {
       ((text.trim().startsWith('{') && text.includes('"url"')) || text.includes('浏览器状态'))
     expect(hasArrayContent || looksLikeBrowserState).toBe(true)
   })
+
+  it('工具执行期间页面跳转：说明跳转地址与没有收到返回结果，不写执行完成', () => {
+    expect(openedTabId).toBeTruthy()
+    const args = { action: 'executeJavascript', script: "location.href = '/?left=1'; await new Promise(() => {})" }
+    const { json } = runCli(['run', 'page-agent-tool', JSON.stringify(args), '-t', openedTabId])
+    expect(json.navigatedTo).toBe('https://example.com/?left=1')
+    expect(json.message).toBe(
+      '工具 page-agent-tool 执行期间页面跳转到 https://example.com/?left=1，没有收到工具的返回结果，新页面的内容未检查'
+    )
+  })
 })

@@ -103,13 +103,13 @@ export function createStaleRefErrorResult(
   rev: number
 ): PageAgentToolErrorResult {
   const actionLabel = REF_ACTION_LABELS[action]
-  const message = `${actionLabel}失败 [${REF_NOT_PRESENTED_ERROR_CODE}]: ref 索引 #${index} 不在最新页面快照中（元素可能已移除或尚未获取最新快照），请先调用 browserState 获取最新状态后重试。`
+  const message = `${actionLabel}未执行 [${REF_NOT_PRESENTED_ERROR_CODE}]: ref 索引 #${index} 不在最新页面快照中（元素可能已移除，或尚未获取快照）`
   return createCodedErrorResult(REF_NOT_PRESENTED_ERROR_CODE, message, { index, url, rev })
 }
 
 /** 构建单轮结束/会话重置拦截过期续体的错误响应 */
 export function createSessionResetErrorResult(url: string): PageAgentToolErrorResult {
-  const message = `当前对话轮次已结束或会话已重置 [${SESSION_RESET_ERROR_CODE}]: 前序未完成操作的状态回写已忽略（若 DOM 操作已触发可能已生效），请重新调用 browserState 获取最新页面状态。`
+  const message = `当前对话轮次已结束或会话已重置 [${SESSION_RESET_ERROR_CODE}]: 前序未完成操作的状态回写已忽略（若 DOM 操作已触发可能已生效），本次没有返回页面状态`
   return createCodedErrorResult(SESSION_RESET_ERROR_CODE, message, { url })
 }
 

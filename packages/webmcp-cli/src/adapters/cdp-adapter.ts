@@ -130,7 +130,11 @@ export class CdpBrowserAdapter implements BrowserAdapter {
         await new Promise((resolve) => setTimeout(resolve, 800))
         const newUrl = page.url()
         if (newUrl && newUrl !== urlBefore) {
-          return { success: true, message: `工具 ${toolName} 执行完成，页面已导航至 ${newUrl}`, navigatedTo: newUrl }
+          return {
+            success: true,
+            message: `工具 ${toolName} 执行期间页面跳转到 ${newUrl}，没有收到工具的返回结果，新页面的内容未检查`,
+            navigatedTo: newUrl
+          }
         }
       }
       throw evalError
