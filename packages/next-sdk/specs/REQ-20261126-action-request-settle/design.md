@@ -84,6 +84,7 @@ export function dispatchWheel(target, delta, wait = waitForDomSettled): Promise<
 ## 风险与兼容
 
 - **改写页面全局对象**：如果页面在首次动作之后整体替换 `window.fetch`，且新函数不经过包装后的 `fetch`，后续 `fetch` 请求不计入等待，XHR 仍然计数。检查 `fetch` 是否为原生实现的页面（如对比 `fetch.toString()`）会看到非原生函数。
+- **整页跳转**：请求等待结束后如果动作触发的整页跳转仍在进行，继续等待，上限为 8 秒，见 `REQ-20261223-action-navigation-wait`。
 - **2 秒上限**：接口耗时超过 2 秒时，动作返回的仍是加载态，结果的 `waitResult` 会说明仍有请求未完成，Agent 需要再取一次状态。模型调用一次通常需要数秒，再次取状态时多数接口已返回；如果上限过长，每次遇到慢请求或长轮询的动作都会变慢。
 - **依赖 Resource Timing 判断 `fetch` 结束**：浏览器没有为某个请求产出条目时，该请求在动作内一直算作未完成，动作等到 2 秒上限并在 `waitResult` 中列出它。已知情况：页面先安装的封装不发网络请求、直接返回带 `url` 的 `Response`（如缓存的响应副本）；页面封装既改写地址、请求又发生重定向。上述 Chrome 实测之外的浏览器（Firefox、Safari）是否为中止、取消的请求产出条目未验证，没有产出时同样等到上限。
 - **页面在包装之前缓存了 `fetch` 引用**（例如模块初始化时 `const f = window.fetch`）：通过该引用发出的请求不计数。XHR 包装的是原型，不受影响。

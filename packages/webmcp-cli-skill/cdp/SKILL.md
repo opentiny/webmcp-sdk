@@ -163,11 +163,13 @@ webmcp-cli run page-agent-tool '{"action": "click", "index": 16}'
 # 填写输入框
 webmcp-cli run page-agent-tool '{"action": "fill", "index": 15, "text": "OpenTiny"}'
 
-# 下拉选择
-webmcp-cli run page-agent-tool '{"action": "select", "index": 7, "value": "option_value"}'
+# 下拉选择：text 填快照中显示的选项文字；没有文字相同的选项时，再按 value 匹配
+# 敏感下拉框中含数字的词，字母和数字显示为 #，照抄不能匹配；text 传用户提供的原选项文字
+webmcp-cli run page-agent-tool '{"action": "select", "index": 7, "text": "研发部"}'
 
-# 页面滚动（0.5 = 半页，1.0 = 一页）
-webmcp-cli run page-agent-tool '{"action": "scroll", "direction": "down", "amount": 500}'
+# 页面滚动：down 为 true 向下、false 向上；numPages 为页数（0.5 = 半页，1.0 = 一页）
+# 按像素滚动时把 numPages 换成 pixels，down 或 right 仍要提供
+webmcp-cli run page-agent-tool '{"action": "scroll", "down": true, "numPages": 0.5}'
 
 # 执行 JavaScript
 webmcp-cli run page-agent-tool '{"action": "executeJavascript", "script": "return document.title"}'

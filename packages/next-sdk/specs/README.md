@@ -20,6 +20,8 @@
 
 | Spec                                                                                      | 说明                                                                                                        |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [`REQ-20261224-factual-tool-results`](./REQ-20261224-factual-tool-results/) | 工具单次结果的文案只陈述已确认的事实与检查范围，不建议下一步操作；`webmcp-cli` 执行期间页面跳转时不再写「执行完成」 |
+| [`REQ-20261223-action-navigation-wait`](./REQ-20261223-action-navigation-wait/) | `click` / `fill` / `select` / `scroll` 触发整页跳转时等到新页面替换当前页面（最多 8 秒）；页面离开时返回说明并中止动作，到达上限时在 `waitResult` 中说明 |
 | [`REQ-20261215-display-url-omission`](./REQ-20261215-display-url-omission/) | 发给模型的请求地址与 iframe `src` 以 `…` 标出省略的查询串、hash、用户信息与路径参数；无法解析的地址不输出原文；工具说明要求不用这些地址发请求或导航 |
 | [`REQ-20261204-batch-steps-fast-exec`](./REQ-20261204-batch-steps-fast-exec/)             | （已交付）`page-agent-tool` 顺序批处理（`action: 'batch'`）与高速执行通道（`executionMode: 'fast'`）         |
 | [`REQ-20261214-action-feedback`](./REQ-20261214-action-feedback/) | `click` / `fill` / `select` / `scroll` 的结果列出动作期间出现的提示文案（`announcements`）；`diff` 无变化且动作发出过写请求时附加 `actionNote` |

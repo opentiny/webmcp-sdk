@@ -1,5 +1,7 @@
 # Spec：合并 WXT 扩展桥接模式与双向通信能力 - design.md
 
+> 本文中的 WebSocket 桥接、守护进程与 Token 鉴权设计已由 `REQ-20261214-wxt-native-messaging/design.md` 取代。
+
 ## 方案概述
 
 采用“适配器分层 + 预检模式路由 + 统一命令语义”的架构设计：

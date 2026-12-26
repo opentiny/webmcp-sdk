@@ -10,7 +10,7 @@ import { fastFillElement } from '../utils/fast-actions'
 const isInput = (el: Element): el is HTMLInputElement => el.tagName === 'INPUT'
 const isTextArea = (el: Element): el is HTMLTextAreaElement => el.tagName === 'TEXTAREA'
 
-export async function performFill(el: HTMLElement, args: any) {
+export async function performFill(el: HTMLElement, args: any, signal?: AbortSignal) {
   let targetEl = el
   if (!isInput(targetEl) && !isTextArea(targetEl)) {
     // querySelector 不穿透 shadow boundary，对 shadow host 补查其 shadowRoot
@@ -27,6 +27,7 @@ export async function performFill(el: HTMLElement, args: any) {
     throw new Error(`${REF_ACTION_LABELS.fill}结果: ${subject}已禁用，不能填写`)
   }
 
+  signal?.throwIfAborted()
   if (getPageAgentToolConfig().executionMode === 'fast') {
     fastFillElement(targetEl, args.text)
     return
@@ -40,7 +41,8 @@ export async function performFill(el: HTMLElement, args: any) {
     let fillSuccess = false
     const isTextField = isInput(targetEl) || isTextArea(targetEl)
     try {
-      await inputTextElement(targetEl, args.text)
+      await inputTextElement(targetEl, args.text, { signal })
+      signal?.throwIfAborted()
       fillSuccess = true
       if (isTextField) {
         // inputTextElement 对 input/textarea 只派发 input 并保持焦点。Knockout 的 value 绑定、Vue 的 v-model.lazy
@@ -50,6 +52,8 @@ export async function performFill(el: HTMLElement, args: any) {
         targetEl.blur()
       }
     } catch (fillErr) {
+      // 页面离开导致的中止不能进入下面的降级写值
+      signal?.throwIfAborted()
       // inputTextElement 失败时（如 Angular/React 组件包装的密码框），
       // 降级使用原生 input value 描述符触发框架变更检测
       // 取元素所在 realm 的原生 HTMLInputElement / HTMLTextAreaElement 原型上的 setter：
@@ -89,10 +93,13 @@ export async function handleFill(args: any, ctx: ActionContext) {
   const resolved = await ctx.resolveRefOrError('fill', args.index)
   if (!resolved.ok) return resolved.error
   const el = resolved.el
-  const action = beginAction()
+  ctx.signal.throwIfAborted()
+  const action = (ctx.currentAction = beginAction({ isCancelled: () => ctx.signal.aborted }))
   try {
-    await performFill(el, args)
+    await performFill(el, args, ctx.signal)
+    ctx.signal.throwIfAborted()
     const settleNote = await action.settle()
+    ctx.signal.throwIfAborted()
     return withSettleNote(await ctx.buildBrowserStateResponse(mode), settleNote)
   } catch (error) {
     return ctx.actionError(error instanceof Error ? error.message : 'fill failed')

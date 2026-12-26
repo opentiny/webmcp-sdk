@@ -7,18 +7,14 @@
  */
 
 import type { WxtBrowserAdapter } from '../adapters/wxt-adapter.js'
+import type { AgentRunArgs } from '../parse-run-args.js'
 
-export async function handleAgentCommand(adapter: WxtBrowserAdapter, args: string[]): Promise<void> {
+/** `agent` 的帮助与未知子命令；`agent run` 由命令行解析为单独的命令，走 handleAgentRun */
+export function handleAgentCommand(args: string[]): void {
   const subCommand = args[0]
-  const restArgs = args.slice(1)
 
   if (!subCommand || subCommand === '--help' || subCommand === '-h') {
     printAgentHelp()
-    return
-  }
-
-  if (subCommand === 'run') {
-    await handleAgentRun(adapter, restArgs)
     return
   }
 
@@ -27,28 +23,8 @@ export async function handleAgentCommand(adapter: WxtBrowserAdapter, args: strin
   process.exit(1)
 }
 
-async function handleAgentRun(adapter: WxtBrowserAdapter, args: string[]): Promise<void> {
-  // 提取选项
-  let instruction = ''
-  let maxSteps: number | undefined
-  let tabId: number | undefined
-  const isJson = args.includes('--json')
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-    if (arg === '--max-steps' && args[i + 1]) {
-      maxSteps = parseInt(args[++i], 10)
-    } else if (arg === '--tab' && args[i + 1]) {
-      tabId = parseInt(args[++i], 10)
-    } else if (!arg.startsWith('-')) {
-      instruction = arg
-    }
-  }
-
-  if (!instruction) {
-    console.error('[错误] 请提供任务指令。示例：webmcp-cli --mode wxt agent run "帮我搜索最新新闻"')
-    process.exit(1)
-  }
+export async function handleAgentRun(adapter: WxtBrowserAdapter, args: AgentRunArgs): Promise<void> {
+  const { instruction, maxSteps, tabId, json: isJson } = args
 
   if (!isJson) {
     console.log(`🤖 正在委托 Tiny Robot 子代理执行任务：「${instruction}」`)

@@ -13,6 +13,7 @@ import { buildSensitiveTreeContext } from '../a11y/sensitive'
 import { resolveElementList } from '../a11y/build'
 import { assertActionable } from '../utils/fast-actions'
 import { beginAction, withSettleNote } from '../utils/network'
+import { displayUrl } from '../utils/url'
 import { observeBatchInterruptions } from '../utils/batch-interruptions'
 import { performClick } from './click'
 import { performFill } from './fill'
@@ -40,7 +41,7 @@ export function validateBatchContext(args: PageAgentToolInput, ctx: ActionContex
     (args.sessionId !== undefined && args.sessionId !== ctx.getSessionId!()) ||
     (args.expectedRev !== undefined && args.expectedRev !== ctx.getCurrentRev!())
   )
-    return preError('STALE_BATCH_CONTEXT', '批次会话或版本已过期，请重新获取 browserState')
+    return preError('STALE_BATCH_CONTEXT', '批次会话或版本已过期，未执行')
   if (Date.now() >= deadlineMs) return preError('BATCH_TIMEOUT', '批次排队已超时')
 
   return undefined
@@ -62,10 +63,12 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
   const startUrl = location.href
   const monitor = observeBatchInterruptions(args.stopOnValidationError !== false)
   let errorCode: PageAgentToolErrorCode | undefined
+  let pendingNavigation = () => false
   const checkpoint = (poll = false): BatchExecutionSummary['interruptedReason'] => {
     if (ctx.isStale!()) return 'session_reset'
     if (Date.now() >= deadlineMs) return 'timeout'
     if (location.href !== startUrl) return 'url_changed'
+    if (pendingNavigation()) return 'navigation_pending'
     return poll ? monitor.current() : monitor.check()
   }
   const interrupt = (reason: NonNullable<BatchExecutionSummary['interruptedReason']>) => {
@@ -79,11 +82,13 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
   }
   const scopeOptions = {
     deadlineMs,
+    waitForNavigation: false,
     abandonMs: Math.max(10_000, deadlineMs - Date.now() + 5000),
     isCancelled: () => Boolean(checkpoint(true))
   }
   // Root scope spans the entire batch so endOnly never loses earlier requests.
-  const rootScope = beginAction(scopeOptions)
+  const rootScope = (ctx.currentAction = beginAction(scopeOptions))
+  pendingNavigation = () => Boolean(rootScope.observed().leavingTo)
   let lastWasFullSettle = false
   let waitResult: string | undefined
   try {
@@ -142,15 +147,16 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
         // These primitives never publish a snapshot or advance rev.
         switch (step.action) {
           case 'fill':
-            await performFill(el!, step)
+            await performFill(el!, step, ctx.signal)
             break
           case 'click':
-            await performClick(el!)
+            await performClick(el!, ctx.signal, markDispatched)
             break
           case 'select':
-            await performSelect(el!, step)
+            await performSelect(el!, step, ctx.signal)
             break
           case 'hover':
+            ctx.signal?.throwIfAborted()
             await performHover(el!)
             break
           case 'scroll': {
@@ -200,8 +206,7 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
           summary.interruptedReason = 'step_failed'
         }
         report.status = dispatched ? 'interrupted' : 'failed'
-        report.message =
-          errorCode === 'STEP_EXPECTATION_MISMATCH' ? '角色或名称与预期不符' : '步骤执行失败，请检查最新页面状态'
+        report.message = errorCode === 'STEP_EXPECTATION_MISMATCH' ? '角色或名称与预期不符' : '步骤执行失败'
         report.errorCode = errorCode
         if (!dispatched) summary.failedStep = report
       } finally {
@@ -229,6 +234,12 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
         batch: summary
       })
     }
+    if (summary.interruptedReason === 'navigation_pending') {
+      const target = rootScope.observed().leavingTo
+      waitResult = target
+        ? `期间页面发起了到 ${displayUrl(target)} 的整页跳转或下载，页面尚未切换；未执行剩余步骤`
+        : '期间观察到整页跳转；未执行剩余步骤'
+    }
     const feedback = rootScope.feedback(waitResult)
     let state
     try {
@@ -236,7 +247,7 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
     } catch {
       if (ctx.isStale!()) interrupt('session_reset')
       if (summary.status === 'completed') summary.status = 'partial'
-      return createCodedErrorResult(errorCode ?? 'BATCH_INTERRUPTED', '批末快照不可用，请重新获取 browserState 核实已执行步骤', {
+      return createCodedErrorResult(errorCode ?? 'BATCH_INTERRUPTED', '批末快照不可用', {
         url: location.href,
         snapshotUnavailable: true,
         batch: summary

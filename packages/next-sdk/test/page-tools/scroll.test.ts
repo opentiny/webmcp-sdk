@@ -32,6 +32,7 @@ afterEach(() => {
 
 const contextFor = (refs: HTMLElement[]) =>
   ({
+    signal: new AbortController().signal,
     resolveRefOrError: async (_action: string, index: number) => ({ ok: true, el: refs[index] }),
     buildBrowserStateResponse: async () => ({ content: [{ type: 'text' as const, text: '{"content":"state"}' }] }),
     errContent: async (msg: string) => ({ content: [{ type: 'text' as const, text: msg }] })

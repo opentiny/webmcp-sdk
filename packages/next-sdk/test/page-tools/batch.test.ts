@@ -236,10 +236,16 @@ describe('顺序批处理真实 DOM 集成', () => {
     const mismatch = await execute({ action: 'batch', steps: [{ ...step, expect: { name: 'incorrect' } }] })
     expect(mismatch.errorCode).toBe('STEP_EXPECTATION_MISMATCH')
     expect(read(mismatch).batch.failedStep.status).toBe('failed')
-    vi.spyOn(field, 'focus').mockImplementation(() => { throw new Error('synthetic-marker') })
+    vi.spyOn(field, 'focus').mockImplementation(() => {
+      throw new Error('synthetic-marker')
+    })
     const failed = await execute({ action: 'batch', steps: [step] })
     expect(field.focus).toHaveBeenCalledOnce()
-    expect(read(failed).batch).toMatchObject({ status: 'partial', interruptedReason: 'step_failed', failedStep: { status: 'failed' } })
+    expect(read(failed).batch).toMatchObject({
+      status: 'partial',
+      interruptedReason: 'step_failed',
+      failedStep: { status: 'failed' }
+    })
     expect(JSON.stringify([success, mismatch, failed])).not.toMatch(/private-secret|initial-secret|synthetic-marker/)
   })
 })
@@ -353,7 +359,13 @@ it('复现：禁用按钮可 hover 查看提示，但不可 click', async () => 
   button.disabled = true
   const hover = vi.fn()
   button.addEventListener('pointerover', hover)
-  const result = await execute({ action: 'batch', steps: [{ action: 'hover', index }, { action: 'click', index }] })
+  const result = await execute({
+    action: 'batch',
+    steps: [
+      { action: 'hover', index },
+      { action: 'click', index }
+    ]
+  })
   expect(hover).toHaveBeenCalledOnce()
   expect(read(result).batch).toMatchObject({ completedCount: 1, failedStep: { action: 'click' } })
 })
@@ -367,7 +379,11 @@ it('复现：静态页面等待期间不应每 10ms 重新扫描弹窗', async (
   vi.useFakeTimers()
   const done = vi.fn()
   const query = vi.spyOn(document, 'querySelectorAll')
-  const pending = execute({ action: 'batch', timeoutMs: 600, steps: [{ action: 'fill', index: ref(state, '甲'), text: 'x' }] })
+  const pending = execute({
+    action: 'batch',
+    timeoutMs: 600,
+    steps: [{ action: 'fill', index: ref(state, '甲'), text: 'x' }]
+  })
   void pending.then(done)
   await vi.advanceTimersByTimeAsync(250)
   expect(done).not.toHaveBeenCalled()
@@ -417,7 +433,7 @@ it('复现：fast 批处理按选项文字优先匹配，保留多选框已选�
   const steps = [{ action: 'select', index, text: '杭州' }]
   const result = read(await execute({ action: 'batch', steps }))
   expect(result.batch.status).toBe('completed')
-  expect(Array.from(document.querySelector('select')!.selectedOptions, o => o.value)).toEqual(['杭州', 'hz'])
+  expect(Array.from(document.querySelector('select')!.selectedOptions, (o) => o.value)).toEqual(['杭州', 'hz'])
 })
 
 it('复现：batch expect 与快照一样排除外部 label 内的黑名单文字', async () => {
@@ -426,7 +442,14 @@ it('复现：batch expect 与快照一样排除外部 label 内的黑名单文�
   const state = read(await execute({ action: 'browserState' }))
   const result = await execute({
     action: 'batch',
-    steps: [{ action: 'fill', index: Number(state.content.match(/textbox #(\d+)/)[1]), text: 'wrong', expect: { name: '忽略' } }]
+    steps: [
+      {
+        action: 'fill',
+        index: Number(state.content.match(/textbox #(\d+)/)[1]),
+        text: 'wrong',
+        expect: { name: '忽略' }
+      }
+    ]
   })
   expect(result.errorCode).toBe('STEP_EXPECTATION_MISMATCH')
   expect(document.querySelector('input')!.value).toBe('')
@@ -439,7 +462,10 @@ it('复现：iframe 移除后旧文档的 ref 不能继续在批处理中执行'
   const { execute } = captureTool()
   const state = read(await execute({ action: 'browserState' }))
   frame.remove()
-  const result = await execute({ action: 'batch', steps: [{ action: 'fill', index: ref(state, '收件人'), text: 'wrong' }] })
+  const result = await execute({
+    action: 'batch',
+    steps: [{ action: 'fill', index: ref(state, '收件人'), text: 'wrong' }]
+  })
   expect(result.errorCode).toBe('REF_NOT_PRESENTED')
 })
 
@@ -475,11 +501,17 @@ it.each(['frame', 'body', 'ancestor', 'blacklist', 'visible'])(
 
 it('复现：快照采集抛错仍保留已执行步骤与安全回执', async () => {
   const { handleBatch } = await import('../../page-tools/handlers/batch')
-  const result = await handleBatch({ action: 'batch', steps: [{ action: 'fill', text: 'secret', index: 0 }] } as any, {
-    getRef: () => document.querySelector('input'),
-    isStale: () => false,
-    buildBrowserStateResponse: async () => { throw new Error('secret') }
-  } as any, Date.now())
+  const result = await handleBatch(
+    { action: 'batch', steps: [{ action: 'fill', text: 'secret', index: 0 }] } as any,
+    {
+      getRef: () => document.querySelector('input'),
+      isStale: () => false,
+      buildBrowserStateResponse: async () => {
+        throw new Error('secret')
+      }
+    } as any,
+    Date.now()
+  )
   expect(result).toMatchObject({ isError: true, errorCode: 'BATCH_INTERRUPTED' })
   expect(read(result).batch).toMatchObject({ status: 'partial', completedCount: 1, remainingStepIds: [] })
   expect(JSON.stringify(result)).not.toContain('secret')
@@ -487,7 +519,9 @@ it('复现：快照采集抛错仍保留已执行步骤与安全回执', async (
 
 it('复现：角色规则中的换行按实际呈现名称匹配', async () => {
   document.body.innerHTML = '<button>保存</button>'
-  const { execute } = captureTool({ a11yConfig: { roles: [{ selector: 'button', role: 'button', name: 'Save\nnow' }] } })
+  const { execute } = captureTool({
+    a11yConfig: { roles: [{ selector: 'button', role: 'button', name: 'Save\nnow' }] }
+  })
   const index = ref(read(await execute({ action: 'browserState' })), 'Save now')
   const result = await execute({ action: 'batch', steps: [{ action: 'click', index, expect: { name: 'Save now' } }] })
   expect(read(result).batch.status).toBe('completed')
@@ -503,6 +537,48 @@ it('复现：500ms 预算内无原生滚动范围仍派发 wheel，instant 不�
   expect(read(result).batch.status).toBe('completed')
   expect(wheel).toHaveBeenCalledOnce()
   expect(stop).not.toHaveBeenCalled()
-  expect(read(await execute({ action: 'batch', steps: [{ action: 'scroll', index, percent: 0 }] })).batch.status).toBe('completed')
+  expect(read(await execute({ action: 'batch', steps: [{ action: 'scroll', index, percent: 0 }] })).batch.status).toBe(
+    'completed'
+  )
   expect(stop).toHaveBeenCalledOnce()
+})
+
+it('复现：批次期间观察到整页跳转但 URL 仍未变化，不再写下一字段', async () => {
+  const nav = Object.assign(new EventTarget(), { transition: null })
+  vi.stubGlobal('navigation', nav)
+  const { execute, steps } = await form()
+  const fields = document.querySelectorAll('input')
+  fields[0].addEventListener('change', () =>
+    nav.dispatchEvent(
+      Object.assign(new Event('navigate'), {
+        destination: { url: new URL('/new?token=test', location.href).href, sameDocument: false },
+        downloadRequest: null,
+        signal: new AbortController().signal
+      })
+    )
+  )
+  const result = await execute({ action: 'batch', steps, settlePolicy: 'endOnly' })
+  expect(result).toMatchObject({ isError: true, errorCode: 'BATCH_INTERRUPTED' })
+  expect(read(result).batch).toMatchObject({
+    status: 'partial',
+    completedCount: 1,
+    interruptedReason: 'navigation_pending'
+  })
+  expect(fields[1].value).toBe('')
+  expect(fields[2].value).toBe('')
+})
+
+it('复现：批处理 pagehide 后旧页面恢复，剩余字段不得写入', async () => {
+  const { execute, steps } = await form()
+  const fields = document.querySelectorAll('input')
+  fields[0].addEventListener('change', () => window.dispatchEvent(new Event('pagehide')))
+  const result = await execute({ action: 'batch', steps })
+  expect(result).toMatchObject({
+    isError: true,
+    errorCode: 'BATCH_INTERRUPTED',
+    error: expect.stringContaining('剩余步骤执行状态未知')
+  })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(fields[1].value).toBe('')
+  expect(fields[2].value).toBe('')
 })

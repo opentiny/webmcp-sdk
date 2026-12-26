@@ -171,7 +171,7 @@ export interface BatchExecutionSummary {
   totalSteps: number
   completedCount: number
   elapsedMs: number
-  interruptedReason?: 'dialog_opened' | 'validation_error' | 'url_changed' | 'session_reset' | 'timeout' | 'step_failed'
+  interruptedReason?: 'dialog_opened' | 'validation_error' | 'url_changed' | 'navigation_pending' | 'session_reset' | 'timeout' | 'step_failed'
   failedStep?: BatchStepReport
   steps: BatchStepReport[]
   remainingStepIds: string[]
@@ -510,3 +510,5 @@ CLI 复用同一导航结果函数，日志在落盘前仅保留工具名和结�
 - 脚本调用持锁期间，同页 page-agent-tool-call 事件（clipboard 除外）立即拒绝，避免脚本等待自己释放锁。调用超时后事件可重新入队，脚本异步副作用可能仍在继续。直接注册入口继续排队。批内原生滚动与滚轮均在实际派发后计数。批末等待失败返回部分回执，保留步骤和首个错误，快照不可用时标记 snapshotUnavailable。
 
 - SDK 注册期间暂时隐藏同名声明式表单，注销后恢复。独立脚本语法错误、抛错、拒绝及缺少脚本均返回 isError 和 error，CDP 与 WXT 退出 1。
+
+合并 REQ-20261223 后，批根作用域同时观察 Navigation API；已观察到整页跳转且未切换即停止后续步骤，返回 `navigation_pending`，不复用旧页面编号。pagehide 与调用结果竞速，批次返回结构化中断且不声称剩余步骤完成，旧续体由 signal / generation 阻止。单步保留 8 秒导航等待；批处理不增加独立的 8 秒预算。旧 WebSocket 客户端已由 Native Messaging 的 HostConnection 替换，工具参数绝对截止时间在新客户端发送前计算。

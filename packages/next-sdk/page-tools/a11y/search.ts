@@ -127,9 +127,11 @@ function searchTree(
       textParts.push('')
     })
     if (isTruncated) {
-      textParts.push(`⚠️ 命中过多，已截断至前 ${safeMaxMatches} 个分组，建议缩小搜索范围`)
+      const listedHits = mergedRanges.reduce((sum, range) => sum + range.hits.length, 0)
+      textParts.push(
+        `⚠️ 只列出前 ${matches.length} 个分组，另有 ${hitIndices.length - listedHits} 行命中未列出`
+      )
     }
-    textParts.push(`提示：如需操作命中元素，使用其 #N 索引；如需查看完整树，请使用 browserState。`)
   }
 
   return {

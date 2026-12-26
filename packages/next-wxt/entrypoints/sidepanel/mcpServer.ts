@@ -215,7 +215,13 @@ export const setupLocalTools = () => {
                 target: { tabId: registeredTabId },
                 world: 'MAIN',
                 func: async (name: string, inputStr: string) => {
-                  try {
+                  let onPageHide!: () => void
+                  // 页面离开后可能被浏览器冻结在往返缓存（bfcache）中，冻结期间 executeScript 收不到结果，因此离开时立即返回
+                  const left = new Promise<null>((resolve) => {
+                    onPageHide = () => resolve(null)
+                  })
+                  window.addEventListener('pagehide', onPageHide)
+                  const run = async () => {
                     const ctx = (document as any).modelContext
                     if (!ctx) throw new Error('WebMCP is not initialized on this page')
                     const tools = await ctx.getTools()
@@ -223,8 +229,13 @@ export const setupLocalTools = () => {
                     if (!toolObj) throw new Error(`Tool ${name} not found`)
                     const execRes = await ctx.executeTool(toolObj, inputStr)
                     return { success: true, result: execRes }
+                  }
+                  try {
+                    return await Promise.race([run(), left])
                   } catch (e: any) {
-                    return { success: false, error: e.message }
+                    return { success: false, error: e?.message ?? String(e) }
+                  } finally {
+                    window.removeEventListener('pagehide', onPageHide)
                   }
                 },
                 args: [tool.name, JSON.stringify(args)]
@@ -232,11 +243,38 @@ export const setupLocalTools = () => {
               res = execRes[0]?.result
             } catch (err: any) {
               console.warn('syncPageProxy: tool exec failed', err)
-              res = { success: false, error: err.message }
+              // 旧页面在返回结果前被移除时，Chrome 抛出 Frame with ID 0 was removed.
+              res = /^Frame with ID \d+ was removed/.test(err.message) ? null : { success: false, error: err.message }
             }
 
-            if (!res?.success) {
-              return { content: [{ type: 'text', text: `Error: ${res?.error || 'Unknown error'}` }] }
+            // 结果为空：执行期间页面离开，或原文档连同脚本已销毁
+            if (!res) {
+              if (tool.name === 'page-agent-tool' && (args as { action?: string } | null)?.action === 'batch') {
+                const error = 'batch 返回完整回执前当前页面已离开，剩余步骤执行状态未知，离开后的页面内容未检查。'
+                return {
+                  isError: true,
+                  error,
+                  errorCode: 'BATCH_INTERRUPTED',
+                  content: [
+                    {
+                      type: 'text',
+                      text: JSON.stringify({ error, errorCode: 'BATCH_INTERRUPTED', navigatedMidBatch: true })
+                    }
+                  ]
+                }
+              }
+              return {
+                content: [
+                  {
+                    type: 'text',
+                    text: '工具已开始执行，返回结果前当前页面已离开（跳转、刷新或关闭）。离开后的页面内容未检查。'
+                  }
+                ]
+              }
+            }
+
+            if (!res.success) {
+              return { content: [{ type: 'text', text: `Error: ${res.error || 'Unknown error'}` }] }
             }
 
             let payload: unknown = res.result

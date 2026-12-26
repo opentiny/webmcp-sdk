@@ -179,36 +179,43 @@ describe('batch + fast 真实浏览器', () => {
   })
 })
 
-it.each(['timeout', 'cancel', 'blocked'])('复现：smooth scroll %s 返回后不能残留动画，派发计数必须准确', async (reason) => {
-  await page.goto(origin)
-  await page.addScriptTag({ path: resolve('../next-sdk/dist/runtime.js') })
-  await register()
-  await page.evaluate(() => {
-    document.body.style.height = '60000px'
-    window.scrollTo({ top: 0, behavior: 'instant' })
-  })
-  const result = await page.evaluate(async (reason) => {
-    // 真实的滚动加载让等待跨过截止时间。
-    document.addEventListener('scrollend', () => void fetch('/slow'), { once: true })
-    // 复现：主线程繁忙，恢复时已经错过整批截止时间。
-    if (reason === 'blocked') {
-      const start = performance.now()
-      setTimeout(() => { while (performance.now() - start < 600) { /* simulate a long page task */ } }, 325)
-    }
-    if (reason === 'cancel') setTimeout(() => (window as any).toolHandle.resetSession(), 100)
-    const response = await (window as any).runTool({
-      action: 'batch',
-      timeoutMs: 500,
-      steps: [{ action: 'scroll', down: true, pixels: 50000 }]
+it.each(['timeout', 'cancel', 'blocked'])(
+  '复现：smooth scroll %s 返回后不能残留动画，派发计数必须准确',
+  async (reason) => {
+    await page.goto(origin)
+    await page.addScriptTag({ path: resolve('../next-sdk/dist/runtime.js') })
+    await register()
+    await page.evaluate(() => {
+      document.body.style.height = '60000px'
+      window.scrollTo({ top: 0, behavior: 'instant' })
     })
-    const before = scrollY
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    return { response, before, after: scrollY }
-  }, reason)
-  expect(result.response.errorCode).toBe(reason === 'cancel' ? 'SESSION_RESET' : 'BATCH_TIMEOUT')
-  expect(JSON.parse(result.response.content[0].text).batch.completedCount).toBe(1)
-  expect(result.after).toBe(result.before)
-})
+    const result = await page.evaluate(async (reason) => {
+      // 真实的滚动加载让等待跨过截止时间。
+      document.addEventListener('scrollend', () => void fetch('/slow'), { once: true })
+      // 复现：主线程繁忙，恢复时已经错过整批截止时间。
+      if (reason === 'blocked') {
+        const start = performance.now()
+        setTimeout(() => {
+          while (performance.now() - start < 600) {
+            /* simulate a long page task */
+          }
+        }, 325)
+      }
+      if (reason === 'cancel') setTimeout(() => (window as any).toolHandle.resetSession(), 100)
+      const response = await (window as any).runTool({
+        action: 'batch',
+        timeoutMs: 500,
+        steps: [{ action: 'scroll', down: true, pixels: 50000 }]
+      })
+      const before = scrollY
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      return { response, before, after: scrollY }
+    }, reason)
+    expect(result.response.errorCode).toBe(reason === 'cancel' ? 'SESSION_RESET' : 'BATCH_TIMEOUT')
+    expect(JSON.parse(result.response.content[0].text).batch.completedCount).toBe(1)
+    expect(result.after).toBe(result.before)
+  }
+)
 
 it('复现：批内方向滚动在预算内到达指定位置', async () => {
   await page.goto(origin)
@@ -345,7 +352,8 @@ it('复现：静态配额和常驻 busy 不阻塞批次，fast 点击和 hover �
   await page.addScriptTag({ path: resolve('../next-sdk/dist/runtime.js') })
   await register()
   await page.evaluate(() => {
-    document.body.innerHTML = '<div aria-busy="true"></div><div role="progressbar" aria-valuenow="30"></div><button>检查</button>'
+    document.body.innerHTML =
+      '<div aria-busy="true"></div><div role="progressbar" aria-valuenow="30"></div><button>检查</button>'
     const button = document.querySelector('button')!
     button.onpointerover = (event) => {
       if (event.isPrimary && event.pointerId === 1 && event.pointerType === 'mouse') {
@@ -356,8 +364,13 @@ it('复现：静态配额和常驻 busy 不阻塞批次，fast 点击和 hover �
   const state = (await call({ action: 'browserState' })).snapshot
   const target = index(state, '检查')
   const result = await call({
-    action: 'batch', timeoutMs: 1500, settlePolicy: 'each',
-    steps: [{ action: 'hover', index: target }, { action: 'click', index: target }]
+    action: 'batch',
+    timeoutMs: 1500,
+    settlePolicy: 'each',
+    steps: [
+      { action: 'hover', index: target },
+      { action: 'click', index: target }
+    ]
   })
   expect(result.snapshot.batch.status).toBe('completed')
   expect(result.snapshot.waitResult).toBeUndefined()
@@ -374,8 +387,47 @@ it('复现：默认保留 simulated，挂起脚本 30 秒后释放同页队列',
     const run = (window as any).runTool
     const script = run({ action: 'executeJavascript', script: 'return new Promise(() => {})' })
     const state = run({ action: 'browserState' })
-    return { mode: sdk.getPageAgentToolConfig().executionMode, error: (await script).isError, rev: JSON.parse((await state).content[0].text).rev }
+    return {
+      mode: sdk.getPageAgentToolConfig().executionMode,
+      error: (await script).isError,
+      rev: JSON.parse((await state).content[0].text).rev
+    }
   })
   expect(result).toEqual({ mode: 'simulated', error: true, rev: 1 })
   expect(Date.now() - started).toBeGreaterThanOrEqual(29900)
 }, 40000)
+
+it('复现：真实 Chromium 发起慢整页跳转后，旧页面的后续批步骤不得执行', async () => {
+  await page.goto(origin)
+  await page.addScriptTag({ path: resolve('../next-sdk/dist/runtime.js') })
+  await register()
+  await page.evaluate(() => {
+    sessionStorage.removeItem('batch-old-page-write')
+    document
+      .querySelector('input')!
+      .addEventListener('input', () => sessionStorage.setItem('batch-old-page-write', 'yes'))
+    const save = document.querySelector<HTMLButtonElement>('#save')!
+    save.addEventListener('click', () => {
+      location.href = '/slow'
+    })
+  })
+  const state = (await call({ action: 'browserState', responseMode: 'full' })).snapshot
+  const navigation = page.waitForNavigation({ timeout: 10000 })
+  const result = await call({
+    action: 'batch',
+    settlePolicy: 'endOnly',
+    steps: [
+      { action: 'click', index: index(state, '保存') },
+      { action: 'fill', index: index(state, '字段0'), text: 'must-not-write' }
+    ]
+  })
+  expect(result).toMatchObject({ isError: true, errorCode: 'BATCH_INTERRUPTED' })
+  expect(result.snapshot.batch).toMatchObject({
+    status: 'partial',
+    interruptedReason: 'navigation_pending',
+    completedCount: 1
+  })
+  await navigation
+  expect(await page.evaluate(() => sessionStorage.getItem('batch-old-page-write'))).toBeNull()
+  expect(page.url()).toContain('/slow')
+})

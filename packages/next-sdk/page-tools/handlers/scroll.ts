@@ -23,7 +23,7 @@ export async function performScroll(
   ctx: ActionContext,
   settleAction?: () => Promise<ActionSettleResult | undefined>,
   deadlineMs = Infinity,
-  check = () => {},
+  check = () => ctx.signal.throwIfAborted(),
   onDispatched = () => {}
 ) {
   const percent: number | undefined = args.percent
@@ -75,8 +75,8 @@ export async function performScroll(
 
   // 滚动前快照
   const before = getScrollInfo(scrollTarget)
-  const action = settleAction ? undefined : beginAction()
-  const wheelOnly = percent === undefined && scrollTarget === window && !pageCanMove
+  const action = settleAction ? undefined : (ctx.currentAction = beginAction({ isCancelled: () => ctx.signal.aborted }))
+  const wheelOnly = Boolean(settleAction) && percent === undefined && scrollTarget === window && !pageCanMove
   // 批内只写一次，避免原生动画超时后漂移或逐帧写入触发多次 scrollend。
   const behavior = settleAction ? 'instant' : 'smooth'
   try {

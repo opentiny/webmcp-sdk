@@ -19,13 +19,22 @@ export async function handleExecuteJavascript(args: any, ctx: ActionContext) {
   if (!args.script) return ctx.errContent('脚本执行异常: 缺少javascript代码')
   const run = compileScript(args.script)
   const expired = Symbol('timeout')
+  const left = Symbol('page-left')
+  let onAbort: (() => void) | undefined
+  const pageLeft = new Promise<typeof left>((resolve) => {
+    onAbort = () => resolve(left)
+    if (ctx.signal?.aborted) onAbort()
+    else ctx.signal?.addEventListener('abort', onAbort, { once: true })
+  })
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<typeof expired>((resolve) => {
     timer = setTimeout(() => resolve(expired), 30_000)
   })
   try {
     // Timing out releases the queue. It cannot preempt JS or cancel page side effects.
-    const result = await Promise.race([run(), timeout])
+    ctx.signal?.throwIfAborted()
+    const result = await Promise.race([run(), timeout, pageLeft])
+    if (result === left) throw new Error('当前页面已离开，脚本可能仍在运行')
     if (result === expired) {
       const error = 'executeJavascript 执行超时（30 秒），脚本可能仍在运行'
       return { isError: true as const, error, content: [{ type: 'text' as const, text: error }] }
@@ -35,5 +44,6 @@ export async function handleExecuteJavascript(args: any, ctx: ActionContext) {
     }
   } finally {
     clearTimeout(timer)
+    if (onAbort) ctx.signal?.removeEventListener('abort', onAbort)
   }
 }

@@ -192,3 +192,228 @@ export function prepareRunArgsJson(args: string[], fileContent: string | undefin
   const expanded = expandFileRefs(raw, baseDir)
   return parseArgsJson(expanded)
 }
+
+export interface WxtRunArgs {
+  toolName?: string
+  argsJson?: string
+  tabId?: number
+}
+
+/**
+ * WXT 模式 `run` 的参数：`--tab <id>` / `--tab=<id>` 可出现在任意位置，其余按位置取工具名与 JSON 对象。
+ * 多余的位置参数报错，避免 JSON 被 shell 拆开后只取第一段。
+ */
+export function toWxtRunArgs(parsed: ParsedOptions): WxtRunArgs {
+  const [toolName, argsJson, ...extra] = parsed.rest
+  rejectExtraArgs(extra, 'JSON 参数需要用引号包成一个参数')
+  if (argsJson !== undefined) {
+    let value: unknown
+    try {
+      value = JSON.parse(argsJson)
+    } catch (err) {
+      throw new Error(`参数不是有效的 JSON：${err instanceof Error ? err.message : String(err)}`)
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('参数必须是 JSON 对象，例如 \'{"action": "click", "index": 3}\'')
+    }
+  }
+  const tabValue = parsed.values['--tab']?.[0]
+  return { toolName, argsJson, ...(tabValue === undefined ? {} : { tabId: parseTabId(tabValue) }) }
+}
+
+export interface OptionSpec {
+  /** 带值的选项，如 `--browser` */
+  values?: string[]
+  /** 不带值的开关，如 `--force` */
+  flags?: string[]
+  /** 可以出现多次的带值选项 */
+  repeatable?: string[]
+  /** 允许显式给空值的选项，由调用方校验（如 `--session=` 按会话规则报 -32602） */
+  allowEmpty?: string[]
+  /** 不认识的参数按原顺序留在 rest 中（沿用原有解析的命令用）；否则未知选项报错 */
+  allowUnknown?: boolean
+  /** 附在「未知选项」错误后的提示 */
+  unknownHint?: string
+}
+
+export interface ParsedOptions {
+  values: Record<string, string[]>
+  flags: Set<string>
+  /** 位置参数，以及 allowUnknown 时不认识的选项 */
+  rest: string[]
+}
+
+/**
+ * 一次扫描取出 `--name <值>` / `--name=<值>` 形式的选项与开关。
+ * 在同一次扫描中判断缺值，避免分轮提取时前一个选项被删掉后，缺值的选项把后面的参数当成值。
+ * 值以 `--` 开头时要写成 `--name=<值>`。
+ */
+export function parseOptions(args: string[], spec: OptionSpec): ParsedOptions {
+  const valueNames = new Set(spec.values ?? [])
+  const flagNames = new Set(spec.flags ?? [])
+  const repeatable = new Set(spec.repeatable ?? [])
+  const allowEmpty = new Set(spec.allowEmpty ?? [])
+  const values: Record<string, string[]> = {}
+  const flags = new Set<string>()
+  const rest: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (!arg.startsWith('-') || arg === '-') {
+      rest.push(arg)
+      continue
+    }
+    const eq = arg.indexOf('=')
+    const name = eq === -1 ? arg : arg.slice(0, eq)
+    if (valueNames.has(name)) {
+      let value: string | undefined
+      if (eq !== -1) {
+        value = arg.slice(eq + 1)
+      } else {
+        value = args[i + 1]
+        if (value === undefined || value.startsWith('--')) throw new Error(`${name} 需要一个值`)
+        i++
+      }
+      if (value === '' && !allowEmpty.has(name)) throw new Error(`${name} 的值不能为空`)
+      if (values[name] && !repeatable.has(name)) throw new Error(`${name} 只能指定一次`)
+      ;(values[name] ??= []).push(value)
+    } else if (flagNames.has(name)) {
+      if (eq !== -1) throw new Error(`${name} 不接受值`)
+      if (flags.has(name)) throw new Error(`${name} 只能指定一次`)
+      flags.add(name)
+    } else if (spec.allowUnknown) {
+      rest.push(arg)
+    } else {
+      throw new Error(`未知选项 ${name}${spec.unknownHint ? `：${spec.unknownHint}` : ''}`)
+    }
+  }
+  return { values, flags, rest }
+}
+
+/** WXT 模式的全局选项，可写在命令前后 */
+const WXT_GLOBAL_VALUES = ['--mode', '--browser', '--session']
+
+/** 各命令自己的选项，写在命令之后；表中没有的命令（tabs、skills 等）沿用原有解析，不认识的参数留在 rest 中 */
+const WXT_COMMAND_OPTIONS = new Map<string, OptionSpec>([
+  [
+    'install',
+    {
+      values: ['--extension-id', '--user-data-dir', '--package'],
+      repeatable: ['--extension-id'],
+      flags: ['--force', '--refresh-env']
+    }
+  ],
+  ['doctor', { values: ['--user-data-dir'] }],
+  ['mcp', { flags: ['--agent'] }],
+  ['state', { values: ['--tab'], flags: ['--json'] }],
+  ['run', { values: ['--tab'], flags: ['--json'], unknownHint: 'WXT 模式的 run 只支持 --tab <id>，参数写成内联 JSON' }],
+  ['agent run', { values: ['--max-steps', '--tab'], flags: ['--json'] }]
+])
+
+export interface WxtArgs extends ParsedOptions {
+  /** 命令；`agent run` 记为一个命令；没有命令时为空 */
+  command?: string
+}
+
+/** argv[i] 是全局选项时返回其后第一个参数的下标，否则返回 undefined */
+function skipGlobalOption(argv: string[], i: number): number | undefined {
+  const arg = argv[i]
+  const name = arg.split('=', 1)[0]
+  if (!WXT_GLOBAL_VALUES.includes(name)) return undefined
+  if (arg.includes('=')) return i + 1
+  const value = argv[i + 1]
+  if (value === undefined || value.startsWith('--')) throw new Error(`${name} 需要一个值`)
+  return i + 2
+}
+
+/** 从 start 起跳过全局选项，返回第一个其他参数的下标 */
+function skipGlobalOptions(argv: string[], start: number): number {
+  let i = start
+  while (i < argv.length) {
+    const next = skipGlobalOption(argv, i)
+    if (next === undefined) break
+    i = next
+  }
+  return i
+}
+
+/**
+ * 解析 WXT 模式的命令行（含 `--mode`）：全局选项可写在命令前后，命令选项写在命令之后。
+ * 先跳过命令前的全局选项定位命令，再从原始参数中只删掉命令本身，按「全局选项 ∪ 该命令的选项」一次扫描。
+ * 命令前只有取完值的全局选项，删掉命令不会让缺值的选项取到后面的参数；分轮提取全局选项则会。
+ */
+export function parseWxtArgs(argv: string[]): WxtArgs {
+  const commandIndex = skipGlobalOptions(argv, 0)
+  const head = argv[commandIndex]
+  if (head !== undefined && /^-./.test(head) && head !== '--help' && head !== '-h') {
+    throw new Error(`未知选项 ${head.split('=', 1)[0]}：命令之前只能写 --browser、--session，命令的选项写在命令之后`)
+  }
+  const removed = new Set<number>(head === undefined ? [] : [commandIndex])
+  let command = head
+  if (head === 'agent') {
+    const subIndex = skipGlobalOptions(argv, commandIndex + 1)
+    if (argv[subIndex] === 'run') {
+      command = 'agent run'
+      removed.add(subIndex)
+    }
+  }
+  const commandSpec = command === undefined ? undefined : WXT_COMMAND_OPTIONS.get(command)
+  const parsed = parseOptions(
+    argv.filter((_, i) => !removed.has(i)),
+    {
+      ...commandSpec,
+      values: [...WXT_GLOBAL_VALUES, ...(commandSpec?.values ?? [])],
+      allowEmpty: ['--session'],
+      allowUnknown: commandSpec === undefined
+    }
+  )
+  return { command, ...parsed }
+}
+
+/** Tab ID：十进制数字串，且在安全整数范围内（超长数字会变成 Infinity，序列化后成为 null） */
+export function parseTabId(value: string | undefined): number {
+  const tabId = value !== undefined && /^\d+$/.test(value) ? Number(value) : NaN
+  if (!Number.isSafeInteger(tabId)) throw new Error('--tab 需要数字 Tab ID，例如 --tab 1024')
+  return tabId
+}
+
+/** 位置参数多于期望时报错；JSON 或指令被 shell 拆开是最常见的原因 */
+export function rejectExtraArgs(extra: string[], hint: string): void {
+  if (extra.length > 0) throw new Error(`多余的参数 ${extra.join(' ')}：${hint}`)
+}
+
+export interface AgentRunArgs {
+  instruction: string
+  maxSteps?: number
+  tabId?: number
+  json: boolean
+}
+
+/** `agent run` 的参数：恰好一个指令；--max-steps 为 1–20 的整数 */
+export function toAgentRunArgs(parsed: ParsedOptions): AgentRunArgs {
+  const [instruction, ...extra] = parsed.rest
+  if (!instruction?.trim()) {
+    throw new Error('请提供任务指令。示例：webmcp-cli --mode wxt agent run "帮我搜索最新新闻"')
+  }
+  rejectExtraArgs(extra, '指令需要用引号包成一个参数')
+  const maxStepsValue = parsed.values['--max-steps']?.[0]
+  let maxSteps: number | undefined
+  if (maxStepsValue !== undefined) {
+    maxSteps = /^\d+$/.test(maxStepsValue) ? Number(maxStepsValue) : NaN
+    if (!(maxSteps >= 1 && maxSteps <= 20)) throw new Error('--max-steps 需要 1–20 的整数')
+  }
+  const tabValue = parsed.values['--tab']?.[0]
+  return {
+    instruction,
+    ...(maxSteps === undefined ? {} : { maxSteps }),
+    ...(tabValue === undefined ? {} : { tabId: parseTabId(tabValue) }),
+    json: parsed.flags.has('--json')
+  }
+}
+
+/** WXT 模式已移除的选项：凭据与端口随守护进程一起删除 */
+const REMOVED_WXT_OPTIONS = ['--token', '--ws-port']
+
+/** 返回 argv 中第一个已移除选项的名称（`--name` 或 `--name=<值>`）。只返回名称，调用方不要回显参数值 */
+export function findRemovedWxtOption(argv: string[]): string | undefined {
+  return REMOVED_WXT_OPTIONS.find((name) => argv.some((arg) => arg === name || arg.startsWith(`${name}=`)))
+}

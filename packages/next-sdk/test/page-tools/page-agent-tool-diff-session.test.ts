@@ -185,6 +185,7 @@ describe('page-agent-tool 稳定编号、结构化版本字段、REF_NOT_PRESENT
         index: 0,
         rev: 2,
       })
+      expect(payload.error).toMatch(/^(点击|填写|选择|悬浮|滚动)未执行 .*#0 不在最新页面快照中（元素可能已移除，或尚未获取快照）$/)
       // 确保未把整页 YAML 树塞入错误响应
       expect(res.content[0].text).not.toContain('```yaml')
       expect(res.content[0].text).not.toContain('常驻按钮')

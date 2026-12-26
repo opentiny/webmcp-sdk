@@ -26,6 +26,7 @@ import {
   type PageAgentToolErrorResult,
   type RefActionName
 } from './context'
+import { describePageLeft } from './utils/page-left'
 import { detectPageDialog, detectValidationErrors, detectVisibleTooltips } from './utils/dom'
 import { DEFAULT_PAGE_AGENT_TOOL_CONFIG, getPageAgentToolConfig, setPageAgentToolConfig } from './tool-config'
 
@@ -164,9 +165,9 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
    * 为单次工具调用构建带会话代次守卫的执行上下文：
    * 在此捕获一次 expectedGeneration，避免在多个内部辅助函数间逐层透传代次参数。
    */
-  function createInvocationContext(expectedGeneration: number): ActionContext {
+  function createInvocationContext(expectedGeneration: number, signal: AbortSignal): ActionContext {
     const isStale = () =>
-      expectedGeneration !== sessionGeneration || registrationId !== coordinator.activeRegistrationId
+      signal.aborted || expectedGeneration !== sessionGeneration || registrationId !== coordinator.activeRegistrationId
 
     const withGenerationGuard = async <T>(run: () => T | Promise<T>): Promise<T | PageAgentToolErrorResult> => {
       if (isStale()) {
@@ -178,7 +179,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
     const guardedError = async <T>(buildError: () => T | Promise<T>): Promise<T | PageAgentToolErrorResult> =>
       withGenerationGuard(async () => {
         const result = await buildError()
-        getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+        await hideMaskAfterCall(signal)
         return result
       })
 
@@ -272,6 +273,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         const rect = el.getBoundingClientRect()
         simulatorMask.setCursorPosition(rect.left + rect.width / 2, rect.top + rect.height / 2)
       },
+      signal,
       pageController,
       refAllocator,
       setRefMap: (map: RefMap) => {
@@ -341,7 +343,12 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
     }
   }
 
-  async function executePageAgentTool(raw: PageAgentToolInput) {
+  /** 页面离开时已经收尾：旧页面从往返缓存恢复后，旧调用不能关闭新调用正在使用的遮罩 */
+  async function hideMaskAfterCall(signal: AbortSignal) {
+    if (!signal.aborted && getPageAgentToolConfig().removeMaskAfterToolCall) await pageController.hideMask()
+  }
+
+  async function executePageAgentTool(raw: PageAgentToolInput, ctx: ActionContext) {
     const startedAt = Date.now()
     const args = raw?.action === 'batch' ? validateBatchInputStructure(raw) : inputSchema.parse(raw)
     if (!args)
@@ -350,7 +357,6 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         rev: stateCache.getCurrentRev(),
         sessionId
       })
-    const ctx = createInvocationContext(sessionGeneration)
     const run = async (expired = false) => {
       if (ctx.isStale!()) {
         if (args.action === 'batch')
@@ -392,10 +398,13 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
     const deadline = batchDeadline(args, startedAt)
     return new Promise<Awaited<ReturnType<typeof run>>>((resolve, reject) => {
       let expired = false
-      const timer = setTimeout(() => {
-        expired = true
-        resolve(run(true))
-      }, Math.max(0, deadline - Date.now()))
+      const timer = setTimeout(
+        () => {
+          expired = true
+          resolve(run(true))
+        },
+        Math.max(0, deadline - Date.now())
+      )
       void enqueuePageExecution(async () => {
         clearTimeout(timer)
         if (!expired) resolve(await run())
@@ -404,19 +413,21 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
   }
 
   async function executeUnlocked(args: PageAgentToolInput, ctx: ActionContext, startedAt: number) {
+    const { signal } = ctx
     try {
+      signal.throwIfAborted()
       let ret: { content: Array<{ type: 'text'; text: string }> }
 
       switch (args.action) {
         case 'batch':
           ret = await handleBatch(args, ctx, startedAt)
-          getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+          await hideMaskAfterCall(signal)
           break
         // ─── 感知/脚本类：仅呼吸灯，无鼠标图标 ──────────────────────────────
         case 'browserState':
           showMaskFor('observe')
           ret = await handleBrowserState(args, ctx)
-          getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+          await hideMaskAfterCall(signal)
           break
         case 'executeJavascript':
           if (getPageAgentToolConfig().enableExecuteJavascript && args.script) {
@@ -427,7 +438,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
             } finally {
               coordinator.scriptRunning = false
             }
-            getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+            await hideMaskAfterCall(signal)
           } else {
             const error = args.script ? '当前环境禁用 executeJavascript 工具' : '脚本执行异常: 缺少javascript代码'
             return { isError: true as const, error, content: [{ type: 'text' as const, text: error }] }
@@ -436,32 +447,32 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         case 'searchTree':
           showMaskFor('observe')
           ret = await handleSearchTree(args, ctx)
-          getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+          await hideMaskAfterCall(signal)
           break
         // ─── 滚动类：仅呼吸灯，无静止鼠标图标 ───────────────────────────────
         case 'scroll':
           showMaskFor('observe')
           ret = await handleScroll(args, ctx)
-          getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+          await hideMaskAfterCall(signal)
           break
         // ─── 精准操作类：呼吸灯 + 鼠标图标 ─────────────────────────────────
         case 'click':
           showMaskFor('pointer')
           borderTargetElement(args.index)
           ret = await handleClick(args, ctx)
-          getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+          await hideMaskAfterCall(signal)
           break
         case 'fill':
           showMaskFor('pointer')
           borderTargetElement(args.index)
           ret = await handleFill(args, ctx)
-          getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+          await hideMaskAfterCall(signal)
           break
         case 'select':
           showMaskFor('pointer')
           borderTargetElement(args.index)
           ret = await handleSelect(args, ctx)
-          getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+          await hideMaskAfterCall(signal)
           break
         case 'hover':
           showMaskFor('pointer')
@@ -473,7 +484,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
             simulatorMask.setCursorPosition(frame.x + rect.left + rect.width / 2, frame.y + rect.top + rect.height / 2)
           }
           ret = await handleHover(args, ctx)
-          getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+          await hideMaskAfterCall(signal)
           break
         case 'clipboard':
           ret = await handleClipboard(args, ctx)
@@ -489,7 +500,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
           `${REF_ACTION_LABELS[args.action]}执行异常: ${error instanceof Error ? error.message : String(error)}`
         )
       }
-      getPageAgentToolConfig().removeMaskAfterToolCall && (await pageController.hideMask())
+      await hideMaskAfterCall(signal)
       if (args.action === 'executeJavascript') {
         let message = '脚本执行异常'
         try {
@@ -501,10 +512,45 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
       }
       throw error
     } finally {
-      if (args.action !== 'clipboard') {
+      if (!signal.aborted && args.action !== 'clipboard') {
         simulatorMask.removeBorderElement()
         hideCursorKeepMask()
       }
+    }
+  }
+  /**
+   * 页面离开时立即返回并中止动作。之后旧页面被销毁，或被浏览器冻结在往返缓存（bfcache）中：
+   * 冻结期间扩展的 scripting.executeScript 一直收不到结果；恢复后动作从冻结处继续，由 signal 阻止它再操作页面。
+   */
+  async function runPageAgentTool(args: PageAgentToolInput) {
+    const controller = new AbortController()
+    const ctx = createInvocationContext(sessionGeneration, controller.signal)
+    let onPageHide!: () => void
+    const left = new Promise<{ content: Array<{ type: 'text'; text: string }> }>((resolve) => {
+      onPageHide = () => {
+        // 使当前代次失效，未完成的动作不会写入新的状态基线
+        endTurn()
+        const text = describePageLeft(args?.action ?? 'unknown', ctx.currentAction)
+        resolve(
+          args?.action === 'batch'
+            ? createCodedErrorResult('BATCH_INTERRUPTED', `${text}未收到完整批次回执，剩余步骤执行状态未知。`, {
+                navigatedMidBatch: true,
+                url: location.href
+              })
+            : { content: [{ type: 'text', text }] }
+        )
+        // 动作可能永不结束，在此收起遮罩；clipboard 不使用遮罩，当前显示的遮罩属于宿主
+        simulatorMask.removeBorderElement()
+        hideCursorKeepMask()
+        if (args?.action !== 'clipboard' && getPageAgentToolConfig().removeMaskAfterToolCall) simulatorMask.hide()
+        controller.abort()
+      }
+    })
+    window.addEventListener('pagehide', onPageHide)
+    try {
+      return await Promise.race([executePageAgentTool(args, ctx), left])
+    } finally {
+      window.removeEventListener('pagehide', onPageHide)
     }
   }
 
@@ -551,7 +597,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
         inputSchema: zodToJsonSchema(inputSchema) as any,
         async execute(args: PageAgentToolInput) {
           try {
-            return await executePageAgentTool(args)
+            return await runPageAgentTool(args)
           } catch (error) {
             return { content: [{ type: 'text' as const, text: `异常: ${String(error)}` }] }
           }
@@ -571,7 +617,7 @@ export function registerPageAgentTool(options: PageAgentToolOptions = {}): Regis
     console.warn('[next-sdk] page-agent-tool 注册失败:', detail, err)
   })
 
-  setupPageAgentToolEventBridge(executePageAgentTool, pageController, {
+  setupPageAgentToolEventBridge(runPageAgentTool, pageController, {
     getRefMap: () => currentRefMap,
     endTurn
   })

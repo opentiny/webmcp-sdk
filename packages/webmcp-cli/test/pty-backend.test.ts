@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isProcessAlive } from '../src/bridge/daemon.js'
+import { isProcessAlive } from '../src/bridge/process-util.js'
+import { isWindows, stubPlatform } from './helpers/platform.js'
 import {
   describeSpawnHelperChmodError,
   killPtySession,
@@ -10,9 +11,7 @@ import {
   spawnHostPty
 } from '../src/bridge/pty-backend.js'
 
-const describePty = process.platform === 'win32' ? describe.skip : describe
-
-describePty('spawnHostPty', () => {
+describe.skipIf(isWindows)('spawnHostPty', () => {
   it('把输入送进交互式 shell，并把输出读回来', async () => {
     const cwd = mkdtempSync(path.join(tmpdir(), 'host-pty-'))
     const pty = spawnHostPty({ cwd, cols: 80, rows: 24, shell: '/bin/bash' })
@@ -68,9 +67,81 @@ describePty('spawnHostPty', () => {
   }, 20000)
 })
 
+describe.runIf(isWindows)('spawnHostPty（Windows）', () => {
+  it('复现：终端尚未就绪时关闭，node-pty 延后抛出 Signals not supported，host 因未捕获的异常退出', async () => {
+    const uncaught: unknown[] = []
+    const record = (err: unknown) => uncaught.push(err)
+    process.on('uncaughtException', record)
+    try {
+      for (let i = 0; i < 3; i++) {
+        const pty = spawnHostPty({ cwd: tmpdir(), cols: 80, rows: 24 })
+        pty.onData(() => {})
+        expect(pty.kill()).toBe(true)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 4000))
+    } finally {
+      process.off('uncaughtException', record)
+    }
+    expect(uncaught).toEqual([])
+  }, 20_000)
+
+  it('复现：关闭终端 5 秒后，node-pty 仍按旧 PID 结束进程，PID 已被复用时会误结束其他进程；应不再发送', async () => {
+    const signaled: number[] = []
+    const kill = process.kill.bind(process)
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal !== 0) signaled.push(pid)
+      return kill(pid, signal)
+    })
+    try {
+      const pty = spawnHostPty({ cwd: tmpdir(), cols: 80, rows: 24 })
+      pty.onData(() => {})
+      expect(pty.kill()).toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 7000))
+      expect(signaled).toEqual([])
+    } finally {
+      vi.restoreAllMocks()
+    }
+  }, 20_000)
+
+  it('读写终端，关闭后 shell 与前台进程都退出', async () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), '终端 '))
+    const pidFile = path.join(cwd, 'front.pid')
+    writeFileSync(
+      path.join(cwd, 'hang.js'),
+      `require('fs').writeFileSync('front.pid', String(process.pid))\nsetInterval(() => {}, 1000)\n`
+    )
+    const pty = spawnHostPty({ cwd, cols: 80, rows: 24 })
+    let output = ''
+    pty.onData((data) => (output += data))
+    pty.write('echo "MARK-$((40+2))"\r')
+    await vi.waitFor(() => expect(output).toContain('MARK-42'), { timeout: 15_000 })
+    pty.write('node hang.js\r')
+    await vi.waitFor(() => expect(existsSync(pidFile) && readFileSync(pidFile, 'utf8')).toBeTruthy(), {
+      timeout: 10_000
+    })
+    const pid = Number(readFileSync(pidFile, 'utf8'))
+
+    expect(pty.kill()).toBe(true)
+    await vi.waitFor(() => expect(isProcessAlive(pid)).toBe(false), { timeout: 5000 })
+  }, 40_000)
+})
+
 describe('killPtySession', () => {
+  let restorePlatform: () => void = () => {}
   afterEach(() => {
+    restorePlatform()
     vi.restoreAllMocks()
+  })
+
+  it('Windows 上不带信号参数关闭 node-pty，其他平台发 SIGHUP', () => {
+    const calls: unknown[][] = []
+    const term = { pid: 0, kill: (...args: unknown[]) => void calls.push(args) }
+    restorePlatform = stubPlatform('win32')
+    killPtySession(term)
+    restorePlatform()
+    restorePlatform = stubPlatform('linux')
+    killPtySession(term)
+    expect(calls).toEqual([[], ['SIGHUP']])
   })
 
   it('进程已不存在（ESRCH）视为终止成功', () => {

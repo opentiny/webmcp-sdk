@@ -24,7 +24,7 @@ on:
         description: '默认回显仓库 package.json 的版本，改成要发布的新 alpha/beta 后再运行。不会提交回仓库。清空则只查询 npm 最近一次发布（按发布时间，不是 latest 标签）。'
         required: false
         type: string
-        default: '0.1.2'
+        default: '0.2.0-alpha.1'
 
 # 定义工作流中的作业
 jobs:

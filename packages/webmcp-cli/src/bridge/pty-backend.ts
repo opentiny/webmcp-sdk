@@ -4,7 +4,8 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { constants } from 'node:os'
 import type { IPty } from 'node-pty'
-import { resolveShell } from './bash-executor.js'
+import { resolveShell } from './host-shells.js'
+import { windowsSystemExe } from './process-util.js'
 
 export interface HostPtyExit {
   exitCode: number | null
@@ -29,8 +30,9 @@ export interface SpawnHostPtyOptions {
   shell?: string
 }
 
+/** POSIX 用登录式交互 shell：浏览器启动的 host 环境很少，登录 shell 会读取 profile 补齐 PATH 等变量 */
 function interactiveArgs(shell: string): string[] {
-  if (process.platform !== 'win32') return ['-i']
+  if (process.platform !== 'win32') return ['-il']
   const base = path.basename(shell).toLowerCase()
   if (base === 'powershell.exe' || base === 'pwsh.exe') return ['-NoLogo']
   if (base === 'cmd.exe') return []
@@ -161,6 +163,15 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
+/**
+ * node-pty 关闭 Windows 终端时，要附加到 shell 的控制台查询进程列表并逐个结束；shell 已结束时查询失败，
+ * 5 秒后仍按 shell 的 PID 结束进程，而该 PID 可能已被其他进程复用。taskkill 已结束进程树，不需要这一步。
+ */
+function skipConsoleProcessKill(term: object): void {
+  const agent = (term as { _agent?: { _getConsoleProcessList?: () => Promise<number[]> } })._agent
+  if (agent?._getConsoleProcessList) agent._getConsoleProcessList = () => Promise.resolve([])
+}
+
 /** 终止 PTY 会话。已退出视为成功；其它失败且进程仍存活时返回 false。 */
 export function killPtySession(term: Pick<IPty, 'pid' | 'kill'>): boolean {
   const pid = term.pid
@@ -168,7 +179,10 @@ export function killPtySession(term: Pick<IPty, 'pid' | 'kill'>): boolean {
   if (pid && pid > 0) {
     if (process.platform === 'win32') {
       try {
-        const result = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 3000 })
+        const result = spawnSync(windowsSystemExe('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          timeout: 3000
+        })
         // 128：进程不存在；其它非零且进程仍在则视为失败
         if (result.error || (result.status !== 0 && result.status !== 128 && isPidAlive(pid))) {
           shellKillFailed = true
@@ -192,8 +206,13 @@ export function killPtySession(term: Pick<IPty, 'pid' | 'kill'>): boolean {
       }
     }
   }
+  // Windows 上不能提前到 taskkill 之前：断开时 host 关闭终端后立即退出，提前调用会让 host 进程残留
   try {
-    term.kill('SIGHUP')
+    // Windows 版 node-pty 不接受信号参数，终端未就绪时会延后抛错，下面的 catch 捕获不到，host 会随之退出
+    if (process.platform === 'win32') {
+      if (!shellKillFailed) skipConsoleProcessKill(term)
+      term.kill()
+    } else term.kill('SIGHUP')
   } catch {
     // node-pty 侧可能已退出
   }

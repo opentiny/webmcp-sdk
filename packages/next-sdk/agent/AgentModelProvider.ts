@@ -755,11 +755,11 @@ export class AgentModelProvider {
                 observationText = JSON.stringify(resultData)
               }
 
-              // 统一使用 XML 格式的 Observation，如果有截图，添加验证提示
+              // 统一使用 XML 格式的 Observation，如果有截图，说明附图来源
               let finalObservation = `<tool_response>\n${observationText}\n</tool_response>`
 
               if (screenshot) {
-                finalObservation += `\n请检查截图以确认操作是否成功。如果成功，请继续下一步；如果失败，请重试。`
+                finalObservation += `\n附图是该工具返回的截图。`
               }
 
               // 发送工具结果（符合 tiny-robot 格式，给 UI 展示用的，不包含 base64 防止卡顿）

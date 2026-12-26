@@ -3,6 +3,7 @@ import type { SnapshotKind } from './page-state-cache'
 import type { RefMap, RefAllocator } from './a11y-tree'
 import type { BatchStepAction } from './schema'
 import type { DetectedDialog } from './utils/dom'
+import type { beginAction } from './utils/network'
 
 export const REF_NOT_PRESENTED_ERROR_CODE = 'REF_NOT_PRESENTED' as const
 export const SESSION_RESET_ERROR_CODE = 'SESSION_RESET' as const
@@ -114,13 +115,13 @@ export function createStaleRefErrorResult(
   rev: number
 ): PageAgentToolErrorResult {
   const actionLabel = REF_ACTION_LABELS[action]
-  const message = `${actionLabel}失败 [${REF_NOT_PRESENTED_ERROR_CODE}]: ref 索引 #${index} 不在最新页面快照中（元素可能已移除或尚未获取最新快照），请先调用 browserState 获取最新状态后重试。`
+  const message = `${actionLabel}未执行 [${REF_NOT_PRESENTED_ERROR_CODE}]: ref 索引 #${index} 不在最新页面快照中（元素可能已移除，或尚未获取快照）`
   return createCodedErrorResult(REF_NOT_PRESENTED_ERROR_CODE, message, { index, url, rev })
 }
 
 /** 构建单轮结束/会话重置拦截过期续体的错误响应 */
 export function createSessionResetErrorResult(url: string): PageAgentToolErrorResult {
-  const message = `当前对话轮次已结束或会话已重置 [${SESSION_RESET_ERROR_CODE}]: 前序未完成操作的状态回写已忽略（若 DOM 操作已触发可能已生效），请重新调用 browserState 获取最新页面状态。`
+  const message = `当前对话轮次已结束或会话已重置 [${SESSION_RESET_ERROR_CODE}]: 前序未完成操作的状态回写已忽略（若 DOM 操作已触发可能已生效），本次没有返回页面状态`
   return createCodedErrorResult(SESSION_RESET_ERROR_CODE, message, { url })
 }
 
@@ -159,6 +160,10 @@ export interface ActionContext {
   getSessionId?: () => string
   getCurrentRev?: () => number
   getRef?: (index: number) => HTMLElement | undefined
+  /** 页面离开时中止。旧页面从往返缓存（bfcache）恢复后会继续执行，每次等待之后、操作页面之前都要检查 */
+  signal: AbortSignal
+  /** 本次调用登记的动作，由 handler 在 beginAction() 时写入；页面离开时据此说明动作进度 */
+  currentAction?: ReturnType<typeof beginAction>
   pageController: PageController
   refAllocator: RefAllocator
   setRefMap: (map: RefMap) => void
@@ -190,7 +195,14 @@ export interface BatchExecutionSummary {
   totalSteps: number
   completedCount: number
   elapsedMs: number
-  interruptedReason?: 'dialog_opened' | 'validation_error' | 'url_changed' | 'session_reset' | 'timeout' | 'step_failed'
+  interruptedReason?:
+    | 'dialog_opened'
+    | 'validation_error'
+    | 'url_changed'
+    | 'navigation_pending'
+    | 'session_reset'
+    | 'timeout'
+    | 'step_failed'
   failedStep?: BatchStepReport
   steps: BatchStepReport[]
   remainingStepIds: string[]

@@ -7,7 +7,7 @@ import { REF_ACTION_LABELS, type ActionContext } from '../context'
 import { getPageAgentToolConfig } from '../tool-config'
 import { fastSelectOptionElement } from '../utils/fast-actions'
 
-export async function performSelect(el: HTMLElement, args: any) {
+export async function performSelect(el: HTMLElement, args: any, signal?: AbortSignal) {
   // 若 ref 指向 shadow host，解析其内部真正的 <select>（与 fill 一致）
   let targetSelect: HTMLSelectElement | null = null
   // 按 tagName 判断：同源 iframe 内的元素属于另一个 realm，instanceof HTMLSelectElement 为 false
@@ -40,6 +40,7 @@ export async function performSelect(el: HTMLElement, args: any) {
     throw new Error(`${REF_ACTION_LABELS.select}结果: 元素 ${args.index} 的选项「${label}」已禁用，不能选择`)
   }
 
+  signal?.throwIfAborted()
   if (getPageAgentToolConfig().executionMode === 'fast') {
     fastSelectOptionElement(targetSelect, match.option)
     return
@@ -57,10 +58,13 @@ export async function handleSelect(args: any, ctx: ActionContext) {
   const resolved = await ctx.resolveRefOrError('select', args.index)
   if (!resolved.ok) return resolved.error
   const el = resolved.el
-  const action = beginAction()
+  ctx.signal.throwIfAborted()
+  const action = (ctx.currentAction = beginAction({ isCancelled: () => ctx.signal.aborted }))
   try {
-    await performSelect(el, args)
+    await performSelect(el, args, ctx.signal)
+    ctx.signal.throwIfAborted()
     const settleNote = await action.settle()
+    ctx.signal.throwIfAborted()
     return withSettleNote(await ctx.buildBrowserStateResponse(mode), settleNote)
   } catch (error) {
     return ctx.actionError(error instanceof Error ? error.message : 'select failed')
@@ -108,7 +112,7 @@ function matchOption(
   const passes: Array<(o: HTMLOptionElement) => boolean> = [
     (o) => optionLabel(o) === wanted,
     (o) => o.value === text,
-    (o) => optionLabel(o).toLowerCase() === wanted.toLowerCase(),
+    (o) => optionLabel(o).toLowerCase() === wanted.toLowerCase()
   ]
   const masked = sensitive ? '（含数字的部分已打码）' : ''
   for (const pass of passes) {
@@ -118,7 +122,7 @@ function matchOption(
       const byValue = matched.filter((o) => o.value === text)
       if (byValue.length === 1) return { option: byValue[0] }
       return {
-        error: `中有 ${matched.length} 个选项与「${text}」匹配，请改用 value 指定${masked}：${describeOptions(matched, sensitive)}`
+        error: `中有 ${matched.length} 个选项与「${text}」匹配，未选择${masked}：${describeOptions(matched, sensitive)}`
       }
     }
   }

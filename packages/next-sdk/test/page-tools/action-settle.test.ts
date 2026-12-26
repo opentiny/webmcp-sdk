@@ -135,6 +135,7 @@ const xhrLoadAfter = (delayMs: number) => (xhr: XMLHttpRequest) =>
 
 const contextFor = (el: HTMLElement, snapshots: string[]) =>
   ({
+    signal: new AbortController().signal,
     resolveRefOrError: async () => ({ ok: true, el }),
     buildBrowserStateResponse: async () => {
       snapshots.push(document.body.textContent ?? '')

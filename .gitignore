@@ -47,3 +47,5 @@ packages/next-wiki/doc/.vitepress/cache
 .claude
 .cursor
 .agent
+.arts
+.security

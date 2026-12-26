@@ -1,14 +1,16 @@
 # Spec：宿主机命令与交互终端 - design.md
 
+> 部分取代：下文的 `bridge-client.ts`、`bridge-client.test.ts` 已删除，扩展一侧的桥接由 `src/bridge/native-host.ts`（测试 `test/native-host.test.ts`）实现；「扩展 socket 的 `bufferedAmount`」改为 host stdout 的 `writableLength`；「新扩展连接替换 socket 前 `disposeAll()`」不再适用（每个扩展连接对应一个 host 进程，连接结束时 host 结束全部终端后退出）。见 `REQ-20261214-wxt-native-messaging`。非法请求 id 的规则不变。
+
 ## 方案概述
 
 一次性命令继续用 execa。非 Windows 且 `tty: true` 时，由 Python `pty.fork` 提供终端 stdout，并把子进程 stdin 换成 `/dev/null`，使只读 stdin 的命令立刻遇到 EOF。
 
 交互终端继续用 node-pty，但改成打开会话时再 `require`。包清单把它放进 `optionalDependencies`。安装脚本把各平台 `spawn-helper` 设为 `0755`；运行时 chmod 遇到 `EPERM`/`EACCES` 时，把原因写进启动失败输出。
 
-超时由调用方自己计时。POSIX 上子进程 `detached`，超时后对进程组发 `SIGTERM`，两秒后再 `SIGKILL` 并销毁仍被占用的输出管道。Windows 用 `taskkill /T /F`。
+超时由调用方自己计时。POSIX 上子进程 `detached`，超时后对进程组发 `SIGTERM`，两秒后再 `SIGKILL` 并销毁仍被占用的输出管道。Windows 用 `taskkill /T /F`。结束进程失败时再等 1 秒就返回超时，不等命令自己退出。
 
-终端关闭时先用 `ps` 找到 shell 的子孙进程并 `SIGKILL`（前台作业会另起进程组，且可能忽略 `SIGHUP`），再对 shell 发 `SIGHUP`。Windows 使用 `taskkill /T /F`。扩展 socket 的 `bufferedAmount` 超过 1MiB 时暂停 PTY 读取，降到一半以下后恢复。新扩展连接在替换 socket 之前 `disposeAll()`。
+终端关闭时先用 `ps` 找到 shell 的子孙进程并 `SIGKILL`（前台作业会另起进程组，且可能忽略 `SIGHUP`），再对 shell 发 `SIGHUP`。Windows 先用 `taskkill /T /F`，再不带信号参数调用 node-pty 的 `kill()`。扩展 socket 的 `bufferedAmount` 超过 1MiB 时暂停 PTY 读取，降到一半以下后恢复。新扩展连接在替换 socket 之前 `disposeAll()`。
 
 ## 涉及模块 / 文件
 

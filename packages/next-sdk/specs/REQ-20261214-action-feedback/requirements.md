@@ -31,7 +31,7 @@
 
 - `click`、`fill`、`select`、`scroll` 的动作窗口（`beginAction()` 到 `settle()` 结束）内：
   - 采集新插入或文本发生变化的 `role="status"`、`role="alert"`、`aria-live="polite"`、`aria-live="assertive"` 节点，以及新插入的 `role="dialog"`、`role="alertdialog"` 节点的文本，写入结果的 `announcements` 字段；按完整文本去掉重复文本、以及文本已包含在外层候选中的内层候选后，超过 3 条时，未列出的条数写入 `announcementsMore` 字段。每个节点报告它在动作窗口内最近一次可见时的非空文本：节点之后被隐藏、被移除或文字被清空时，仍报告该文本；同一任务内插入又移除、从未可见的节点不报告。节点插入时隐藏、在窗口内因自身、祖先或后代的 `hidden`、`aria-hidden`、`style`、`class` 变化而显示时，报告显示后的文本。新插入的弹窗、以及 live region 内新插入的提示，其后代在窗口内新增或改变可见文字时，报告整个节点更新后的文本。live region 按屏幕阅读器的播报范围取文本：变化所在的 live region 根（自身或最近一个有 live 值的祖先，合法的显式 `aria-live` 优先于角色的隐含值）为 `off` 时不采集，新插入的 `role="status"` / `"alert"` 节点显式设为 `aria-live="off"` 时也不采集；`aria-atomic="true"` 或未声明 `aria-atomic` 的 `role="status"` / `"alert"` 区域取整个区域，其他区域只取新插入或文字变化的元素；变化的是非 atomic 区域的直接文本子节点时，只取该文本节点。文本跳过读取时的敏感表单控件。
-  - 记录动作窗口内开始的非 `GET` / `HEAD` 的 `fetch` / XHR 请求。`responseMode` 为 `diff` 且 Diff 为 `# (no changes)` 时，如果有这类请求，结果增加 `actionNote` 字段，说明观察到的请求及其结果（HTTP 状态码、未收到响应、状态不可读或未完成）、页面快照没有变化、无法确认业务结果、页面可能在请求结束数秒后才显示结果，提示先等待再检查页面、不要重复执行。
+  - 记录动作窗口内开始的非 `GET` / `HEAD` 的 `fetch` / XHR 请求。`responseMode` 为 `diff` 且 Diff 为 `# (no changes)` 时，如果有这类请求，结果增加 `actionNote` 字段，说明观察到的请求及其结果（HTTP 状态码、未收到响应、状态不可读或未完成）、页面快照没有变化、页面可能在请求结束数秒后才显示结果、快照没有变化不代表操作没有生效。
 - 工具说明列出 `announcements`、`announcementsMore`、`waitResult`、`actionNote` 字段；「操作后不需要再调用 `browserState`」的说明注明结果带 `waitResult` 或 `actionNote` 时除外。
 
 ### Out of Scope
@@ -80,7 +80,7 @@
    - 验收：非 atomic 区域插入注释节点，结果不含 `announcements`。
    - 验收：`role="status"` 或 `role="alert"` 显式设为 `aria-live="off"`，或 `role="status"` 内设为 `aria-live="off"` 的子区域，动作后文字改为「保存成功」，结果不含 `announcements`；设为 `off` 的容器内的 `role="status"` 或 `aria-live="polite"` 区域、以及 `aria-live` 取值非法的 `role="status"`，文字改变时 `announcements` 为 `["保存成功"]`。
    - 验收：点击后插入 `role="alert"` 且 `aria-live="off"` 的提示「保存成功」，以及视觉隐藏的播报节点（`role="alert"`、`aria-live="polite"`），播报节点 32ms 后写入「Notification 保存成功 撤销」，`announcements` 为 `["Notification 保存成功 撤销"]`。
-5. 作为 Agent，动作发出写请求而页面暂未变化时，我希望知道结果无法确认，而不是判断动作没有生效。
+5. 作为 Agent，动作发出写请求而页面暂未变化时，我希望知道工具观察到了哪些请求，而不是判断动作没有生效。
    - 验收：点击发出 `POST /api/submit?token=abc` 且请求立即完成、页面不变，结果的 `actionNote` 包含 `POST /api/submit`，不含 `token`，不含「成功」。
    - 验收：同时出现提示时，`announcements` 与 `actionNote` 都返回。
    - 验收：`fetch` 的 `POST` 地址无法解析且带用户信息（含前导空格、多余斜杠）时，`actionNote` 包含 `POST [无效地址]（未收到响应）`，不含用户信息。
