@@ -17,7 +17,7 @@ import {
   toWxtRunArgs
 } from './parse-run-args'
 import { stateCommand } from './commands/state'
-import { runCommand } from './commands/run'
+import { isPageExecutionFailure, runCommand } from './commands/run'
 import { setClipboard } from './commands/clipboard'
 import {
   tabsOpenCommand,
@@ -32,7 +32,7 @@ import packageJson from '../package.json'
 // ─── WXT 模式预检：在 Commander 解析前提取 --mode 参数 ──────────────────────
 // 支持：--mode wxt / --mode cdp / WEBMCP_MODE=wxt 环境变量
 function extractMode(argv: string[]): { mode: 'cdp' | 'wxt'; filteredArgv: string[] } {
-  let mode: 'cdp' | 'wxt' = (process.env.WEBMCP_MODE === 'wxt') ? 'wxt' : 'cdp'
+  let mode: 'cdp' | 'wxt' = process.env.WEBMCP_MODE === 'wxt' ? 'wxt' : 'cdp'
   const filteredArgv: string[] = []
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--mode' && argv[i + 1]) {
@@ -59,7 +59,7 @@ function parseTabId(id?: string): string | undefined {
 }
 
 /** 解析 browserState 返回文本：新格式为纯 JSON；兼容旧前缀 / 尾部告警 */
-function tryParseBrowserStateText(text: string): Record<string, unknown> & { content: string } | null {
+function tryParseBrowserStateText(text: string): (Record<string, unknown> & { content: string }) | null {
   const tryParse = (jsonStr: string) => {
     try {
       const parsed = JSON.parse(jsonStr) as Record<string, unknown>
@@ -93,13 +93,17 @@ function cleanOldLogs(baseDir: string, logDir: string) {
     // 1. 清理原本根目录下的旧版单文件和旧版日期文件
     const oldLogFile = path.join(baseDir, 'webmcp-cli.log')
     if (fs.existsSync(oldLogFile)) {
-      try { fs.unlinkSync(oldLogFile) } catch {}
+      try {
+        fs.unlinkSync(oldLogFile)
+      } catch {}
     }
     if (fs.existsSync(baseDir)) {
       const baseFiles = fs.readdirSync(baseDir)
       for (const file of baseFiles) {
         if (/^webmcp-cli-\d{4}-\d{2}-\d{2}\.log$/.test(file)) {
-          try { fs.unlinkSync(path.join(baseDir, file)) } catch {}
+          try {
+            fs.unlinkSync(path.join(baseDir, file))
+          } catch {}
         }
       }
     }
@@ -195,6 +199,16 @@ function formatLogResult(result: any): string {
 function writeLog(commandName: string, args: any, result: any, error?: any) {
   try {
     const baseDir = process.env.WEBMCP_WORKSPACE || path.join(os.homedir(), '.webmcp_chrome_profile')
+    // 日志不得保存展开前后的页面参数、快照及可能回显输入的异常。
+    if (
+      commandName === 'wxt' ||
+      commandName === 'wxt:run' ||
+      (commandName === 'run' && args?.toolName === 'page-agent-tool')
+    ) {
+      args = { toolName: args?.toolName }
+      result = { failed: Boolean(error || result?.isError || result?.success === false) }
+      error = undefined
+    }
     const logDir = path.join(baseDir, 'logs')
     if (!fs.existsSync(logDir)) {
       fs.mkdirSync(logDir, { recursive: true })
@@ -212,7 +226,11 @@ function writeLog(commandName: string, args: any, result: any, error?: any) {
     } else if (result) {
       logText += `RESULT:\n`
       const formattedResult = formatLogResult(result)
-      logText += formattedResult.split('\n').map(line => `  ${line}`).join('\n') + '\n'
+      logText +=
+        formattedResult
+          .split('\n')
+          .map((line) => `  ${line}`)
+          .join('\n') + '\n'
     } else {
       logText += `RESULT: null\n`
     }
@@ -236,8 +254,8 @@ program
   .name('webmcp-cli')
   .description(
     'WebMCP CLI — 支持两种浏览器连接模式：\n' +
-    '  --mode cdp（默认）: 基于 Puppeteer + CDP 直连浏览器（独立 profile）\n' +
-    '  --mode wxt        : 经浏览器扩展与本机组件桥接（复用用户数据）'
+      '  --mode cdp（默认）: 基于 Puppeteer + CDP 直连浏览器（独立 profile）\n' +
+      '  --mode wxt        : 经浏览器扩展与本机组件桥接（复用用户数据）'
   )
   .version(packageJson.version)
   .option('-w, --workspace <path>', '指定自定义的浏览器工作空间（用户配置目录）路径，仅 CDP 模式有效')
@@ -311,11 +329,11 @@ program
       })
       writeLog('run', { ...rawArgs, finalArgsJson }, result)
       console.log(formatLogResult(result))
+      if (isPageExecutionFailure(toolName, JSON.parse(finalArgsJson)?.action, result)) process.exitCode = 1
     } catch (error: unknown) {
       handleCommandError(error, 'run', { ...rawArgs, finalArgsJson })
     }
   })
-
 
 program
   .command('clipboard <content>')
@@ -424,7 +442,7 @@ if (CLI_MODE === 'wxt') {
   // 命令名用固定值：原始参数可能含已移除选项的凭据，不能写进错误输出与日志
   // native-host 由清单包装脚本以固定参数启动；其余命令读原始参数，--mode 与其他选项一起按原顺序解析
   void handleWxtMode(FILTERED_ARGV.slice(2), process.argv.slice(2)).catch((error: unknown) => {
-    handleCommandError(error, 'wxt', {})
+    handleCommandError(error, FILTERED_ARGV[2] === 'run' ? 'wxt:run' : 'wxt', {})
   })
 } else {
   // CDP 模式（默认）：走 Commander 原有逻辑，完全向后兼容
@@ -505,6 +523,7 @@ async function handleWxtMode(filteredArgv: string[], argv: string[]): Promise<vo
   let stateTabId: number | undefined
   let runArgs: ReturnType<typeof toWxtRunArgs> | undefined
   let agentRunArgs: ReturnType<typeof toAgentRunArgs> | undefined
+  let parsedWxtToolArgs: Record<string, unknown> = {}
   if (command === 'state') {
     rejectExtraArgs(commandArgs, 'state 只接受 --tab 与 --json')
     const tabValue = options.values['--tab']?.[0]
@@ -512,6 +531,7 @@ async function handleWxtMode(filteredArgv: string[], argv: string[]): Promise<vo
   } else if (command === 'run') {
     runArgs = toWxtRunArgs(options)
     if (!runArgs.toolName) throw new Error('请提供工具名称')
+    parsedWxtToolArgs = runArgs.argsJson ? JSON.parse(runArgs.argsJson) : {}
   } else if (command === 'agent run') {
     agentRunArgs = toAgentRunArgs(options)
   }
@@ -533,9 +553,10 @@ async function handleWxtMode(filteredArgv: string[], argv: string[]): Promise<vo
         break
       }
       case 'run': {
-        const { toolName, argsJson, tabId } = runArgs!
-        const toolArgs = argsJson ? JSON.parse(argsJson) : {}
+        const { toolName, tabId } = runArgs!
+        const toolArgs = parsedWxtToolArgs
         const result = await adapter.callTool(toolName!, toolArgs, tabId)
+        if (isPageExecutionFailure(toolName!, toolArgs?.action, result)) process.exitCode = 1
         console.log(JSON.stringify(result, null, 2))
         break
       }
@@ -578,7 +599,8 @@ async function handleWxtMode(filteredArgv: string[], argv: string[]): Promise<vo
 }
 
 function printWxtHelp(): void {
-  console.log(`
+  console.log(
+    `
 webmcp-cli --mode wxt — WXT 桥接模式（经浏览器扩展操作页面，复用用户数据）
 
 命令：
@@ -609,5 +631,6 @@ webmcp-cli --mode wxt — WXT 桥接模式（经浏览器扩展操作页面，�
   webmcp-cli --mode wxt --browser edge state
   webmcp-cli --mode wxt agent run "帮我把商品加入购物车"
   webmcp-cli --mode wxt mcp --agent
-  `.trim())
+  `.trim()
+  )
 }

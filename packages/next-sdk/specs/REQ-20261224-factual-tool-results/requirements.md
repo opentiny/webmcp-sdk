@@ -38,7 +38,7 @@
 - 自主 Agent 规则 `page-agent-agent-rules.md`。
 - 给使用者看的安装、连接与配置提示，以及扩展界面文案。
 - 整页跳转相关的 `waitResult` 与页面离开说明，见 `REQ-20261223-action-navigation-wait`。
-- 错误码、字段名与返回结构：保持不变，包括 CLI 跳转结果中的 `success: true` 与 `navigatedTo`。
+- 错误码、字段名与返回结构：保持不变，包括 CLI 单步跳转结果中的 `success: true` 与 `navigatedTo`。batch 未获得完整回执时遵循批处理契约，`success: false` / `navigatedMidBatch` 表示剩余步骤状态未知。
 
 ## 用户故事与验收标准
 

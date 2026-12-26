@@ -64,3 +64,7 @@ flowchart LR
 - **扩展需同时升级。** 协议主版本为 `2`，旧扩展（WebSocket）与新 CLI 不能互通。
 - **并发安装。** 未加跨进程锁：两条 `install` 同时运行时，后写入的清单可能覆盖先写入的 `allowed_origins`，重新执行安装可恢复；npm 安装后的版本复核也不能排除两个安装器同时通过的情况。
 - **旧守护进程。** 升级后旧守护进程不会自动退出，但不影响 host；`install` 与 `doctor` 提示用户手动停止。
+
+### 页面工具派发预算
+
+原 WebSocket 客户端的 page-agent-tool 派发截止时间约束迁至 `HostConnection.call`；与 `send` 的默认 30 秒/显式 timeoutMs 同口径取截止时间，保留更早输入值，不改变 host 路由、session 或 tabId。

@@ -31,7 +31,7 @@
     "postinstall": "node scripts/ensure-pty-helper.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:browser": "vitest run --config vitest.e2e.config.ts"
+    "test:browser": "pnpm -F @opentiny/next-sdk build:runtime && vitest run --config vitest.e2e.config.ts"
   },
   "keywords": [
     "chrome",

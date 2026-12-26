@@ -9,6 +9,7 @@ import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import {
   BRIDGE_ERROR_CODE,
+  BRIDGE_METHODS,
   INBOUND_FRAME_LIMIT,
   PROTOCOL_VERSION,
   SUB_AGENT_PROGRESS_EVENT,
@@ -307,6 +308,19 @@ export class HostConnection extends EventEmitter {
   }
 
   call(method: string, params: Record<string, unknown> = {}, options: CallOptions = {}): Promise<unknown> {
+    // Preserve the page dispatch deadline across the native host and its queue.
+    if (method === BRIDGE_METHODS.TOOL_CALL && params.toolName === 'page-agent-tool') {
+      const args = (params.toolArgs ?? {}) as Record<string, unknown>
+      const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS)
+      params = {
+        ...params,
+        toolArgs: {
+          ...args,
+          dispatchDeadlineMs:
+            typeof args.dispatchDeadlineMs === 'number' ? Math.min(args.dispatchDeadlineMs, deadline) : deadline
+        }
+      }
+    }
     return this.send({ jsonrpc: '2.0', method, params }, options)
   }
 

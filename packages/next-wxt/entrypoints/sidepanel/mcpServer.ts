@@ -249,6 +249,20 @@ export const setupLocalTools = () => {
 
             // 结果为空：执行期间页面离开，或原文档连同脚本已销毁
             if (!res) {
+              if (tool.name === 'page-agent-tool' && (args as { action?: string } | null)?.action === 'batch') {
+                const error = 'batch 返回完整回执前当前页面已离开，剩余步骤执行状态未知，离开后的页面内容未检查。'
+                return {
+                  isError: true,
+                  error,
+                  errorCode: 'BATCH_INTERRUPTED',
+                  content: [
+                    {
+                      type: 'text',
+                      text: JSON.stringify({ error, errorCode: 'BATCH_INTERRUPTED', navigatedMidBatch: true })
+                    }
+                  ]
+                }
+              }
               return {
                 content: [
                   {

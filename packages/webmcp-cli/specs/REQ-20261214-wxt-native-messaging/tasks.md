@@ -24,3 +24,5 @@
 - [x] T24：上报可用的 shell，`system/bash` 按 `shell` 参数执行（AC31、AC34、AC35，`test/bash-executor.test.ts`、`test/native-host.test.ts`）
 - [x] T22：`ci-test.yml` 增加 Windows 单元测试
 - [ ] T23：Windows 真机验证：有界面的 Chrome 与 Edge、真实扩展、文件夹对话框、是否闪现控制台窗口、中文版系统，以及受组策略管理的电脑
+
+- [x] 合并 batch PR：`test/native-host.test.ts` 验证 page-agent-tool 截止时间透传及参数不变（本机 Native Messaging 测试 harness）。

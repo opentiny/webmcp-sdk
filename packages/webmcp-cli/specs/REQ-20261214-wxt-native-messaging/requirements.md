@@ -242,3 +242,7 @@ webmcp-cli --mode wxt install --refresh-env
 - [x] AC1–AC35 有对应单元测试（见 `tasks.md`）并通过
 - [x] 旧 Spec 与 `README.md`、`docs/` 中的 Token、端口、守护进程描述已更新
 - [x] macOS 端到端验证通过（见 `tasks.md` T8）
+
+### 与顺序批处理的兼容
+
+`HostConnection.call` 发送 `page-agent-tool` 的 `tool/call` 前，将客户端响应截止时间（Unix 毫秒）写入 `toolArgs.dispatchDeadlineMs`，若调用方已提供更早的截止时间则保留较早值；其他工具及原始参数对象不变。SDK 按该绝对时间拒绝过期排队动作，批次失败和脚本失败保持非零退出码。

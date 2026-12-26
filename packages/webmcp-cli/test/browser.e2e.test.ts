@@ -3,7 +3,7 @@
  * 依赖：已执行 `pnpm build`；CI 可通过 CHROME_PATH 指定 Chrome。
  */
 import { spawnSync } from 'child_process'
-import { existsSync, mkdtempSync, rmSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync, readFileSync, readdirSync } from 'fs'
 import http from 'http'
 import os from 'os'
 import path from 'path'
@@ -97,7 +97,7 @@ describe('webmcp-cli browser e2e', () => {
     ...process.env,
     WEBMCP_WORKSPACE: workspace,
     WEBMCP_CDP_PORT: String(cdpPort),
-    WEBMCP_HEADLESS: '1',
+    WEBMCP_HEADLESS: '1'
   }
 
   let openedTabId = ''
@@ -107,7 +107,7 @@ describe('webmcp-cli browser e2e', () => {
       env: cliEnv,
       encoding: 'utf-8',
       timeout: timeoutMs,
-      maxBuffer: 10 * 1024 * 1024,
+      maxBuffer: 10 * 1024 * 1024
     })
     const stdout = result.stdout || ''
     const stderr = result.stderr || ''
@@ -115,9 +115,7 @@ describe('webmcp-cli browser e2e', () => {
       throw result.error
     }
     if (result.status !== 0) {
-      throw new Error(
-        `exit ${result.status}\nstdout:\n${stdout.slice(-1500)}\nstderr:\n${stderr.slice(-1500)}`
-      )
+      throw new Error(`exit ${result.status}\nstdout:\n${stdout.slice(-1500)}\nstderr:\n${stderr.slice(-1500)}`)
     }
     return { stdout, stderr, json: extractJson(stdout) }
   }
@@ -129,11 +127,7 @@ describe('webmcp-cli browser e2e', () => {
   })
 
   afterAll(async () => {
-    const bases = [
-      `http://127.0.0.1:${cdpPort}`,
-      `http://[::1]:${cdpPort}`,
-      `http://localhost:${cdpPort}`,
-    ]
+    const bases = [`http://127.0.0.1:${cdpPort}`, `http://[::1]:${cdpPort}`, `http://localhost:${cdpPort}`]
     for (const base of bases) {
       try {
         await httpGet(`${base}/json/version`, 800)
@@ -175,20 +169,48 @@ describe('webmcp-cli browser e2e', () => {
       'page-agent-tool',
       JSON.stringify({ action: 'browserState', responseMode: 'full' }),
       '-t',
-      openedTabId,
+      openedTabId
     ])
     expect(json.error).toBeUndefined()
     const content = json.content
     const hasArrayContent = Array.isArray(content) && content.length > 0
-    const text = hasArrayContent
-      ? content[0]?.text
-      : typeof json.text === 'string'
-        ? json.text
-        : undefined
+    const text = hasArrayContent ? content[0]?.text : typeof json.text === 'string' ? json.text : undefined
     const looksLikeBrowserState =
       typeof text === 'string' &&
       ((text.trim().startsWith('{') && text.includes('"url"')) || text.includes('浏览器状态'))
     expect(hasArrayContent || looksLikeBrowserState).toBe(true)
+  })
+
+  it('复现：page-agent-tool 的批处理参数及解析错误不写入持久日志', () => {
+    // 复现：抛错脚本不能仅打印异常后以 0 退出。
+    const script = JSON.stringify({ action: 'executeJavascript', script: 'throw new Error("x")' })
+    const thrown = spawnSync(process.execPath, [binPath, 'run', 'page-agent-tool', script, '-t', openedTabId], {
+      env: cliEnv,
+      encoding: 'utf-8',
+      timeout: 30_000
+    })
+    expect(thrown.status).toBe(1)
+    expect(extractJson(thrown.stdout)).toMatchObject({ isError: true, error: expect.stringContaining('x') })
+    const secret = 'log-marker-590'
+    // 复现：失败回执保留在 stdout，同时 shell 必须收到非零退出码。
+    const args = JSON.stringify({ action: 'batch', steps: [{ action: 'fill', index: 9999, text: secret }] })
+    const failed = spawnSync(process.execPath, [binPath, 'run', 'page-agent-tool', args, '-t', openedTabId], {
+      env: cliEnv,
+      encoding: 'utf-8',
+      timeout: 30_000
+    })
+    expect(failed.status).toBe(1)
+    expect(extractJson(failed.stdout)).toMatchObject({ isError: true, errorCode: 'REF_NOT_PRESENTED' })
+    expect(() => runCli(['run', 'page-agent-tool', '{' + secret])).toThrow()
+    // 复现：WXT 在解析错误时也不得持久化原始参数或异常。
+    expect(() => runCli(['--mode', 'wxt', 'run', 'page-agent-tool', secret])).toThrow()
+    const dir = path.join(workspace, 'logs')
+    const logs = readdirSync(dir)
+      .map((name) => readFileSync(path.join(dir, name), 'utf8'))
+      .join('')
+    expect(logs).toContain('page-agent-tool')
+    expect(logs).toContain('COMMAND: wxt:run')
+    expect(logs).not.toContain(secret)
   })
 
   it('工具执行期间页面跳转：说明跳转地址与没有收到返回结果，不写执行完成', () => {

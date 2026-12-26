@@ -4,7 +4,7 @@
 
 点击、填写、选择、悬浮等需要元素索引的动作须传入元素的 `#N` 编号。当前上下文还没有该页面有效的 `#N` 时，先调用 `browserState` 或 `searchTree` 获取；操作动作（`click`、`fill`、`select`、`hover`、`scroll`）成功执行后工具会返回最新页面状态，一般不需要再单独调用 `browserState`（`clipboard` 与 `executeJavascript` 返回各自动作的执行结果）；结果带 `waitResult` 或 `actionNote` 时，返回的页面状态可能还没有包含操作结果。
 
-动作执行期间当前页面离开（跳转、刷新、关闭）时，返回一段纯文本说明，不是页面状态：写明动作进度，以及观察到的跳转目标和请求。新页面的内容未检查，原页面的 `#N` 编号在新页面中无效。
+单步动作执行期间当前页面离开（跳转、刷新、关闭）时，返回一段纯文本说明，不是页面状态：写明动作进度，以及观察到的跳转目标和请求。新页面的内容未检查，原页面的 `#N` 编号在新页面中无效。batch 观察到整页跳转但页面未切换时返回 partial / navigation_pending；页面已离开时返回 BATCH_INTERRUPTED，不含完整回执，剩余步骤状态未知。
 
 <browser_state>
 
@@ -114,3 +114,20 @@ Diff 格式示例如下：
   </browser_rules>
 
 
+
+<batch_contract>
+- action: 'batch' 用 steps 数组顺序执行同屏已知的 click/fill/select/scroll/hover，默认最多 20 步（宿主可调至 50）。禁止嵌套 batch、executeJavascript、browserState、searchTree、clipboard。
+- 每步可带唯一 id、expect: { role?, name? } 和 settle: 'after' | 'none' | 'ready'。提供 `expect` 时只能包含 `role`、`name`，至少提供一项，每项必须含非空白字符。带 `expect` 的 `scroll` 必须指定 `index`。fill/select 需要 text，指针动作需要有效 index。只用实际获取的 #N，禁止盲猜尚未渲染的编号。按级联依赖分段；不可逆提交、支付、删除按钮必须独立调用，不与前置填表混批。
+- 推荐携带最新 browserState 的 sessionId 与 expectedRev。批次等待页面共享锁后才验证版本；INVALID_BATCH_INPUT / STALE_BATCH_CONTEXT 不执行动作。
+- settlePolicy 默认 smart：fill 仅让出事件循环，其余动作轻量等待；each 每步完整等待，endOnly 延至批末；after 强制普通完整等待；ready 是显式依赖屏障，等待同批已观测的所有未完成请求和新增/激活加载指示落定以及 DOM 静默，预算为整批剩余 deadline。超时停止后续步；无信号的迟发副作用不能保证，仍按依赖分段并重新核实。timeoutMs 默认 20000（500–25000，包含排队）。同页工具串行，只有 clipboard 免锁。
+- 整页跳转或页面离开后重新读取新页面，不继续使用旧编号或盲目重试。
+- 返回顶层快照和 batch（status、completedCount、steps、failedStep、remainingStepIds）。批末只发布一次状态，rev +1。completedCount 仅计已完成 DOM 派发，不证明业务成功；需读回预期值/业务状态。排队期间独立计时，会话已失效时优先返回 SESSION_RESET，其他情况到期返回 BATCH_TIMEOUT（仅附 url、rev、sessionId，无快照和 batch），不释放前序锁，过期任务永久跳过。若获锁回调先运行，按会话、限额、上下文、截止时间顺序校验，前序任务推进 rev 时可先返回 STALE_BATCH_CONTEXT。执行中超时或 partial 通常附 full 快照。若 snapshotUnavailable 为 true，仅凭 batch 回执不能判断业务结果，先重新获取 browserState。cancelled 为 SESSION_RESET + 轻量 batch，不污染新会话。
+- 新弹窗/校验错误（含旧节点隐藏后重现）、URL 变化、目标失效、expect 不匹配、取消或超时都会停止后续步骤。partial、timeout、cancelled 后先读现场；DOM 已生效步骤不会回滚，不要整批盲目重放。
+- 默认 executionMode: 'simulated'，设为 'fast' 可去除动画硬等待。完整等待为 30ms 登记 + 150ms DOM 静默；新出现或激活的可见 aria-busy/progressbar 时在预算内继续等。无加载指示且超过静默窗口才发生的防抖不盲等，after 也不保证捕获任意延迟副作用。
+- 动作前已常驻的加载指示和带 `aria-valuenow` 的确定进度条不会阻塞。新增或激活的可见加载指示普通等待在同一批内每个节点最多阻塞 2 秒。
+- `executeJavascript` 从开始执行起限时 30 秒，超时返回 `isError: true` 并释放队列。仅在脚本调用持锁期间，同页 page-agent-tool-call 事件除 clipboard 外立即返回失败。超时释放锁后事件可再次入队。同步死循环无法由计时器打断，已经启动的异步操作可能继续执行；超时不表示副作用已撤销，应核实页面业务状态后再决定后续动作。
+
+- 普通等待同一请求首次参与等待后最多阻塞 2 秒，超时后仍提示未完成，后续继续等待新请求和可见加载指示。expect 会检查祖先隐藏态和黑名单。禁用控件允许 hover 或 scroll，禁止 click、fill 和 select。
+
+- 普通单次 wait/settle 最多2000ms（ready 除外），且不能超过整批剩余预算。步骤仅记录该步实际等待产生的 waitResult。smart 下 fill 可能只在批末等待，说明此时仅出现在顶层。后续等待完全落定会清除顶层旧说明，历史步骤说明保留。单次上限不等于 BATCH_TIMEOUT。首个故障或中断锁定，只有 SESSION_RESET 可覆盖。
+</batch_contract>

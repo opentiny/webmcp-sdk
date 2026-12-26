@@ -78,3 +78,14 @@ describe('页面工具执行期间页面跳转', () => {
     expect(await click()).toBe('Error: Cannot access contents of the page')
   })
 })
+
+it('复现：batch 回放时 pagehide 丢失完整回执，代理不得当成成功', async () => {
+  executeScript.mockResolvedValue([{ frameId: 0, result: null }])
+  const ctx = (globalThis as any).modelContext
+  const tool = (await ctx.getTools()).find((t: { name: string }) => t.name === 'page-agent-tool')
+  const res = await ctx.executeTool(tool, '{"action":"batch","steps":[]}')
+  expect(res.isError).toBe(true)
+  const result = JSON.parse(res.content[0].text)
+  expect(result).toMatchObject({ errorCode: 'BATCH_INTERRUPTED', navigatedMidBatch: true })
+  expect(result.error).toContain('剩余步骤执行状态未知')
+})

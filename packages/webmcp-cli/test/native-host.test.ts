@@ -188,6 +188,27 @@ describe('native-host 路由客户端请求', () => {
     expect(bobProgress).toEqual([])
   })
 
+  it('复现：Native Messaging 的 page-agent-tool 调用保留绝对派发截止时间且不修改原参数', async () => {
+    const runDir = makeRunDir()
+    const { extension } = await startReadyHost(runDir)
+    const client = await connect(runDir)
+    const args = { action: 'batch', steps: [], dispatchDeadlineMs: Date.now() + 500 }
+    const call = client.call('tool/call', { toolName: 'page-agent-tool', toolArgs: args }, { timeoutMs: 2000 })
+    const req = await extension.next((frame) => frame.method === 'tool/call')
+    expect(req.params.toolArgs).toEqual(args)
+    extension.send({ jsonrpc: '2.0', id: req.id, result: {} })
+    await call
+    const nextArgs = { action: 'click', index: 1 }
+    const before = Date.now()
+    const next = client.call('tool/call', { toolName: 'page-agent-tool', toolArgs: nextArgs }, { timeoutMs: 2000 })
+    const nextReq = await extension.next((frame) => frame.method === 'tool/call', extension.frames.indexOf(req) + 1)
+    expect(nextReq.params.toolArgs.dispatchDeadlineMs).toBeGreaterThanOrEqual(before + 2000)
+    expect(nextReq.params.toolArgs.dispatchDeadlineMs).toBeLessThanOrEqual(Date.now() + 2000)
+    expect(nextArgs).not.toHaveProperty('dispatchDeadlineMs')
+    extension.send({ jsonrpc: '2.0', id: nextReq.id, result: {} })
+    await next
+  })
+
   it('丢弃路由 id 不在待回表中的响应（host 重启前的旧前缀）', async () => {
     const runDir = makeRunDir()
     const { extension } = await startReadyHost(runDir)

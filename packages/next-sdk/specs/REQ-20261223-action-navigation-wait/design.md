@@ -40,7 +40,7 @@
 | 扩展调用不监听 `pagehide` 的工具 | bfcache 关闭时 `result` 为 `null`；开启时一直不返回，旧页面从 bfcache 移除后抛出 `Frame with ID 0 was removed.` |
 | CDP（`webmcp-cli`） | 始终抛出执行上下文已销毁的错误；地址变化时 CLI 返回 `navigatedTo`，地址不变时报告错误 |
 
-`next-wxt` 注入 `public/vendor/runtime.js` 中的旧版 page-agent-tool，因此在注入函数中也监听 `pagehide`，并把 `null` 与 `Frame with ID … was removed` 作为页面离开处理。扩展侧得不到动作进度与请求记录，说明只包含页面已离开、离开后的页面内容未检查。
+`next-wxt` 注入 `public/vendor/runtime.js` 中的 page-agent-tool；为应对脚本被销毁的情形，注入函数仍监听 `pagehide`，并把 `null` 与 `Frame with ID … was removed` 作为页面离开处理。扩展侧得不到动作进度与请求记录，说明只包含页面已离开、离开后的页面内容未检查。
 
 ## 跳转状态的判断
 
@@ -91,10 +91,12 @@
 - **跳转进行中又发起没有替换它的跳转**：下载、被 `preventDefault()` 取消或被 `intercept()` 接管的跳转会中止原跳转的 `signal`，但原跳转仍会完成；工具提前返回当前页面。不恢复原跳转的记录：原跳转随后被 `window.stop()` 停止时没有事件，会等到上限。
 - **更早注册的监听器在微任务中调用已失效的 `preventDefault()`，并立即切换路由**：与有效的取消无法区分，工具提前返回当前页面。
 - **用户脚本**：`signal` 不能强制中止 `executeJavascript` 中的代码，旧页面从 bfcache 恢复后，尚未结束的脚本可能继续运行。
-- **`next-wxt` 的旧版 page-agent-tool**：`public/vendor/runtime.js` 不含 `signal` 检查，旧页面恢复后动作仍可能继续操作页面。
+- **`next-wxt` 的旧版产物**：当前合并候选已重新构建 `public/vendor/runtime.js`，包含 signal 检查；旧版安装包仍可能存在该限制。
 
 ## 备选方案（未采用）
 
 - **固定延长 DOM 等待时间**：所有动作都会变慢。
 - **监听 `beforeunload`**：只能得知跳转开始，跳转被取消时没有后续事件。
 - **由扩展用 `webNavigation` 等待**：只对扩展有效，且需要额外权限。
+
+合并批处理后，单步保留上述导航等待，batch 遇到尚未切换的整页跳转即停止后续步骤。页面离开导致 batch 回执丢失时 SDK、next-wxt 代理与 CLI 都返回明确的中断状态，不声称剩余步骤完成。

@@ -4,13 +4,10 @@ import { isSensitiveField, maskSensitiveText } from '../a11y/sensitive'
 import { beginAction, withSettleNote } from '../utils/network'
 import { REF_ACTION_LABELS, type ActionContext } from '../context'
 
-export async function handleSelect(args: any, ctx: ActionContext) {
-  const mode = args.responseMode ?? 'diff'
-  if (args.index === undefined || typeof args.text !== 'string')
-    return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 缺少元素索引或文本内容`)
-  const resolved = await ctx.resolveRefOrError('select', args.index)
-  if (!resolved.ok) return resolved.error
-  const el = resolved.el as HTMLSelectElement | HTMLElement
+import { getPageAgentToolConfig } from '../tool-config'
+import { fastSelectOptionElement } from '../utils/fast-actions'
+
+export async function performSelect(el: HTMLElement, args: any, signal?: AbortSignal) {
   // 若 ref 指向 shadow host，解析其内部真正的 <select>（与 fill 一致）
   let targetSelect: HTMLSelectElement | null = null
   // 按 tagName 判断：同源 iframe 内的元素属于另一个 realm，instanceof HTMLSelectElement 为 false
@@ -25,32 +22,55 @@ export async function handleSelect(args: any, ctx: ActionContext) {
   }
 
   if (!targetSelect) {
-    return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 无法选择元素 ${args.index}，未找到对应的 <select> 元素`)
+    throw new Error(`${REF_ACTION_LABELS.select}结果: 无法选择元素 ${args.index}，未找到对应的 <select> 元素`)
   }
 
   if (isDisabledControl(targetSelect)) {
     const subject = targetSelect === el ? `元素 ${args.index}` : `元素 ${args.index} 内的 <select>`
-    return ctx.actionError(`${REF_ACTION_LABELS.select}结果: ${subject} 已禁用，不能选择`)
+    throw new Error(`${REF_ACTION_LABELS.select}结果: ${subject} 已禁用，不能选择`)
   }
 
   const sensitive = isSensitiveField(targetSelect)
   const match = matchOption(targetSelect, args.text, sensitive)
   if ('error' in match) {
-    return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 元素 ${args.index} ${match.error}`)
+    throw new Error(`${REF_ACTION_LABELS.select}结果: 元素 ${args.index} ${match.error}`)
   }
   if (match.option.disabled || match.option.parentElement?.matches('optgroup[disabled]')) {
     const label = sensitive ? maskSensitiveText(optionLabel(match.option)) : optionLabel(match.option)
-    return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 元素 ${args.index} 的选项「${label}」已禁用，不能选择`)
+    throw new Error(`${REF_ACTION_LABELS.select}结果: 元素 ${args.index} 的选项「${label}」已禁用，不能选择`)
   }
 
-  const action = (ctx.currentAction = beginAction())
+  signal?.throwIfAborted()
+  if (getPageAgentToolConfig().executionMode === 'fast') {
+    fastSelectOptionElement(targetSelect, match.option)
+    return
+  }
   match.option.selected = true
   // 与用户操作一致：input 为 composed，change 只在 shadow DOM 内需要穿透到宿主外的监听者时设为 composed
   targetSelect.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
   targetSelect.dispatchEvent(new Event('change', { bubbles: true, composed: isInShadowDom(targetSelect) }))
-  // 等待动作期间发起的请求完成、框架异步插入的内容稳定后再采集状态
-  const settled = await action.settle()
-  return withSettleNote(await ctx.buildBrowserStateResponse(mode), settled)
+}
+
+export async function handleSelect(args: any, ctx: ActionContext) {
+  const mode = args.responseMode ?? 'diff'
+  if (args.index === undefined || typeof args.text !== 'string')
+    return ctx.actionError(`${REF_ACTION_LABELS.select}结果: 缺少元素索引或文本内容`)
+  const resolved = await ctx.resolveRefOrError('select', args.index)
+  if (!resolved.ok) return resolved.error
+  const el = resolved.el
+  ctx.signal.throwIfAborted()
+  const action = (ctx.currentAction = beginAction({ isCancelled: () => ctx.signal.aborted }))
+  try {
+    await performSelect(el, args, ctx.signal)
+    ctx.signal.throwIfAborted()
+    const settleNote = await action.settle()
+    ctx.signal.throwIfAborted()
+    return withSettleNote(await ctx.buildBrowserStateResponse(mode), settleNote)
+  } catch (error) {
+    return ctx.actionError(error instanceof Error ? error.message : 'select failed')
+  } finally {
+    action.dispose()
+  }
 }
 
 const MAX_LISTED_OPTIONS = 50
@@ -92,7 +112,7 @@ function matchOption(
   const passes: Array<(o: HTMLOptionElement) => boolean> = [
     (o) => optionLabel(o) === wanted,
     (o) => o.value === text,
-    (o) => optionLabel(o).toLowerCase() === wanted.toLowerCase(),
+    (o) => optionLabel(o).toLowerCase() === wanted.toLowerCase()
   ]
   const masked = sensitive ? '（含数字的部分已打码）' : ''
   for (const pass of passes) {

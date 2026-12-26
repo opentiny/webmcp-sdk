@@ -18,8 +18,14 @@ function positionPercent(info: { pixelsAbove: number; pixelsBelow: number }): nu
   return range > 0 ? Math.round((info.pixelsAbove / range) * 100) : 0
 }
 
-export async function handleScroll(args: any, ctx: ActionContext) {
-  const mode = args.responseMode ?? 'diff'
+export async function performScroll(
+  args: any,
+  ctx: ActionContext,
+  settleAction?: () => Promise<ActionSettleResult | undefined>,
+  deadlineMs = Infinity,
+  check = () => ctx.signal.throwIfAborted(),
+  onDispatched = () => {}
+) {
   const percent: number | undefined = args.percent
   if (args.down === undefined && args.right === undefined && percent === undefined)
     return ctx.errContent(`${REF_ACTION_LABELS.scroll}结果: 缺少滚动参数，需要提供 down、right 或 percent`)
@@ -46,13 +52,13 @@ export async function handleScroll(args: any, ctx: ActionContext) {
   let indexEl: Element | null = null
   if (args.index !== undefined) {
     const resolved = await ctx.resolveRefOrError('scroll', args.index)
+    check()
     if (!resolved.ok) return resolved.error
     indexEl = resolved.el
     const ancestor = findScrollableAncestor(resolved.el, vertical)
     if (ancestor) {
       scrollTarget = ancestor
-      if (ancestor !== resolved.el)
-        containerNote = `（滚动的是所在容器 ${describeScrollContainer(ancestor)}）`
+      if (ancestor !== resolved.el) containerNote = `（滚动的是所在容器 ${describeScrollContainer(ancestor)}）`
     } else if (!pageCanMove && canScroll(resolved.el, vertical, true)) {
       // 祖先和文档都滚不动时，才滚动 overflow:hidden 的元素本身（轮播、自绘滚动条容器）
       scrollTarget = resolved.el
@@ -69,103 +75,151 @@ export async function handleScroll(args: any, ctx: ActionContext) {
 
   // 滚动前快照
   const before = getScrollInfo(scrollTarget)
-  const action = (ctx.currentAction = beginAction())
-
-  if (percent !== undefined) {
-    // 长列表的目标位置可能在几万像素之外，直接跳转，不播放平滑滚动动画。
-    // 不传 behavior 时按 auto 处理，会沿用目标 CSS 的 scroll-behavior: smooth。
-    // 目标位置按到上边缘的距离换算，再折回 scrollTop：向上溢出的容器 scrollTop 取值范围是 [-范围, 0]
-    const offset = (Math.min(100, Math.max(0, percent)) / 100) * (before.pixelsAbove + before.pixelsBelow)
-    scrollTarget.scrollTo({ top: Math.round(before.scrollY + offset - before.pixelsAbove), behavior: 'instant' })
-  } else if (args.right !== undefined) {
-    const pixels = args.pixels ?? 300
-    scrollTarget.scrollBy({ left: args.right ? pixels : -pixels, behavior: 'smooth' })
-  } else {
-    const pixels = args.pixels ?? Math.round((args.numPages ?? 1) * pageSize)
-    scrollTarget.scrollBy({ top: args.down ? pixels : -pixels, behavior: 'smooth' })
-  }
-
-  // 等待滚动动画完成后再采集状态（scrollend + 超时兜底）。
-  // percent 的 instant 跳转同步更新位置：位置变化时仍等 scrollend，让虚拟列表在 scroll 事件里渲染出新行；
-  // 位置没变时浏览器不派发 scrollend，直接采集，不等满超时
-  if (percent === undefined || Math.abs(getScrollInfo(scrollTarget).scrollY - before.scrollY) >= 1)
-    await waitForScrollEnd(scrollTarget)
-  ctx.signal.throwIfAborted()
-  // 位移按滚动结束时的位置计算：之后等待请求期间，页面重渲染可能再次改变滚动位置
-  const moved = getScrollInfo(scrollTarget)
-  // 滚动或滚轮常触发「加载更多」请求；派发滚轮时在 dispatchWheel 观察期内等待，否则在下方等待，整个流程只执行一次
-  let settling: Promise<ActionSettleResult> | undefined
-  const settle = () => (settling ??= action.settle())
-
-  // 文档和容器都不能原生滚动：在目标元素（或视口中央的元素）上派发合成滚轮事件，供自行处理滚轮的区域使用。
-  // percent 没有方向和距离，无法换算成滚轮增量，不派发
-  let wheelMsg = ''
-  let wheelNote = ''
-  if (percent === undefined && scrollTarget === window && Math.abs(moved.scrollY - before.scrollY) < 1 && Math.abs(moved.scrollX - before.scrollX) < 1) {
-    const hit = indexEl ?? pageElementFromPoint(window.innerWidth / 2, window.innerHeight / 2)
-    if (hit) {
-      const clip = findClippingAncestor(hit, vertical)
-      const size = clip ? (vertical ? clip.clientHeight : clip.clientWidth) : vertical ? window.innerHeight : window.innerWidth
-      const amount = args.pixels ?? (vertical ? Math.round((args.numPages ?? 1) * size) : 300)
-      const delta = forward ? amount : -amount
-      // 持续观察 DOM 变化直到请求等待结束：滚轮处理函数常拦截事件并等请求返回后才渲染新内容
-      const { prevented, mutated } = await dispatchWheel(hit, vertical ? { deltaY: delta } : { deltaX: delta }, settle)
-      // 命中的常是区域里的一行文字，同时写出所在的裁剪区域，便于模型定位
-      const where = clip && clip !== hit ? `${describeScrollContainer(clip)} 内的 ${describeScrollContainer(hit)}` : describeScrollContainer(hit)
-      const dispatched = `页面和容器都不能原生滚动，已向 ${where} 派发滚轮事件（${vertical ? 'deltaY' : 'deltaX'}=${delta}）`
-      const edge = vertical ? (forward ? '底部' : '顶部') : forward ? '右边界' : '左边界'
-      if (mutated) wheelMsg = `${dispatched}，页面内容有变化`
-      else if (prevented) wheelMsg = `${dispatched}，页面拦截了滚轮事件，但内容没有变化，该区域可能已到达${edge}`
-      else wheelNote = `；在${indexEl ? '该元素' : '视口中央的元素'}上派发滚轮事件后页面也没有变化`
+  const action = settleAction ? undefined : (ctx.currentAction = beginAction({ isCancelled: () => ctx.signal.aborted }))
+  const wheelOnly = Boolean(settleAction) && percent === undefined && scrollTarget === window && !pageCanMove
+  // 批内只写一次，避免原生动画超时后漂移或逐帧写入触发多次 scrollend。
+  const behavior = settleAction ? 'instant' : 'smooth'
+  try {
+    check()
+    if (percent !== undefined) {
+      // 长列表的目标位置可能在几万像素之外，直接跳转，不播放平滑滚动动画。
+      // 不传 behavior 时按 auto 处理，会沿用目标 CSS 的 scroll-behavior: smooth。
+      // 目标位置按到上边缘的距离换算，再折回 scrollTop：向上溢出的容器 scrollTop 取值范围是 [-范围, 0]
+      const offset = (Math.min(100, Math.max(0, percent)) / 100) * (before.pixelsAbove + before.pixelsBelow)
+      scrollTarget.scrollTo({ top: Math.round(before.scrollY + offset - before.pixelsAbove), behavior: 'instant' })
+    } else if (!wheelOnly && args.right !== undefined) {
+      const pixels = args.pixels ?? 300
+      scrollTarget.scrollBy({ left: args.right ? pixels : -pixels, behavior })
+    } else if (!wheelOnly) {
+      const pixels = args.pixels ?? Math.round((args.numPages ?? 1) * pageSize)
+      scrollTarget.scrollBy({ top: args.down ? pixels : -pixels, behavior })
     }
-  }
 
-  // 等请求返回、新内容渲染后再采集位置和状态；边界与当前位置按等待后的快照判断，加载出新内容后不会误报已到达底部
-  const settled = await settle()
-  const after = getScrollInfo(scrollTarget)
+    if (!wheelOnly) onDispatched()
+    // instant 已同步更新位置，未移动时浏览器不会派发 scrollend。
+    const nativeWait = Math.min(2000, Math.max(0, deadlineMs - Date.now()))
+    const position = getScrollInfo(scrollTarget)
+    const movedImmediately = position.scrollY !== before.scrollY || position.scrollX !== before.scrollX
+    if (!wheelOnly && ((!settleAction && percent === undefined) || movedImmediately))
+      await waitForScrollEnd(scrollTarget, nativeWait, () => {
+        try {
+          check()
+          return false
+        } catch {
+          return true
+        }
+      })
+    check()
+    // 位移按滚动结束时的位置计算：之后等待请求期间，页面重渲染可能再次改变滚动位置
+    const moved = getScrollInfo(scrollTarget)
+    // 滚动或滚轮常触发「加载更多」请求；派发滚轮时在 dispatchWheel 观察期内等待，否则在下方等待，整个流程只执行一次
+    let settling: Promise<ActionSettleResult | undefined> | undefined
+    const settle = () => (settling ??= settleAction ? settleAction() : action!.settle())
 
-  const deltaY = Math.round(moved.scrollY - before.scrollY)
-  const deltaX = Math.round(moved.scrollX - before.scrollX)
-  const isHorizontal = !vertical
-  const drift = Math.round(isHorizontal ? after.scrollX - moved.scrollX : after.scrollY - moved.scrollY)
-  const driftNote = drift !== 0 ? `；等待页面更新期间滚动位置变化了 ${drift}px` : ''
-  if (percent !== undefined) args = { ...args, down: deltaY >= 0 }
+    // 文档和容器都不能原生滚动：在目标元素（或视口中央的元素）上派发合成滚轮事件，供自行处理滚轮的区域使用。
+    // percent 没有方向和距离，无法换算成滚轮增量，不派发
+    let wheelMsg = ''
+    let wheelNote = ''
+    if (
+      percent === undefined &&
+      scrollTarget === window &&
+      Math.abs(moved.scrollY - before.scrollY) < 1 &&
+      Math.abs(moved.scrollX - before.scrollX) < 1
+    ) {
+      const hit = indexEl ?? pageElementFromPoint(window.innerWidth / 2, window.innerHeight / 2)
+      if (!hit && wheelOnly && settleAction) throw new Error('没有可派发滚轮的目标')
+      if (hit) {
+        const clip = findClippingAncestor(hit, vertical)
+        const size = clip
+          ? vertical
+            ? clip.clientHeight
+            : clip.clientWidth
+          : vertical
+            ? window.innerHeight
+            : window.innerWidth
+        const amount = args.pixels ?? (vertical ? Math.round((args.numPages ?? 1) * size) : 300)
+        const delta = forward ? amount : -amount
+        // 持续观察 DOM 变化直到请求等待结束：滚轮处理函数常拦截事件并等请求返回后才渲染新内容
+        const { prevented, mutated } = await dispatchWheel(
+          hit,
+          vertical ? { deltaY: delta } : { deltaX: delta },
+          settle,
+          check,
+          wheelOnly ? onDispatched : undefined
+        )
+        check()
+        // 命中的常是区域里的一行文字，同时写出所在的裁剪区域，便于模型定位
+        const where =
+          clip && clip !== hit
+            ? `${describeScrollContainer(clip)} 内的 ${describeScrollContainer(hit)}`
+            : describeScrollContainer(hit)
+        const dispatched = `页面和容器都不能原生滚动，已向 ${where} 派发滚轮事件（${vertical ? 'deltaY' : 'deltaX'}=${delta}）`
+        const edge = vertical ? (forward ? '底部' : '顶部') : forward ? '右边界' : '左边界'
+        if (mutated) wheelMsg = `${dispatched}，页面内容有变化`
+        else if (prevented) wheelMsg = `${dispatched}，页面拦截了滚轮事件，但内容没有变化，该区域可能已到达${edge}`
+        else wheelNote = `；在${indexEl ? '该元素' : '视口中央的元素'}上派发滚轮事件后页面也没有变化`
+      }
+    }
 
-  let scrollMsg: string
-  if (percent !== undefined && before.atTop && before.atBottom) {
-    // 目标没有纵向滚动范围，百分比无从换算；报「已到达底部」会让 Agent 以为内容已经看完
-    scrollMsg = '⚠️ 没有可按百分比定位的滚动区域（页面和容器都不能原生滚动）'
-  } else if (percent !== undefined && Math.abs(deltaY) < 1) {
-    // percent 没有方向，目标位置就是当前位置时不能套用「已到达底部 / 顶部」
-    scrollMsg = `✅ 已在目标位置，未发生滚动${containerNote}`
-  } else if (Math.abs(deltaY) < 1 && Math.abs(deltaX) < 1) {
-    // 实际未发生位移，说明已到达边界
-    if (isHorizontal) {
-      scrollMsg = args.right ? '⚠️ 已到达右边界，无法继续向右滚动' : '⚠️ 已到达左边界，无法继续向左滚动'
+    // 等请求返回、新内容渲染后再采集位置和状态；边界与当前位置按等待后的快照判断，加载出新内容后不会误报已到达底部
+    const settleNote = await settle()
+    check()
+    const after = getScrollInfo(scrollTarget)
+
+    const deltaY = Math.round(moved.scrollY - before.scrollY)
+    const deltaX = Math.round(moved.scrollX - before.scrollX)
+    const isHorizontal = !vertical
+    const drift = Math.round(isHorizontal ? after.scrollX - moved.scrollX : after.scrollY - moved.scrollY)
+    const driftNote = drift !== 0 ? `；等待页面更新期间滚动位置变化了 ${drift}px` : ''
+    if (percent !== undefined) args = { ...args, down: deltaY >= 0 }
+
+    let scrollMsg: string
+    if (percent !== undefined && before.atTop && before.atBottom) {
+      // 目标没有纵向滚动范围，百分比无从换算；报「已到达底部」会让 Agent 以为内容已经看完
+      scrollMsg = '⚠️ 没有可按百分比定位的滚动区域（页面和容器都不能原生滚动）'
+    } else if (percent !== undefined && Math.abs(deltaY) < 1) {
+      // percent 没有方向，目标位置就是当前位置时不能套用「已到达底部 / 顶部」
+      scrollMsg = `✅ 已在目标位置，未发生滚动${containerNote}`
+    } else if (Math.abs(deltaY) < 1 && Math.abs(deltaX) < 1) {
+      // 实际未发生位移，说明已到达边界
+      if (isHorizontal) {
+        scrollMsg = args.right ? '⚠️ 已到达右边界，无法继续向右滚动' : '⚠️ 已到达左边界，无法继续向左滚动'
+      } else {
+        scrollMsg = args.down ? '⚠️ 已到达底部，无法继续向下滚动' : '⚠️ 已到达顶部，无法继续向上滚动'
+      }
+      scrollMsg += containerNote
     } else {
-      scrollMsg = args.down ? '⚠️ 已到达底部，无法继续向下滚动' : '⚠️ 已到达顶部，无法继续向上滚动'
+      const axis = isHorizontal ? `水平滚动 ${deltaX}px` : `垂直滚动 ${deltaY}px`
+      let boundary = ''
+      if (isHorizontal) {
+        if (args.right && after.atRight) boundary = '，已到达右边界'
+        else if (!args.right && after.atLeft) boundary = '，已到达左边界'
+      } else {
+        if (args.down && after.atBottom) boundary = '，已到达底部'
+        else if (!args.down && after.atTop) boundary = '，已到达顶部'
+      }
+      scrollMsg = `✅ ${axis}${boundary}${containerNote}`
     }
-    scrollMsg += containerNote
-  } else {
-    const axis = isHorizontal ? `水平滚动 ${deltaX}px` : `垂直滚动 ${deltaY}px`
-    let boundary = ''
-    if (isHorizontal) {
-      if (args.right && after.atRight) boundary = '，已到达右边界'
-      else if (!args.right && after.atLeft) boundary = '，已到达左边界'
-    } else {
-      if (args.down && after.atBottom) boundary = '，已到达底部'
-      else if (!args.down && after.atTop) boundary = '，已到达顶部'
-    }
-    scrollMsg = `✅ ${axis}${boundary}${containerNote}`
+
+    // 附加位置信息（参考 page-agent getPageInfo 格式）
+    const posInfo = isHorizontal
+      ? `当前水平滚动位置: scrollX=${Math.round(after.scrollX)}px，左侧 ${after.pagesAbove.toFixed(1)} 屏，右侧 ${after.pagesBelow.toFixed(1)} 屏`
+      : `当前滚动位置: scrollY=${Math.round(after.scrollY)}px，上方 ${after.pagesAbove.toFixed(1)} 屏，下方 ${after.pagesBelow.toFixed(1)} 屏，位置 ${positionPercent(after)}%`
+    const scrollResult = wheelMsg
+      ? `[滚动结果] ${wheelMsg}${driftNote}`
+      : `[滚动结果] ${scrollMsg}${wheelNote}${driftNote}\n${posInfo}`
+
+    return { scrollResult, settled: settleNote }
+  } finally {
+    action?.dispose()
   }
+}
 
-  // 附加位置信息（参考 page-agent getPageInfo 格式）
-  const posInfo = isHorizontal
-    ? `当前水平滚动位置: scrollX=${Math.round(after.scrollX)}px，左侧 ${after.pagesAbove.toFixed(1)} 屏，右侧 ${after.pagesBelow.toFixed(1)} 屏`
-    : `当前滚动位置: scrollY=${Math.round(after.scrollY)}px，上方 ${after.pagesAbove.toFixed(1)} 屏，下方 ${after.pagesBelow.toFixed(1)} 屏，位置 ${positionPercent(after)}%`
-  const scrollResult = wheelMsg ? `[滚动结果] ${wheelMsg}${driftNote}` : `[滚动结果] ${scrollMsg}${wheelNote}${driftNote}\n${posInfo}`
-
+export async function handleScroll(args: any, ctx: ActionContext) {
+  const result = await performScroll(args, ctx)
+  if ('content' in result) return result
+  const mode = args.responseMode ?? 'diff'
   const stateResult = await ctx.buildBrowserStateResponse(mode)
-  stateResult.content[0].text = withStateFields(stateResult.content[0].text, { scrollResult })
-  return withSettleNote(stateResult, settled)
+  stateResult.content[0].text = withStateFields(stateResult.content[0].text, { scrollResult: result.scrollResult })
+  return withSettleNote(stateResult, result.settled!)
 }

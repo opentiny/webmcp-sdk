@@ -1,5 +1,5 @@
 import { HIGHLIGHT_CONTAINER_ID } from '../page-agent-highlight'
-import { composedParent, deepQuerySelectorAll, waitForDomSettled } from './dom'
+import { composedParent, deepQuerySelectorAll, waitForDomSettled, inSdkOverlay, isSdkOverlayRecord } from './dom'
 
 /**
  * 容器的滚动原点是否在视觉底端 / 最右端：是时 scrollTop / scrollLeft 从 0 向负值增长。
@@ -42,15 +42,18 @@ export function getScrollInfo(target: Window | Element = window) {
     const pixelsBelow = Math.max(0, pageHeight - (viewHeight + scrollY))
     const pixelsRight = Math.max(0, pageWidth - (viewWidth + scrollX))
     return {
-      scrollY, scrollX,
-      pixelsAbove: scrollY, pixelsBelow,
-      pixelsLeft: scrollX, pixelsRight,
+      scrollY,
+      scrollX,
+      pixelsAbove: scrollY,
+      pixelsBelow,
+      pixelsLeft: scrollX,
+      pixelsRight,
       pagesAbove: viewHeight > 0 ? scrollY / viewHeight : 0,
       pagesBelow: viewHeight > 0 ? pixelsBelow / viewHeight : 0,
       atTop: scrollY <= 1,
       atBottom: pixelsBelow <= 1,
       atLeft: scrollX <= 1,
-      atRight: pixelsRight <= 1,
+      atRight: pixelsRight <= 1
     }
   } else {
     const el = target as Element
@@ -71,21 +74,24 @@ export function getScrollInfo(target: Window | Element = window) {
     const pixelsLeft = leftward ? maxScrollLeft + scrollLeft : scrollLeft
     const pixelsRight = maxScrollLeft - pixelsLeft
     return {
-      scrollY: scrollTop, scrollX: scrollLeft,
-      pixelsAbove: Math.max(0, pixelsAbove), pixelsBelow: Math.max(0, pixelsBelow),
-      pixelsLeft: Math.max(0, pixelsLeft), pixelsRight: Math.max(0, pixelsRight),
+      scrollY: scrollTop,
+      scrollX: scrollLeft,
+      pixelsAbove: Math.max(0, pixelsAbove),
+      pixelsBelow: Math.max(0, pixelsBelow),
+      pixelsLeft: Math.max(0, pixelsLeft),
+      pixelsRight: Math.max(0, pixelsRight),
       pagesAbove: el.clientHeight > 0 ? Math.max(0, pixelsAbove) / el.clientHeight : 0,
       pagesBelow: el.clientHeight > 0 ? Math.max(0, pixelsBelow) / el.clientHeight : 0,
       atTop: pixelsAbove <= 1,
       atBottom: pixelsBelow <= 1,
       atLeft: pixelsLeft <= 1,
-      atRight: pixelsRight <= 1,
+      atRight: pixelsRight <= 1
     }
   }
 }
 
 // 等待 smooth scroll 结束：优先监听 scrollend，超时兜底（边界无位移时 scrollend 可能不触发）
-export function waitForScrollEnd(target: Window | Element, timeout = 2000): Promise<void> {
+export function waitForScrollEnd(target: Window | Element, timeout = 2000, shouldStop = () => false): Promise<void> {
   return new Promise((resolve) => {
     let settled = false
     const el = target === window ? document : (target as Element)
@@ -94,10 +100,14 @@ export function waitForScrollEnd(target: Window | Element, timeout = 2000): Prom
       settled = true
       el.removeEventListener('scrollend', onScrollEnd)
       clearTimeout(timer)
+      clearInterval(cancelTimer)
       resolve()
     }
     const onScrollEnd = () => finish()
     const timer = setTimeout(finish, timeout)
+    const cancelTimer = setInterval(() => {
+      if (shouldStop()) finish()
+    }, 10)
     el.addEventListener('scrollend', onScrollEnd, { once: true })
   })
 }
@@ -134,24 +144,9 @@ export function scrollContainerToken(el: Element): string | undefined {
   return `scrollable="${parts.join('，')}"`
 }
 
-// SDK 自己的操作遮罩与高亮层盖在页面最上层，命中测试和 DOM 变化检测都要跳过它们
-const SDK_OVERLAY_SELECTOR = `#page-agent-runtime_simulator-mask, #${HIGHLIGHT_CONTAINER_ID}`
-
-const inSdkOverlay = (node: Node) => {
-  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement
-  return !!el?.closest(SDK_OVERLAY_SELECTOR)
-}
-
-const firstPageElement = (hits: Element[]) => hits.find((el) => !inSdkOverlay(el)) ?? null
-
-// 高亮层直接挂在 body 下，插入或移除它的记录 target 是 body，要按增删的节点判断。
-// 被移除的节点已脱离文档，closest 只能匹配节点自身，所以 target 在遮罩内的记录仍按 target 判断
-const isSdkOverlayRecord = (r: MutationRecord) =>
-  inSdkOverlay(r.target) ||
-  (r.type === 'childList' && [...Array.from(r.addedNodes), ...Array.from(r.removedNodes)].every(inSdkOverlay))
-
 /** 坐标处最上层的页面元素，跳过 SDK 遮罩与高亮层，并进入 open shadow root 取里面的元素 */
 export function pageElementFromPoint(x: number, y: number): Element | null {
+  const firstPageElement = (hits: Element[]) => hits.find((el) => !inSdkOverlay(el)) ?? null
   let el = firstPageElement(document.elementsFromPoint(x, y))
   // 文档级命中测试对 shadow root 内的节点只返回 shadow host；shadow root 的命中测试也包含 light DOM 的遮罩，同样要跳过
   while (el?.shadowRoot) {
@@ -253,7 +248,9 @@ export function findClippingAncestor(el: Element | null, vertical: boolean): Ele
 export async function dispatchWheel(
   target: Element,
   delta: { deltaX?: number; deltaY?: number },
-  wait: () => Promise<unknown> = waitForDomSettled
+  wait: () => Promise<unknown> = waitForDomSettled,
+  beforeDispatch?: () => void,
+  onDispatched?: () => void
 ): Promise<{ prevented: boolean; mutated: boolean }> {
   let mutated = false
   const check = (records: MutationRecord[]) => {
@@ -262,23 +259,28 @@ export async function dispatchWheel(
   const observer = new MutationObserver(check)
   const options = { subtree: true, childList: true, attributes: true, characterData: true }
   const { body } = target.ownerDocument
-  observer.observe(body, options)
-  // body 子树的观察不进入 shadow root；自绘列表的行组件可能只改自己的 shadow DOM，所以每个 open shadow root 都要观察
-  for (const el of deepQuerySelectorAll('*', body)) if (el.shadowRoot) observer.observe(el.shadowRoot, options)
-  const rect = target.getBoundingClientRect()
-  const event = new WheelEvent('wheel', {
-    ...delta,
-    deltaMode: 0,
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-    clientX: rect.left + rect.width / 2,
-    clientY: rect.top + rect.height / 2
-  })
-  target.dispatchEvent(event)
-  await wait()
-  // disconnect 会丢弃尚未投递给回调的记录
-  check(observer.takeRecords())
-  observer.disconnect()
-  return { prevented: event.defaultPrevented, mutated }
+  try {
+    observer.observe(body, options)
+    // body 子树的观察不进入 shadow root；自绘列表的行组件可能只改自己的 shadow DOM，所以每个 open shadow root 都要观察
+    for (const el of deepQuerySelectorAll('*', body)) if (el.shadowRoot) observer.observe(el.shadowRoot, options)
+    const rect = target.getBoundingClientRect()
+    const event = new WheelEvent('wheel', {
+      ...delta,
+      deltaMode: 0,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2
+    })
+    beforeDispatch?.()
+    target.dispatchEvent(event)
+    onDispatched?.()
+    await wait()
+    // disconnect 会丢弃尚未投递给回调的记录
+    check(observer.takeRecords())
+    return { prevented: event.defaultPrevented, mutated }
+  } finally {
+    observer.disconnect()
+  }
 }
