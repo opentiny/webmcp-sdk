@@ -7,6 +7,8 @@ import { FrameDecoder, encodeFrame } from '../src/bridge/frame.js'
 import { HOST_TO_EXTENSION_FRAME_LIMIT, PROTOCOL_VERSION } from '../src/bridge/protocol.js'
 import type { ExecBashParams, ExecBashResult } from '../src/bridge/bash-executor.js'
 import type { HostPty } from '../src/bridge/pty-backend.js'
+import { listHostShells } from '../src/bridge/host-shells.js'
+import { isWindows } from './helpers/platform.js'
 import { makeRunDir, startHost, startReadyHost, stopAllHosts } from './helpers/native-host-harness.js'
 
 const cleanups: Array<() => void> = []
@@ -75,7 +77,12 @@ describe('native-host 与扩展握手', () => {
     extension.hello({ instanceId: 'inst-a', extensionVersion: '1.4.0' })
 
     const helloOk = await extension.next((frame) => frame.type === 'hello_ok')
-    expect(helloOk.capabilities).toEqual({ fs: false, terminal: { maxSessions: 12 }, clientList: true })
+    expect(helloOk.capabilities).toEqual({
+      fs: false,
+      terminal: { maxSessions: 12 },
+      clientList: true,
+      shells: isWindows ? listHostShells() : ['bash']
+    })
     expect(await extension.next((frame) => frame.type === 'clients')).toEqual({ type: 'clients', clients: [] })
 
     const metadata = JSON.parse(fs.readFileSync(path.join(runDir, `${id}.json`), 'utf8'))

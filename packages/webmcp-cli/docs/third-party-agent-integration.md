@@ -216,9 +216,10 @@ sequenceDiagram
     "type": "hello_ok",
     "protocolVersion": "2.0.0",
     "hostVersion": "0.2.0",
-    "capabilities": { "fs": false, "terminal": { "maxSessions": 12 }, "clientList": true }
+    "capabilities": { "fs": false, "terminal": { "maxSessions": 12 }, "clientList": true, "shells": ["bash"] }
   }
   ```
+  `shells` 是扩展执行本机命令时可以指定的 shell：`bash`、`pwsh`、`powershell`，Windows 上按实际安装情况列出。
 - **客户端 → 本机组件**：`{ "type": "hello", "protocolVersion": "2.0.0", "name": "claude-code", "pid": 12345 }`，本机组件回 `hello_ok` 并附上扩展 `hello` 中的 `extensionVersion`、`instanceId`、`browser`。
 
 完整的消息表与错误码见 [`specs/REQ-20261214-wxt-native-messaging/requirements.md`](../specs/REQ-20261214-wxt-native-messaging/requirements.md)。

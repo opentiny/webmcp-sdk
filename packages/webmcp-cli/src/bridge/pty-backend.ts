@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { constants } from 'node:os'
 import type { IPty } from 'node-pty'
-import { resolveShell } from './bash-executor.js'
+import { resolveShell } from './host-shells.js'
 import { windowsSystemExe } from './process-util.js'
 
 export interface HostPtyExit {

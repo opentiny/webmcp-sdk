@@ -2,15 +2,10 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import {
-  executeBash,
-  findWindowsBash,
-  resolveShell,
-  BashTimeoutError,
-  BashInvalidParamsError
-} from '../src/bridge/bash-executor.js'
+import { executeBash, BashTimeoutError, BashInvalidParamsError } from '../src/bridge/bash-executor.js'
+import { findWindowsBash, listHostShells, resolveShell } from '../src/bridge/host-shells.js'
 import { isProcessAlive } from '../src/bridge/process-util.js'
-import { stubPlatform, stubWindowsLocations } from './helpers/platform.js'
+import { isWindows, stubPlatform, stubWindowsLocations } from './helpers/platform.js'
 
 describe('BashExecutor', () => {
   it('应成功执行简单命令并捕获 stdout', async () => {
@@ -384,17 +379,88 @@ describe('BashExecutor', () => {
       expect(findWindowsBash()).toBe(bash)
     })
 
-    it('复现：没有 bash 时改用 PowerShell，echo (Remove-Item ...) 会真的删除文件；应不执行并提示安装 Git for Windows', async () => {
+    it('没有 bash 且请求未指定 shell 时不执行，不改用 PowerShell，并列出可用的 shell', async () => {
       const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'win-nobash-'))
       fs.mkdirSync(path.join(workspace, 'src'))
-      stubWindowsLocations(workspace, [])
+      place('Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+      stubWindowsLocations(root, [])
       restorePlatform = stubPlatform('win32')
 
       await expect(
         executeBash({ command: 'echo (Remove-Item -Recurse -Force src)', workspacePath: workspace })
-      ).rejects.toThrow('Git for Windows')
+      ).rejects.toThrow('可用的 shell：powershell')
       expect(fs.existsSync(path.join(workspace, 'src'))).toBe(true)
     })
+
+    it('列出已安装的 shell：bash、pwsh、powershell', () => {
+      restorePlatform = stubPlatform('win32')
+      stubWindowsLocations(root, [])
+      expect(listHostShells()).toEqual([])
+      place('Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+      expect(listHostShells()).toEqual(['powershell'])
+      place('ProgramW6432', 'PowerShell', '7', 'pwsh.exe')
+      place('ProgramFiles', 'Git', 'bin', 'bash.exe')
+      expect(listHostShells()).toEqual(['bash', 'pwsh', 'powershell'])
+    })
+  })
+
+  it('请求的 shell 不可用时报参数错误，不换用其他 shell', async () => {
+    for (const shell of ['cmd', 'PowerShell', '', null, 1]) {
+      await expect(executeBash({ command: 'echo should_not_run', shell: shell as string })).rejects.toBeInstanceOf(
+        BashInvalidParamsError
+      )
+    }
+  })
+
+  it.skipIf(isWindows)('macOS 与 Linux 只提供 bash', async () => {
+    expect(listHostShells()).toEqual(['bash'])
+    expect((await executeBash({ command: 'echo ok', shell: 'bash' })).stdout).toBe('ok')
+    await expect(executeBash({ command: 'echo ok', shell: 'pwsh' })).rejects.toThrow('可用的 shell：bash')
+  })
+
+  // CI 必须覆盖两种 PowerShell；本机没有安装 PowerShell 7 时只执行 powershell
+  const powerShells = ['powershell', 'pwsh'].filter(
+    (shell) => process.env.CI || listHostShells().some((s) => s === shell)
+  )
+  describe.runIf(isWindows).each(powerShells)('在 %s 中执行命令', (shell) => {
+    it('按 PowerShell 语法执行，中文、引号与多行内容原样输出', async () => {
+      const res = await executeBash({
+        shell,
+        command: `$name = "项目 'A' & B"\nWrite-Output "名称：$name"\nWrite-Output 'say "hi" 100%'\nnode -e "console.log('外部程序：中文')" # 结尾注释`
+      })
+      expect(res).toMatchObject({ exitCode: 0, stderr: '' })
+      expect(res.stdout.replace(/\r/g, '')).toBe(`名称：项目 'A' & B\nsay "hi" 100%\n外部程序：中文`)
+    })
+
+    it('中文经管道传给外部程序时不变成问号', async () => {
+      const res = await executeBash({
+        shell,
+        command: `'管道中文' | node -e 'process.stdin.pipe(process.stdout)'`
+      })
+      expect(res.stdout).toContain('管道中文')
+    })
+
+    it('传出外部程序的退出码；语句失败与语法错误时退出码非零', async () => {
+      expect((await executeBash({ shell, command: 'node -e "process.exit(42)"' })).exitCode).toBe(42)
+      expect((await executeBash({ shell, command: 'Get-Item ./not-exist' })).exitCode).toBe(1)
+      const invalid = await executeBash({ shell, command: 'Write-Output before; if (' })
+      expect(invalid.exitCode).not.toBe(0)
+      expect(invalid.stdout).not.toContain('before')
+      expect((await executeBash({ shell, command: 'node -e "process.exit(3)"; Write-Output ok' })).exitCode).toBe(0)
+    })
+
+    it('超时后结束命令启动的进程', async () => {
+      const pidFile = path.join(os.tmpdir(), `test-${shell}-timeout-${Date.now()}.pid`)
+      await expect(
+        executeBash({
+          shell,
+          command: `node -e "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)" '${pidFile}'`,
+          timeoutMs: 8000
+        })
+      ).rejects.toBeInstanceOf(BashTimeoutError)
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'))
+      await vi.waitFor(() => expect(isProcessAlive(pid)).toBe(false), 3000)
+    }, 20_000)
   })
 
   it('当 timeoutMs 为 0、负数、NaN 或 Infinity 时应安全回退至默认超时而不立即触发', async () => {

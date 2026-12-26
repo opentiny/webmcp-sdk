@@ -1,9 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import fs from 'node:fs'
-import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
 import { execa } from 'execa'
+import { resolveShellInvocation } from './host-shells.js'
 import { isProcessAlive, windowsSystemExe } from './process-util.js'
 import { resolveWorkspaceDir, BashInvalidParamsError } from './workspace-manager.js'
 
@@ -11,6 +10,8 @@ export { BashInvalidParamsError }
 
 export interface ExecBashParams {
   command: string
+  /** 执行命令的 shell，取值为 listHostShells() 中的一项；缺省为 bash */
+  shell?: string
   cwd?: string
   workspacePath?: string
   conversationId?: string
@@ -54,58 +55,6 @@ export class BashTimeoutError extends Error {
 const DEFAULT_TIMEOUT_MS = 30_000
 const MAX_TIMEOUT_MS = 600_000 // 最大执行超时 10 分钟，避免超出 Node.js setTimeout 32 位有符号整数上限 (2147483647) 导致立即触发
 const DEFAULT_MAX_BUFFER = 512 * 1024 // 512KB
-
-/** WSL 的启动器也叫 bash.exe（系统目录与 WindowsApps 下），用它执行命令会进入 Linux 环境，未安装发行版时只返回提示 */
-function isWslLauncherDir(dir: string): boolean {
-  const normalized = path.resolve(dir).toLowerCase()
-  const systemRoot = path.resolve(process.env.SystemRoot || 'C:\\Windows').toLowerCase()
-  return normalized.startsWith(systemRoot + path.sep) || path.basename(normalized) === 'windowsapps'
-}
-
-/** 依次查找：PATH 中 git.exe 所在的 Git for Windows、常见安装目录、PATH 中其他非 WSL 的 bash.exe（MSYS2 等） */
-export function findWindowsBash(): string | null {
-  const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
-  const programFiles = process.env.ProgramFiles || 'C:\\Program Files'
-  // Git for Windows 默认只把 Git\cmd 加入 PATH，bash.exe 在同级的 bin 下；mingw64\bin 里也有 git.exe
-  const gitRoots = pathDirs
-    .filter((dir) => fs.existsSync(path.join(dir, 'git.exe')))
-    .flatMap((dir) => [path.dirname(dir), path.dirname(path.dirname(dir))])
-  gitRoots.push(
-    path.join(programFiles, 'Git'),
-    path.join(process.env.ProgramW6432 || programFiles, 'Git'),
-    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Git')
-  )
-  if (process.env.LOCALAPPDATA) gitRoots.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'Git'))
-
-  const candidates = [
-    ...gitRoots.flatMap((root) => [path.join(root, 'bin', 'bash.exe'), path.join(root, 'usr', 'bin', 'bash.exe')]),
-    ...pathDirs.filter((dir) => !isWslLauncherDir(dir)).map((dir) => path.join(dir, 'bash.exe'))
-  ]
-  return candidates.find((candidate) => fs.existsSync(candidate)) ?? null
-}
-
-/**
- * 交互终端使用的 shell：
- * - POSIX (macOS/Linux): 优先读取 process.env.SHELL，兜底 /bin/bash
- * - Windows: 优先 bash.exe（见 findWindowsBash），没有时用 powershell.exe
- */
-export function resolveShell(platform: string = process.platform): string {
-  if (platform !== 'win32') return process.env.SHELL || '/bin/bash'
-  return findWindowsBash() ?? 'powershell.exe'
-}
-
-/**
- * system/bash 使用的 shell。Windows 上没有 bash 时报错，不改用 PowerShell：
- * 命令与扩展的风险判断都按 bash 语法，同一段文本在 PowerShell 中含义不同（如 `echo (Remove-Item src)` 会执行删除）。
- */
-function resolveCommandShell(): string {
-  if (process.platform !== 'win32') return resolveShell()
-  const bash = findWindowsBash()
-  if (!bash) {
-    throw new Error('未找到 Git Bash，命令未执行。请安装 Git for Windows（https://git-scm.com/downloads/win）后重试')
-  }
-  return bash
-}
 
 const FORCE_KILL_AFTER_DELAY_MS = 2000
 /** 强制结束后仍等不到进程退出时，再过这段时间就返回超时 */
@@ -380,7 +329,7 @@ export async function executeBash(params: ExecBashParams): Promise<ExecBashResul
       : DEFAULT_TIMEOUT_MS
   const { env = {}, maxBuffer = DEFAULT_MAX_BUFFER } = params
 
-  const shell = resolveCommandShell()
+  const { file, args } = resolveShellInvocation(params.shell, trimmedCommand)
   const useTty = params.tty === true && process.platform !== 'win32'
   const detached = process.platform !== 'win32'
   const subprocess = useTty
@@ -391,7 +340,7 @@ export async function executeBash(params: ExecBashParams): Promise<ExecBashResul
           PAGER: 'cat',
           GIT_PAGER: 'cat',
           BASH_TTY_COMMAND: trimmedCommand,
-          BASH_TTY_SHELL: shell
+          BASH_TTY_SHELL: file
         },
         stdin: 'ignore',
         buffer: false,
@@ -401,8 +350,7 @@ export async function executeBash(params: ExecBashParams): Promise<ExecBashResul
         stripFinalNewline: false,
         detached
       })
-    : execa(trimmedCommand, {
-        shell,
+    : execa(file, args, {
         cwd,
         env,
         stdin: 'ignore',

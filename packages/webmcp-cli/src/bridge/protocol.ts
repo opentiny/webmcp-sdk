@@ -4,6 +4,8 @@
  * 与浏览器扩展手工对齐，契约见 specs/REQ-20261214-wxt-native-messaging。
  */
 
+import type { HostShell } from './host-shells.js'
+
 /** 协议版本号：主版本号不同时 host 回 hello_error */
 export const PROTOCOL_VERSION = '2.0.0'
 
@@ -107,6 +109,8 @@ export interface HostCapabilities {
   fs: boolean
   terminal: { maxSessions: number }
   clientList: boolean
+  /** 只出现在发给扩展的 hello_ok 中：system/bash 的 shell 参数可用的取值 */
+  shells?: HostShell[]
   /** 只出现在发给客户端的 hello_ok 中：扩展在 hello 里声明了会话能力 */
   session?: boolean
 }

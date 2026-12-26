@@ -30,6 +30,7 @@ import {
 } from './protocol.js'
 import { FrameDecoder, encodeFrame } from './frame.js'
 import { defaultRunDir, socketPathFor } from './paths.js'
+import { listHostShells } from './host-shells.js'
 import { applyEnvSnapshot, loadEnvSnapshot } from './host-env.js'
 import { isProcessAlive } from './process-util.js'
 import {
@@ -316,7 +317,7 @@ export class NativeHost {
       type: 'hello_ok',
       protocolVersion: PROTOCOL_VERSION,
       hostVersion: this.options.hostVersion,
-      capabilities: HOST_CAPABILITIES
+      capabilities: { ...HOST_CAPABILITIES, shells: listHostShells() }
     })
     this.broadcastClients()
   }
