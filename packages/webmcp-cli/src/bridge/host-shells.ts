@@ -80,8 +80,8 @@ export function resolveShell(platform: string = process.platform): string {
   return findWindowsBash() ?? 'powershell.exe'
 }
 
-/** 以 using、param 或 [CmdletBinding] 开头（前面可以有空白与注释）的命令：PowerShell 要求它们位于脚本最前面 */
-const LEADING_DECLARATION = /^(?:\s|#[^\n]*(?:\n|$)|<#(?:(?!#>)[\s\S])*#>)*(?:using|param|\[CmdletBinding)\b/i
+/** 以 using、param 或 param 的特性（如 [CmdletBinding()]）开头的命令，前面可以有空白与注释：PowerShell 要求它们位于脚本最前面 */
+const LEADING_DECLARATION = /^(?:\s|#[^\r\n]*(?:[\r\n]|$)|<#(?:(?!#>)[\s\S])*#>)*(?:(?:using|param)\b|\[[\w.]+\()/i
 
 /** PowerShell 把弯单引号也当作单引号，重复一次表示字面值 */
 function quotePowerShell(text: string): string {

@@ -456,6 +456,8 @@ describe('BashExecutor', () => {
       expect(using).toMatchObject({ exitCode: 0, stdout: "it's ’中文’", stderr: '' })
       const param = await executeBash({ shell, command: `param($code = 42)\nnode -e "process.exit($code)"` })
       expect(param).toMatchObject({ exitCode: 42, stderr: '' })
+      const attribute = await executeBash({ shell, command: `[OutputType([string])]\nparam($text = 'ok')\n$text` })
+      expect(attribute).toMatchObject({ exitCode: 0, stdout: 'ok', stderr: '' })
     })
 
     it('超时后结束命令启动的进程', async () => {

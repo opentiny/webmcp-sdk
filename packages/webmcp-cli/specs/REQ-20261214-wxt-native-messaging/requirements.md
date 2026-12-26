@@ -192,7 +192,7 @@ webmcp-cli --mode wxt install --refresh-env
 - **`system/bash`** 的可选参数 `shell` 指定执行命令的程序：`bash`、`pwsh`（PowerShell 7）、`powershell`（Windows PowerShell 5.1），缺省为 `bash`。host 在发给扩展的 `hello_ok.capabilities.shells` 中列出这台电脑可用的取值；macOS 与 Linux 上只有 `bash`（实际使用 `$SHELL`）。选择哪一种、按哪种语法写命令由扩展与模型决定。
   - 指定或缺省的 shell 不可用时不执行，回 `-32602` 并列出可用的 shell，不换用另一种：命令与扩展的风险判断都按指定 shell 的语法，`echo (Remove-Item …)` 这类文本在 bash 中是语法错误，在 PowerShell 中会执行删除。
   - bash 依次查找：`PATH` 中 `git.exe` 所在的 Git for Windows、常见安装目录、`PATH` 中其他 `bash.exe`；系统目录与 `WindowsApps` 下的 `bash.exe` 是 WSL 的启动器，不使用。
-  - PowerShell 不加载用户配置，不改变执行策略；输出与传给外部程序的管道内容使用 UTF-8；最后一条语句成功时退出码为 0；失败时为最近一次外部程序的非零退出码，没有时为 1。命令可以用 `using`、`param` 或 `[CmdletBinding()]` 开头；这类命令在顶层语句失败后执行 `return` 时退出码为 0。
+  - PowerShell 不加载用户配置，不改变执行策略；输出与传给外部程序的管道内容使用 UTF-8；最后一条语句成功时退出码为 0；失败时为最近一次外部程序的非零退出码，没有时为 1。命令可以用 `using`、`param` 或 `param` 的特性（如 `[CmdletBinding()]`）开头；这类命令在顶层语句失败后执行 `return` 时退出码为 0。
 - **宿主终端**按同样的顺序查找 bash，找不到时使用 PowerShell。关闭终端时先用 `taskkill` 结束进程树，再不带信号参数关闭 node-pty；进程树已结束时，node-pty 不再按 PID 结束进程，避免 PID 被复用后误结束其他进程。
 - **`system/pick_directory`** 的脚本以 UTF-8 输出路径；只有 `0x800704C7`（`ERROR_CANCELLED`）按取消处理，其他失败回 `-32002`。
 
