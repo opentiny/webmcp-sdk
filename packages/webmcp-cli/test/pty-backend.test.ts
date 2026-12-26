@@ -85,6 +85,24 @@ describe.runIf(isWindows)('spawnHostPty（Windows）', () => {
     expect(uncaught).toEqual([])
   }, 20_000)
 
+  it('复现：关闭终端 5 秒后，node-pty 仍按旧 PID 结束进程，PID 已被复用时会误结束其他进程；应不再发送', async () => {
+    const signaled: number[] = []
+    const kill = process.kill.bind(process)
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal !== 0) signaled.push(pid)
+      return kill(pid, signal)
+    })
+    try {
+      const pty = spawnHostPty({ cwd: tmpdir(), cols: 80, rows: 24 })
+      pty.onData(() => {})
+      expect(pty.kill()).toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 7000))
+      expect(signaled).toEqual([])
+    } finally {
+      vi.restoreAllMocks()
+    }
+  }, 20_000)
+
   it('读写终端，关闭后 shell 与前台进程都退出', async () => {
     const cwd = mkdtempSync(path.join(tmpdir(), '终端 '))
     const pidFile = path.join(cwd, 'front.pid')

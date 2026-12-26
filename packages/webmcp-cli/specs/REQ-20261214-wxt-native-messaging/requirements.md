@@ -193,7 +193,7 @@ webmcp-cli --mode wxt install --refresh-env
   - 指定或缺省的 shell 不可用时不执行，回 `-32602` 并列出可用的 shell，不换用另一种：命令与扩展的风险判断都按指定 shell 的语法，`echo (Remove-Item …)` 这类文本在 bash 中是语法错误，在 PowerShell 中会执行删除。
   - bash 依次查找：`PATH` 中 `git.exe` 所在的 Git for Windows、常见安装目录、`PATH` 中其他 `bash.exe`；系统目录与 `WindowsApps` 下的 `bash.exe` 是 WSL 的启动器，不使用。
   - PowerShell 不加载用户配置，不改变执行策略；输出与传给外部程序的管道内容使用 UTF-8；最后一条语句成功时退出码为 0；失败时为最近一次外部程序的非零退出码，没有时为 1。命令可以用 `using`、`param` 或 `[CmdletBinding()]` 开头；这类命令在顶层语句失败后执行 `return` 时退出码为 0。
-- **宿主终端**按同样的顺序查找 bash，找不到时使用 PowerShell。关闭终端时先用 `taskkill` 结束进程树，再不带信号参数关闭 node-pty。
+- **宿主终端**按同样的顺序查找 bash，找不到时使用 PowerShell。关闭终端时先用 `taskkill` 结束进程树，再不带信号参数关闭 node-pty；进程树已结束时，node-pty 不再按 PID 结束进程，避免 PID 被复用后误结束其他进程。
 - **`system/pick_directory`** 的脚本以 UTF-8 输出路径；只有 `0x800704C7`（`ERROR_CANCELLED`）按取消处理，其他失败回 `-32002`。
 
 `system/bash` 超时后，结束进程失败时也在约 3 秒内（另加 `taskkill` 自身最多两次、每次 3 秒的等待）返回 `-32001`，错误信息说明命令可能仍在运行。该规则适用于所有平台。Windows 上 Git Bash 启动的部分进程（如用 `&` 放到后台的命令）不在 Windows 进程树中，`taskkill /T` 结束不到，超时时同样返回这一说明。
@@ -229,7 +229,7 @@ webmcp-cli --mode wxt install --refresh-env
 27. 当 Windows 注册表或其中任一浏览器的键无法读取，或带 `--user-data-dir` 时，`install` 应该报错且不写任何文件。
 28. 当在 Windows 上执行 `doctor` 时，应该按注册表报告各浏览器的清单，不查找 `.config` 目录。
 29. 当 Windows 的环境变量名为 `Path` 时，环境快照应该保存 `PATH`，写回后只有一个该变量。
-30. 当终端尚未就绪就被关闭时，Windows 上的 host 应该继续运行。
+30. 当终端尚未就绪就被关闭时，Windows 上的 host 应该继续运行；关闭终端后不应该再按已结束的 PID 结束进程。
 31. 当 `PATH` 只有 `System32` 与 `Git\cmd` 时，`system/bash` 应该使用 Git for Windows 的 bash。请求的 shell 不可用，或缺省时没有 bash，应该不执行命令并回 `-32602`，错误信息列出可用的 shell。
 32. 当 Windows 文件夹选择器返回中文路径时应该原样返回；对话框失败时应该报错，不当作取消。
 33. 当命令超时而进程结束不了，或 Windows 上仍有脱离进程树的进程占用输出时，`system/bash` 应该在 §14 的时限内返回 `-32001`，并说明命令可能仍在运行。

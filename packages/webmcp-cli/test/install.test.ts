@@ -392,7 +392,8 @@ describe('compareVersions 按 SemVer 判断新旧', () => {
   })
 })
 
-describe('install 与 doctor 检查旧版残留', () => {
+// Windows 上经 PowerShell 查询进程命令行，首次启动可能超过默认的 5 秒
+describe('install 与 doctor 检查旧版残留', { timeout: 20_000 }, () => {
   const children: ChildProcess[] = []
   afterEach(() => {
     for (const child of children.splice(0)) child.kill('SIGKILL')
