@@ -14,7 +14,7 @@ import type {
 const executionMode: PageAgentExecutionMode = 'fast'
 const patch: PageAgentToolConfigPatch = { executionMode, maxStepsPerBatch: 25 }
 const expect: BatchStepExpectation = { role: 'textbox', name: '名称' }
-const step: BatchStep = { action: 'fill', index: 0, text: '', expect }
+const step: BatchStep = { action: 'fill', index: 0, text: '', expect, settle: 'ready' }
 const action: BatchStepAction = step.action
 const policy: BatchSettlePolicy = 'smart'
 const status: BatchStatus = 'completed'

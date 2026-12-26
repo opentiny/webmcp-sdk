@@ -582,3 +582,47 @@ it('复现：批处理 pagehide 后旧页面恢复，剩余字段不得写入', 
   expect(fields[1].value).toBe('')
   expect(fields[2].value).toBe('')
 })
+
+it('复现：显式 ready 仍等待已在上一普通步骤用尽2秒预算的加载指示', async () => {
+  const { execute, steps } = await form()
+  vi.useFakeTimers()
+  const fields = document.querySelectorAll('input')
+  fields[0].addEventListener('change', () => {
+    document.body.setAttribute('aria-busy', 'true')
+    setTimeout(() => document.body.removeAttribute('aria-busy'), 3500)
+  })
+  const pending = execute({
+    action: 'batch',
+    settlePolicy: 'each',
+    timeoutMs: 6000,
+    steps: [steps[0], { ...steps[1], settle: 'ready' }, steps[2]]
+  })
+  await vi.advanceTimersByTimeAsync(2400)
+  // 第一普通步骤等待上限已到，第二步进入 ready，第三步不得提前执行。
+  expect(fields[1].value).toBe('value1')
+  expect(fields[2].value).toBe('')
+  await vi.advanceTimersByTimeAsync(1800)
+  const result = read(await pending)
+  expect(result.batch).toMatchObject({ status: 'completed', completedCount: 3 })
+  expect(result.batch.steps[0].waitResult).toContain('aria-busy')
+  expect(result.batch.steps[1].waitResult).toBeUndefined()
+  expect(fields[2].value).toBe('value2')
+})
+
+it('复现：ready 在持续 DOM 变更时不把600ms普通静默上限当成业务就绪', async () => {
+  const { execute, steps } = await form()
+  vi.useFakeTimers()
+  const fields = document.querySelectorAll('input')
+  fields[0].addEventListener('change', () => {
+    const indicator = document.createElement('div')
+    document.body.appendChild(indicator)
+    const timer = setInterval(() => indicator.classList.toggle('changing'), 40)
+    setTimeout(() => clearInterval(timer), 900)
+  })
+  const pending = execute({ action: 'batch', timeoutMs: 2500, steps: [{ ...steps[0], settle: 'ready' }, steps[1]] })
+  await vi.advanceTimersByTimeAsync(700)
+  expect(fields[1].value).toBe('')
+  await vi.advanceTimersByTimeAsync(700)
+  expect(read(await pending).batch.status).toBe('completed')
+  expect(fields[1].value).toBe('value1')
+})

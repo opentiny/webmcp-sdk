@@ -111,24 +111,26 @@ WXT 可传入 dispatchDeadlineMs（Unix 毫秒），获锁时已过期的单步�
 | 步骤 `index` / `text` | click/fill/select/hover 需要非负整数 index；fill/select 需要字符串 text（允许空字符串）；scroll 至少提供 down/right/percent 之一 |
 | 步骤 `expect` | 提供 `expect` 时只能包含 `role`、`name`，至少提供一项，每项必须含非空白字符。带 `expect` 的 `scroll` 必须指定 `index`。role 忽略大小写精确匹配；name 去首尾空白后，忽略大小写匹配当前安全名称的子串。同源 iframe 内的目标也会检查外层 iframe 及其祖先是否已被快照剪枝 |
 | `settlePolicy` | smart（默认）/ endOnly / each |
-| 步骤 `settle` | after 强制完整等待；none 延至批末 |
+| 步骤 `settle` | after 强制普通完整等待；none 延至批末；ready 显式依赖屏障，仅对可观测请求、加载指示与 DOM 静默等待至整批截止，未落定则停止后续 |
 | `timeoutMs` | 整数 500–25000，默认 20000；从调用到达时计时，包含排队，统一绝对截止时间贯穿全部等待 |
 | `stopOnValidationError` | 默认 true；false 只关闭校验错误中断，不关闭弹窗/导航/取消/超时检查 |
 | `responseMode` | full / diff（默认）/ both；执行开始后部分失败与超时请求 full，排队超时无快照 |
 
-smart 对 fill 仅让出微任务及一轮宏任务，其余动作等待 60ms 静默窗口；each 每步完整等待；endOnly 各步仅让出事件循环。批末执行一次完整等待（最后一步已完整等待则省略）。整批请求由同一个作用域追踪，之前步骤的延迟请求不会因跳过等待丢失。单次等待受 2000ms 与整批剩余预算双重约束，先到者结束；完整等待包含 30ms 登记、150ms DOM 静默（单次 DOM 阶段最多 600ms）；页面新增或激活可见 `[aria-busy="true"]` 或 `[role="progressbar"]` 时，在剩余预算内等待加载结束，包括延迟 300ms 后发出的请求。无指示且超过静默窗口才发生的防抖副作用需要后续检查；`settle: 'after'` 也不会无限延长静默窗口。
+smart 对 fill 仅让出微任务及一轮宏任务，其余动作等待 60ms 静默窗口；each 每步完整等待；endOnly 各步仅让出事件循环。批末执行一次完整等待（最后一步已完整等待则省略）。整批请求由同一个作用域追踪，之前步骤的延迟请求不会因跳过等待丢失。普通单次等待受 2000ms 与整批剩余预算双重约束，先到者结束；完整等待包含 30ms 登记、150ms DOM 静默（普通单次 DOM 阶段最多 600ms）；页面新增或激活可见 `[aria-busy="true"]` 或 `[role="progressbar"]` 时，在剩余预算内等待加载结束，包括延迟 300ms 后发出的请求。无指示且超过静默窗口才发生的防抖副作用需要后续检查；`settle: 'after'` 也不会无限延长静默窗口。
+
+同一已呈现 ref 且后续步骤依赖前置动作的可观测更新时，可在前置步使用 `settle: 'ready'`；此前普通等待已到 2 秒上限的请求或加载指示也会重新参与等待，直至作用域内所有可观测请求与新增/激活的可见加载指示落定，并完成 DOM 静默。整批 deadline 耗尽或发生中断时不得执行后续步骤。ready 不是业务就绪断言；无可观测信号、超出静默窗口才启动的延迟副作用或候选项新增 ref 都应分段、再读状态并核实条件。
 
 - 批内方向滚动一次定位并等待滚动结束，避免重复加载和超时后继续滚动。单步方向滚动保留平滑动画。没有原生滚动范围时直接尝试滚轮兜底。
-- 动作前已常驻的加载指示和带 `aria-valuenow` 的确定进度条不会阻塞。新增或激活的可见加载指示在同一批内每个节点最多阻塞 2 秒。
+- 动作前已常驻的加载指示和带 `aria-valuenow` 的确定进度条不会阻塞。新增或激活的可见加载指示在同一批的普通等待内每个节点最多阻塞 2 秒。
 - `executeJavascript` 从开始执行起限时 30 秒，超时返回 `isError: true` 和错误说明，事件桥返回 `success: false` 并透传完整结果，随后释放队列。同步死循环无法由计时器打断，已经启动的异步操作可能继续执行。
 
-- 同一请求首次参与等待后最多阻塞 2 秒，超时后仍提示未完成，后续继续等待新请求和可见加载指示。expect 会检查祖先隐藏态和黑名单。禁用控件允许 hover 或 scroll，禁止 click、fill 和 select。
+- 普通等待同一请求首次参与等待后最多阻塞 2 秒，超时后仍提示未完成，后续继续等待新请求和可见加载指示。expect 会检查祖先隐藏态和黑名单。禁用控件允许 hover 或 scroll，禁止 click、fill 和 select。
 
 同页除 clipboard 外的工具调用均串行（含 browserState/searchTree/executeJavascript），重注册共用队列并立即使旧调用失效。每步使用原编号实时解析目标，检查连接、写操作禁用状态与 expect；新增弹窗、校验错误、原节点消失后重现（覆盖开放 ShadowRoot）或 URL 变化均会停止后续步骤。观察到尚未切换的整页跳转时，以 `partial / navigation_pending` 停止剩余步骤，不追加独立的 8 秒导航等待。页面离开时立即返回 `BATCH_INTERRUPTED`（`navigatedMidBatch: true`，没有完整回执与页面快照，剩余步骤状态未知）；恢复旧页面时中止未完成的动作。旧节点持续可见时只改文字不触发中断。closed ShadowRoot 无法观测。无自动 DOM 回滚。
 
 批处理在整批结束时统一收集动作反馈，提示和写请求说明与单步共用 `announcements`、`announcementsMore` 和 `actionNote`，不会逐步重复附加。
 
-响应保持顶层 `kind/url/title/rev/baseRev/content/sessionId`，附加 `batch`：`batchId/status/totalSteps/completedCount/elapsedMs/steps/failedStep?/remainingStepIds/interruptedReason?`。步骤回执只有 id/action/index/status/elapsedMs、可选原因与滚动摘要，不含输入 text。`completedCount` 统计已完成 DOM 派发的步骤，即使之后等待中断，已生效步骤也计入；failedStep 表示动作未完成或目标校验失败的步骤，remainingStepIds 仅含尚未开始的后续步骤。批内不发布快照，批末只推进 rev 一次并保持 baseRev 链。取消不访问新会话缓存。
+响应保持顶层 `kind/url/title/rev/baseRev/content/sessionId`，附加 `batch`：`batchId/status/totalSteps/completedCount/elapsedMs/steps/failedStep?/remainingStepIds/interruptedReason?`。步骤回执只有 id/action/index/status/elapsedMs、可选原因与滚动摘要，不含输入 text。`completedCount` 统计已完成 DOM 派发的步骤，即使之后等待中断，已生效步骤也计入；完成派发与 ready 都不能证明业务操作成功，需读回实际值与业务结果；failedStep 表示动作未完成或目标校验失败的步骤，remainingStepIds 仅含尚未开始的后续步骤。批内不发布快照，批末只推进 rev 一次并保持 baseRev 链。取消不访问新会话缓存。
 
 | 结果 | MCP 外壳 / 事件桥 | 内容 |
 | --- | --- | --- |

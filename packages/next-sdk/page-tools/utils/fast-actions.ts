@@ -57,8 +57,12 @@ export function fastClickElement(el: HTMLElement): void {
   const pointer = (node: Element, type: string, extra = {}) =>
     node.dispatchEvent(
       new (typeof PointerEvent === 'function' ? PointerEvent : MouseEvent)(type, {
-        ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...extra
-      })
+        ...opts,
+        pointerId: 1,
+        pointerType: 'mouse',
+        isPrimary: true,
+        ...extra
+      } as PointerEventInit)
     )
   const mouse = (node: Element, type: string, extra = {}) =>
     node.dispatchEvent(new MouseEvent(type, { ...opts, ...extra }))

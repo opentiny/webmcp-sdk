@@ -143,3 +143,8 @@ F002为受控deadline/调度边界复现，不宣称已自然真实时钟复现�
 - [x] 迁移 HostConnection 截止时间回归；验证 CLI 批失败退出码、原生桥接和 SDK/CLI/WXT 构建。
 
 本地 macOS 合并基线 `9920659e` 验证：SDK 805/805，CLI 222 通过、17 跳过，WXT 35/35；旧浏览器全套 53 通过、5 跳过（bfcache 关闭组不适用），新增真实慢整页导航 1/1 定向通过；SDK/CLI/WXT 构建完成，runtime 与 vendor 字节一致，PR Gate 通过。真实中复杂业务场景的 Agent 成功率及耗时对照仍待后续评测。
+
+### 依赖就绪屏障补充
+
+- [x] 先添加真实 Chromium 复现（同节点同名旧选项延迟刷新，以及未刷新/取消不执行下游），再实现 ready 等待与 timeout/cancel 回执。`batch-fast.e2e.test.ts` 新增 6 项（3.5 秒独立 fetch、2.5 秒独立加载指示、截止、reset、同文档跳转、pagehide 生命周期信号），全部验证旧选项零写入。SDK `batch.test.ts` 另验证前序已耗尽普通等待的活动与持续 DOM 变更；`page-agent-tool-batch-guard.test.ts` 验证脚本超时后晚到副作用不能误报成功。
+- [x] 同步用户文档、提示词、Skill、相关 Spec，构建并同步 runtime vendor；SDK/CLI/WXT 单测、独立 tsc、SDK/CLI build、PR Gate、专项真实 Chromium 回归通过。全量 Browser 与中等复杂业务场景 benchmark 在合并候选中独立验证。

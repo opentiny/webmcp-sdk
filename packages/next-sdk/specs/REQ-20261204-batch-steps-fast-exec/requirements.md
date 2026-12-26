@@ -67,7 +67,7 @@
 - **页面共享（`window` 级）执行互斥与重注册失效**：同一页面内并发到达的 DOM 读写与脚本操作（含单步 `click`/`fill`/`select`/`scroll`/`hover`、`batch`、`browserState`、`searchTree` 与独立 `executeJavascript`）通过页面共享协调器串行排队；重新调用 `registerPageAgentTool()` 立即使旧实例在途/排队调用失效并与新实例共享互斥边界。
 - `BrowserStateSnapshot` 新增可选 `sessionId` 字段（由页面共享协调器生成，同毫秒重注册与多份 SDK 副本不重复）。
 - 批内多检查点遇阻即停：在每步副作用前、每次 `await` 返回后及批末统一 `settle()` 后、发布快照前均复核取消/代次/剩余 `deadline`；逐步骤校验 `el.isConnected`、写操作（click/fill/select）的禁用态及无 ref 分配副作用的单节点 `expect: { role?, name? }` 语义校验；基于 **DOM 节点身份 + 覆盖 `document.body` 与开放 `ShadowRoot` 的批次存续期可见态转换监听** 检测新增或消失后重新出现的模态弹窗与表单校验错误（含 light DOM 与开放 Shadow DOM 内单次 `settle` 等待期内先隐藏后重现）；检测 URL 变化。
-- 分级等待策略 `settlePolicy`（`'smart'` 默认 / `'endOnly'` / `'each'`）及单步覆盖 `settle?: 'after' | 'none'`；将同一个绝对 `deadlineMs` 贯穿传入每次等待的全部阶段（登记等待、网络/加载指示轮询与 DOM 静默等待均实时扣减剩余预算，到期即停）；重构 `utils/network.ts` 请求追踪作用域，解除 10 秒 `ABANDONED_ACTION_MS` 对合法长批次的误清理，并增强对页面可见加载指示（`[aria-busy="true"]` / `[role="progressbar"]`）的等待感知。
+- 分级等待策略 `settlePolicy`（`'smart'` 默认 / `'endOnly'` / `'each'`）及单步覆盖 `settle?: 'after' | 'none' | 'ready'`；将同一个绝对 `deadlineMs` 贯穿传入每次等待的全部阶段（登记等待、网络/加载指示轮询与 DOM 静默等待均实时扣减剩余预算，到期即停）；重构 `utils/network.ts` 请求追踪作用域，解除 10 秒 `ABANDONED_ACTION_MS` 对合法长批次的误清理，并增强对页面可见加载指示（`[aria-busy="true"]` / `[role="progressbar"]`）的等待感知。
 - 批末单次状态发布与完整错误外壳协议：批内不调用 `stateCache.update()`，仅在批次结束或遇阻中断时发布一次快照，保持 `rev` / `baseRev` 增量链严格连续；明确规定 `completed` / `partial` / `cancelled` / `timeout` / 前置校验失败到 MCP 外层 `isError` / `error` / `errorCode` 及事件桥 `success` 的映射，失败与部分成功均完整保留快照与 `batch` 摘要；严格禁止在 `batch` 结果、错误文案与日志中回显步骤输入 `text` 原文或敏感控件实测名称。
 - 工具说明（`page-agent-prompt.md`）补充 `batch` 使用契约：何时适合合并、按依赖分段、禁止猜测尚未渲染的 `#N`、不可逆提交按钮不与前置步骤混批。
 - 跨包关键边界同步：
@@ -142,7 +142,7 @@
 
 ## agy 意见核实后的补充验收
 
-- 单次完整/轻量 settle 的登记、请求/加载指示轮询和DOM静默共用最多2000ms，并受整批绝对deadline约束；单次上限先到时只返回waitResult，整批仍有预算则不误报BATCH_TIMEOUT。只在整批deadline耗尽时判timeout。
+- 普通单次完整/轻量 settle 的登记、请求/加载指示轮询和DOM静默共用最多2000ms，并受整批绝对deadline约束；单次上限先到时只返回waitResult，整批仍有预算则不误报BATCH_TIMEOUT。只在整批deadline耗尽时判timeout。
 - 每步执行了等待且仍有未完成请求/可见加载指示时，在BatchStepReport.waitResult保留说明；顶层BrowserStateSnapshot.waitResult保留最近一次等待说明。批末等待落定则清除顶层旧说明，历史逐步说明保留。
 - 已识别的REF_NOT_PRESENTED/STEP_EXPECTATION_MISMATCH或首个终止原因不被后续非取消检查点覆盖；会话取消优先于所有已有结果，仍禁止新缓存发布。
 - 跳过不可注册的modelContext不推进注册代次。锁外INVALID_BATCH_INPUT也包含当前url/rev/sessionId且不推进rev。
@@ -153,14 +153,14 @@
 ### 批内等待和呈现校验边界
 
 - 高频轮询只读取消、时间、URL 和已记录的中断原因。页面发生相关变更或到达步骤边界时检查弹窗与启用的错误检测，共用开放 ShadowRoot 列表。
-- 同一请求从首次参与等待起最多阻塞 2 秒。超时后仍报告未完成请求，后续步骤继续等待新请求和可见加载指示，整批 deadline 仍然生效。
+- 普通等待同一请求从首次参与等待起最多阻塞 2 秒（`ready` 使用整批剩余 deadline）。超时后仍报告未完成请求，后续步骤继续等待新请求和可见加载指示，整批 deadline 仍然生效。
 - expect 从来源向上检查至 document.body 之前（根本身与正式构树一样不参与剪枝），按组合树祖先校验隐藏态与黑名单，复用当前样式规则并限制匹配范围，避免返回已剪枝目标的原始语义。hover、scroll 与单步一致，允许查看禁用控件，click、fill、select 拒绝禁用目标。
 
 ### 架构评审后的兼容约定
 
 单步和批处理都默认 simulated，显式指定 fast 才启用高速路径。fast 点击及 hover 的指针事件模拟主鼠标，pointerId 为 1。executeJavascript 按语法选择表达式或函数体，只执行一次。从实际执行起限时 30 秒，超时返回 isError 和 error，事件桥返回 success=false 并保留完整 result，随后释放队列。计时器不能抢占同步死循环或撤销脚本已启动的异步副作用。跳过注册不覆盖配置，clipboard 不清理其他动作的高亮。
 
-加载指示仅跟踪动作后新出现或状态变化的可见 aria-busy 与不定进度条。初始常驻指示和带 aria-valuenow 的确定进度条不阻塞。同一节点在批内最多阻塞 2 秒，超时仍提示。弹窗监听初始化收集开放根，变更时仅对新增子树补挂，合并高频刷新，步骤边界同步检查。
+加载指示仅跟踪动作后新出现或状态变化的可见 aria-busy 与不定进度条。初始常驻指示和带 aria-valuenow 的确定进度条不阻塞。同一节点在批内普通等待最多阻塞 2 秒（`ready` 使用整批剩余 deadline），超时仍提示。弹窗监听初始化收集开放根，变更时仅对新增子树补挂，合并高频刷新，步骤边界同步检查。
 
 批处理复用单步动作反馈，整批汇总页面提示与写请求。目标来自同源 iframe 时检查文档是否仍有效，fast 光标使用外层坐标。expect 的名称过滤范围与快照一致，包括外部 label 内的黑名单节点。
 
@@ -192,3 +192,8 @@
 - 单步继续遵循 REQ-20261223 的整页跳转等待（最多 8 秒）与 pagehide 中止机制；batch 仍遵循自身绝对 deadline，不在观察到整页跳转后继续派发旧页面步骤。尚未切换时返回 partial / navigation_pending；页面离开时立即返回 BATCH_INTERRUPTED，未获完整回执的剩余步骤状态未知，不返回旧页面快照。
 - 页面离开后的旧调用不得在 bfcache 恢复后继续派发动作或覆盖新缓存。WXT 的响应截止时间迁入 HostConnection，保留按会话与目标 Tab 的新桥接行为。
 - 工具结果只陈述已确认事实与未知范围；操作策略写入 prompt / Skill。
+
+### 依赖就绪屏障（补充验收）
+
+- 已知下一步依赖前置动作的网络/加载更新且沿用同一已呈现 ref 时，调用方可在前置步指定 `settle: 'ready'`。等待动作期间可观测的请求与新增/激活的可见加载指示全部落定并达到 DOM 静默，使用整批剩余 deadline，不受普通 2 秒单次上限约束。未落定至整批截止则返回 timeout，保留已派发回执、后续步不得执行；会话取消/跳转优先中断。无信号的任意迟发副作用无法保证，须分段、重新读取并核实业务就绪；不把等待完成或派发计数等同业务成功。
+- 同一 enabled 下拉保留同名旧选项，模拟 >2 秒请求/加载、成功刷新和永不刷新；断言仅刷新后写入新值、超时或取消零后续写入、partial/timeout 现场可读回恢复。普通 smart/each/after 保持既有单次上限及兼容行为。

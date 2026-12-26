@@ -89,7 +89,7 @@ const stepExpectSchema = z.object({
 const stepCommonFields = {
   id: z.string().min(1).optional(),
   expect: stepExpectSchema.optional(),
-  settle: z.enum(['after', 'none'] as const).optional()
+  settle: z.enum(['after', 'none', 'ready'] as const).optional()
 }
 
 export const batchStepSchema = z.discriminatedUnion('action', [
@@ -367,7 +367,7 @@ sequenceDiagram
 | `'endOnly'` | 仅微任务 + 1 宏任务让出 | 仅微任务 + 1 宏任务让出 | 批末统一执行一次完整 `settle()`（覆盖整批请求范围，消费剩余预算） |
 | `'each'` | 每步完整 `settle()`（消费剩余预算） | 每步完整 `settle()`（消费剩余预算） | 最后一步已完整 `settle`，不重复等 |
 
-单步 `step.settle` 覆盖规则：`settle: 'after'` 强制该步后执行完整 `settle()`；`settle: 'none'` 跳过该步等待，延后至批末统一 `settle()`。
+单步 `step.settle` 覆盖规则：`settle: 'ready'` 是显式依赖屏障，将同一请求作用域的当前所有可观测请求和可见新增/激活加载指示等待至真正落定，并在整批剩余 deadline 内等待完整 DOM 静默；到期则按既有 timeout/回执语义停止后续步骤。普通策略不变；无信号延迟必须分段重新读取。`settle: 'after'` 强制该步后执行完整 `settle()`；`settle: 'none'` 跳过该步等待，延后至批末统一 `settle()`。
 
 #### 不可取消动作的收尾与超时语义
 - 若某步 DOM 派发已开始执行并在其后的 `settle` 等待中命中 `deadline`：立即中止等待、标记该步或批次为 `timeout`（未执行的后续步进入 `remainingStepIds`），在 `finally` 中清理追踪句柄与边框/光标，**待收尾完毕后释放互斥锁**，确保下一条排队调用不会与残留操作重叠。
@@ -469,7 +469,7 @@ DOM 静默与批次可见态监听过滤 SDK 自身遮罩/高亮层的 MutationR
 
 ## agy 有效意见修订
 
-1. batch根请求作用域不覆盖maxWaitMs，沿用2000ms单次上限；wait/settle统一取min(本次等待开始+2000, 批次deadline)。waitResult同时进入当前步骤和顶层快照；常驻加载指示在无请求时也给出说明。根作用域保活与整批请求追踪范围不变。
+1. batch根请求作用域的普通等待不覆盖maxWaitMs，沿用2000ms单次上限；普通wait/settle取min(本次等待开始+2000, 批次deadline)。waitResult同时进入当前步骤和顶层快照；常驻加载指示在无请求时也给出说明。根作用域保活与整批请求追踪范围不变。
 2. 第一个终止状态锁定；只有session_reset可覆盖它。catch已经识别特定步骤错误时保留错误码及专属文案，未知异常才考虑同检查点的中断原因。发布前仍总是检查取消，防止写入新会话缓存。
 3. activeRegistrationId在modelContext可注册性检查通过后、旧注册注销前递增；跳过注册保持旧实例有效。锁外结构失败附轻量当前上下文。
 4. 只读语义投影blacklist用deepQuerySelectorAll穿透查询，同时单独匹配source自身；被剪枝来源返回空role/name而不是回退原始语义。
@@ -479,14 +479,14 @@ DOM 静默与批次可见态监听过滤 SDK 自身遮罩/高亮层的 MutationR
 ### 批内等待和呈现校验边界
 
 - 高频轮询只读取消、时间、URL 和已记录的中断原因。页面发生相关变更或到达步骤边界时检查弹窗与启用的错误检测，共用开放 ShadowRoot 列表。
-- 同一请求从首次参与等待起最多阻塞 2 秒。超时后仍报告未完成请求，后续步骤继续等待新请求和可见加载指示，整批 deadline 仍然生效。
+- 普通等待同一请求从首次参与等待起最多阻塞 2 秒（`ready` 使用整批剩余 deadline）。超时后仍报告未完成请求，后续步骤继续等待新请求和可见加载指示，整批 deadline 仍然生效。
 - expect 从来源向上检查至 document.body 之前（根本身与正式构树一样不参与剪枝），按组合树祖先校验隐藏态与黑名单，复用当前样式规则并限制匹配范围，避免返回已剪枝目标的原始语义。hover、scroll 与单步一致，允许查看禁用控件，click、fill、select 拒绝禁用目标。
 
 ### 架构评审后的兼容约定
 
 单步和批处理都默认 simulated，显式指定 fast 才启用高速路径。fast 点击及 hover 的指针事件模拟主鼠标，pointerId 为 1。executeJavascript 按语法选择表达式或函数体，只执行一次。从实际执行起限时 30 秒，超时返回 isError 和 error，事件桥返回 success=false 并保留完整 result，随后释放队列。计时器不能抢占同步死循环或撤销脚本已启动的异步副作用。跳过注册不覆盖配置，clipboard 不清理其他动作的高亮。
 
-加载指示仅跟踪动作后新出现或状态变化的可见 aria-busy 与不定进度条。初始常驻指示和带 aria-valuenow 的确定进度条不阻塞。同一节点在批内最多阻塞 2 秒，超时仍提示。弹窗监听初始化收集开放根，变更时仅对新增子树补挂，合并高频刷新，步骤边界同步检查。
+加载指示仅跟踪动作后新出现或状态变化的可见 aria-busy 与不定进度条。初始常驻指示和带 aria-valuenow 的确定进度条不阻塞。同一节点在批内普通等待最多阻塞 2 秒（`ready` 使用整批剩余 deadline），超时仍提示。弹窗监听初始化收集开放根，变更时仅对新增子树补挂，合并高频刷新，步骤边界同步检查。
 
 批处理共用一个动作窗口。步骤和批末等待调用 `wait()`，在返回前统一调用 `feedback(waitResult)` 收集提示与写请求，最后通过 `dispose()` 释放。与单步一样，提示写入 `announcements` 和 `announcementsMore`，仅 diff 无变化且存在写请求时附加 `actionNote`。
 

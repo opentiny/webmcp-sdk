@@ -58,6 +58,7 @@ describe('batch 入口、页面锁与会话隔离', () => {
     const variants = schema.properties.steps.items.anyOf
     expect(variants.map((v: any) => v.properties.action.const)).toEqual(['click', 'fill', 'select', 'hover', 'scroll'])
     expect(variants[1].required).toContain('text')
+    expect(variants[0].properties.settle.enum).toContain('ready')
   })
 
   it.each([
@@ -363,3 +364,30 @@ it.each(['throw new Error("x")', 'await Promise.reject("x")', 'throw Object.crea
     expect(await eventCall(args)).toMatchObject({ success: false, result: { isError: true } })
   }
 )
+
+it('复现：异步脚本 30 秒超时仅释放锁，晚到副作用不能误报脚本成功', async () => {
+  const { execute, state, steps } = await ready()
+  vi.useFakeTimers()
+  const field = document.querySelector('input')!
+  const script = execute({
+    action: 'executeJavascript',
+    script:
+      'return new Promise(resolve => setTimeout(() => { document.querySelector("input").value = "late"; resolve("done") }, 32000))'
+  })
+  const batch = execute({
+    action: 'batch',
+    timeoutMs: 25000,
+    steps,
+    sessionId: state.sessionId,
+    expectedRev: state.rev
+  })
+  await vi.advanceTimersByTimeAsync(25000)
+  await expect(batch).resolves.toMatchObject({ isError: true, errorCode: 'BATCH_TIMEOUT' })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(await script).toMatchObject({ isError: true, error: expect.stringContaining('脚本可能仍在运行') })
+  expect(field.value).toBe('')
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(field.value).toBe('late')
+  // 超时并非撤销；读取现场而非盲目重放已开始的脚本。
+  expect(read(await execute({ action: 'browserState', responseMode: 'full' })).content).toContain('late')
+})

@@ -1,14 +1,19 @@
 import { z } from 'zod'
 
-const stepExpectSchema = z.object({
-  role: z.string().regex(/\S/).optional(),
-  name: z.string().regex(/\S/).optional()
-}).strict()
+const stepExpectSchema = z
+  .object({
+    role: z.string().regex(/\S/).optional(),
+    name: z.string().regex(/\S/).optional()
+  })
+  .strict()
 
 const stepCommonFields = {
   id: z.string().min(1).optional(),
   expect: stepExpectSchema.optional().describe('须有 index，提供 role 或 name 至少一项，均不可为空白'),
-  settle: z.enum(['after', 'none']).optional()
+  settle: z
+    .enum(['after', 'none', 'ready'])
+    .optional()
+    .describe('ready：显式依赖屏障，等待可观测请求及新增/激活加载指示落定至整批截止')
 }
 const stepIndex = z.number().int().min(0)
 export const batchStepSchema = z.discriminatedUnion('action', [
@@ -65,14 +70,19 @@ export const inputSchema = z.object({
     .enum(['smart', 'endOnly', 'each'])
     .optional()
     .describe('批内等待策略，默认smart；endOnly仅批末等待，each每步完整等待'),
-  dispatchDeadlineMs: z.number().int().nonnegative().optional().describe('传输层请求截止时间（Unix 毫秒），过期不启动操作'),
+  dispatchDeadlineMs: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe('传输层请求截止时间（Unix 毫秒），过期不启动操作'),
   timeoutMs: z
     .number()
     .int()
     .min(500)
     .max(25_000)
     .optional()
-    .describe('整批预算毫秒，含排队，默认20000；单次等待另受2000毫秒上限约束'),
+    .describe('整批预算毫秒，含排队，默认20000；普通单次等待另受2000毫秒上限约束，ready使用整批剩余预算'),
   stopOnValidationError: z.boolean().optional().describe('是否在新校验错误出现时停止批次，默认true'),
   steps: z
     .array(batchStepSchema)

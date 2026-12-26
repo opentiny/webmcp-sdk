@@ -431,3 +431,64 @@ it('复现：真实 Chromium 发起慢整页跳转后，旧页面的后续批步
   expect(await page.evaluate(() => sessionStorage.getItem('batch-old-page-write'))).toBeNull()
   expect(page.url()).toContain('/slow')
 })
+
+it.each(['request', 'indicator', 'timeout', 'cancel', 'navigation', 'pagehide'])(
+  '复现：依赖就绪屏障 %s 不写入同一 enabled 下拉中的旧区域选项',
+  async (scenario) => {
+    await page.goto(origin)
+    await page.addScriptTag({ path: resolve('../next-sdk/dist/runtime.js') })
+    await register()
+    await page.evaluate((scenario) => {
+      const region = document.querySelectorAll('select')[0]!
+      const zone = document.querySelectorAll('select')[1]!
+      zone.innerHTML = '<option value="old-default">默认</option><option value="old-shared">同名机房</option>'
+      ;(window as any).zoneWrites = []
+      zone.addEventListener('change', () => (window as any).zoneWrites.push(zone.value))
+      region.onchange = async () => {
+        if (scenario !== 'request') zone.setAttribute('aria-busy', 'true')
+        if (scenario === 'cancel') setTimeout(() => (window as any).toolHandle.resetSession(), 2200)
+        if (scenario === 'navigation') setTimeout(() => history.pushState(null, '', '#changed'), 2200)
+        if (scenario === 'pagehide') setTimeout(() => window.dispatchEvent(new Event('pagehide')), 2200)
+        if (['timeout', 'cancel', 'navigation', 'pagehide'].includes(scenario)) return
+        if (scenario === 'request') await (await fetch('/slow')).text()
+        else await new Promise((resolve) => setTimeout(resolve, 2500))
+        zone.innerHTML = '<option value="new-default">默认</option><option value="new-shared">同名机房</option>'
+        zone.removeAttribute('aria-busy')
+      }
+    }, scenario)
+    const state = (await call({ action: 'browserState', responseMode: 'full' })).snapshot
+    const result = await call({
+      action: 'batch',
+      sessionId: state.sessionId,
+      expectedRev: state.rev,
+      timeoutMs: 5500,
+      steps: [
+        { id: 'region', action: 'select', index: index(state, '地区'), text: 'B', settle: 'ready' },
+        { id: 'zone', action: 'select', index: index(state, '机房'), text: '同名机房' },
+        { id: 'last', action: 'fill', index: index(state, '字段0'), text: 'done' }
+      ]
+    })
+    const actual = await page.evaluate(() => ({
+      writes: (window as any).zoneWrites,
+      last: document.querySelector('input')!.value
+    }))
+    if (scenario === 'request' || scenario === 'indicator') {
+      expect(result.isError).toBeUndefined()
+      expect(result.snapshot.batch).toMatchObject({ status: 'completed', completedCount: 3 })
+      expect(actual).toEqual({ writes: ['new-shared'], last: 'done' })
+    } else {
+      expect(result.isError).toBe(true)
+      if (scenario === 'pagehide') {
+        expect(result).toMatchObject({ errorCode: 'BATCH_INTERRUPTED' })
+        expect(result.snapshot.navigatedMidBatch).toBe(true)
+      } else {
+        expect(result.snapshot.batch).toMatchObject({
+          status: scenario === 'timeout' ? 'timeout' : scenario === 'cancel' ? 'cancelled' : 'partial',
+          completedCount: 1,
+          remainingStepIds: ['zone', 'last']
+        })
+      }
+      expect(actual).toEqual({ writes: [], last: '' })
+    }
+  }
+)

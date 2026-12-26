@@ -185,16 +185,19 @@ export async function handleBatch(args: PageAgentToolInput, ctx: ActionContext, 
         let reason = summary.interruptedReason ?? checkpoint()
         if (reason) interrupt(reason)
         if (!reason) {
-          const full = step.settle === 'after' || (step.settle !== 'none' && args.settlePolicy === 'each')
+          const ready = step.settle === 'ready'
+          const full = ready || step.settle === 'after' || (step.settle !== 'none' && args.settlePolicy === 'each')
           const light =
             step.settle !== 'none' && !full && (args.settlePolicy ?? 'smart') === 'smart' && step.action !== 'fill'
           lastWasFullSettle = full
           if (full || light) {
-            waitResult = await rootScope.wait(light ? { settleTime: 60 } : {})
+            waitResult = await rootScope.wait(ready ? { waitForReady: true } : light ? { settleTime: 60 } : {})
             if (waitResult) report.waitResult = waitResult
           } else await new Promise<void>((resolve) => setTimeout(resolve, 0))
           reason = checkpoint()
           if (reason) interrupt(reason)
+          // A dependency barrier must never continue if waiting produced a pending-activity note.
+          else if (ready && waitResult) interrupt('step_failed')
         }
         if (summary.status !== 'completed') report.status = 'interrupted'
       } catch {

@@ -402,6 +402,8 @@ export interface BeginActionOptions {
   isCancelled?: () => boolean
   /** Batch stops before another step when navigation is observed instead of extending its deadline. */
   waitForNavigation?: boolean
+  /** Explicit batch dependency barrier: wait for observable activity and DOM quiescence up to the batch deadline. */
+  waitForReady?: boolean
 }
 
 async function sleepCancellable(ms: number, shouldStop: () => boolean) {
@@ -417,7 +419,9 @@ async function waitForRequests(
   navigation: NavigationObserver
 ): Promise<string | undefined> {
   const started = Date.now()
-  const deadline = Math.min(started + (options.maxWaitMs ?? 2000), options.deadlineMs ?? Infinity)
+  const strictReady = options.waitForReady === true && Number.isFinite(options.deadlineMs)
+  const maxWaitMs = strictReady ? Infinity : (options.maxWaitMs ?? 2000)
+  const deadline = Math.min(started + maxWaitMs, options.deadlineMs ?? Infinity)
   const shouldStop = () => Boolean(options.isCancelled?.()) || Date.now() >= deadline
   const remaining = () => Math.max(0, deadline - Date.now())
   await sleepCancellable(Math.min(30, remaining()), shouldStop)
@@ -425,12 +429,12 @@ async function waitForRequests(
   // Later arrivals get their own budget, even if the current wait ends sooner.
   const hasPending = () => {
     const now = Date.now()
-    let pending = indicators(started, options.maxWaitMs ?? 2000).blocking
+    let pending = indicators(started, maxWaitMs).blocking
     for (const [id, request] of inflight) {
       if (id < firstId) continue
       const since = waitStarts.get(request) ?? Math.max(started, request.startedAt)
       waitStarts.set(request, since)
-      if (now - since < (options.maxWaitMs ?? 2000)) pending = true
+      if (now - since < maxWaitMs) pending = true
     }
     return pending
   }
@@ -438,8 +442,8 @@ async function waitForRequests(
     while (!shouldStop() && hasPending()) await sleepCancellable(Math.min(50, remaining()), shouldStop)
     if (shouldStop()) break
     await waitForDomSettled(
-      Math.min(options.domTimeout ?? 600, remaining()),
-      Math.min(options.settleTime ?? 150, remaining()),
+      strictReady ? remaining() : Math.min(options.domTimeout ?? 600, remaining()),
+      strictReady ? (options.settleTime ?? 150) : Math.min(options.settleTime ?? 150, remaining()),
       shouldStop
     )
   } while (!shouldStop() && hasPending())
@@ -452,7 +456,7 @@ async function waitForRequests(
   if (leavingTo) {
     return `[等待结果] 已等待 ${((Date.now() - started) / 1000).toFixed(1)}s，期间页面发起了到 ${displayUrl(leavingTo)} 的跳转或下载，页面尚未切换：可能是目标地址响应较慢，也可能是文件下载，两者无法区分。返回的是当前页面的状态`
   }
-  return describePending(firstId, Date.now() - started, indicators(started, options.maxWaitMs ?? 2000).names)
+  return describePending(firstId, Date.now() - started, indicators(started, maxWaitMs).names)
 }
 
 export interface ActionSettleResult {
