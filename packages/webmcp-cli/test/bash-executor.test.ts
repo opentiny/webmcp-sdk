@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, onTestFinished, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -320,10 +320,9 @@ describe('BashExecutor', () => {
   })
 
   it('跨平台 resolveShell: POSIX 平台应优先读取 SHELL', () => {
-    const originalShell = process.env.SHELL
-    process.env.SHELL = '/bin/custom_sh'
+    onTestFinished(() => void vi.unstubAllEnvs())
+    vi.stubEnv('SHELL', '/bin/custom_sh')
     expect(resolveShell('darwin')).toBe('/bin/custom_sh')
-    process.env.SHELL = originalShell
   })
 
   it('跨平台 resolveShell: Windows 平台应返回可用 shell（bash.exe 或 powershell.exe）', () => {
@@ -447,6 +446,16 @@ describe('BashExecutor', () => {
       expect(invalid.exitCode).not.toBe(0)
       expect(invalid.stdout).not.toContain('before')
       expect((await executeBash({ shell, command: 'node -e "process.exit(3)"; Write-Output ok' })).exitCode).toBe(0)
+    })
+
+    it('复现：以 using 或 param 开头的命令报错；应正常执行，退出码规则不变', async () => {
+      const using = await executeBash({
+        shell,
+        command: `# 说明\nusing namespace System.Text\n[StringBuilder]::new("it's ’中文’").ToString()`
+      })
+      expect(using).toMatchObject({ exitCode: 0, stdout: "it's ’中文’", stderr: '' })
+      const param = await executeBash({ shell, command: `param($code = 42)\nnode -e "process.exit($code)"` })
+      expect(param).toMatchObject({ exitCode: 42, stderr: '' })
     })
 
     it('超时后结束命令启动的进程', async () => {

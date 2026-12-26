@@ -79,7 +79,7 @@ WXT 模式原先由 CLI 在 `127.0.0.1:18999` 拉起守护进程，扩展与 CLI
 | ------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 客户端 → host | `{ type: 'hello' }`                              | `protocolVersion`、`name`、`pid`、可选的 `session`（§13）。host 回 `{ type: 'hello_ok', protocolVersion, hostVersion, capabilities, extension }`，`extension` 是扩展 `hello` 中的 `extensionVersion`、`instanceId`、`browser`。主版本不同时回 `{ type: 'hello_error', reason: 'protocol_mismatch' }` 并断开 |
 | 客户端 → host | JSON-RPC 请求                                    | `hello` 之前，或方法以 `system/`、`terminal/`、`fs/` 开头时回 `-32600`，不执行、不转发；否则改写 `id` 后转给扩展                                                                                                                                                                                            |
-| 客户端 → host | `{ type: 'host/restart', id }`                   | 只接受完成 `hello` 后带 `id` 的请求：`hello` 之前回 `-32600`，不带 `id` 时忽略。有活跃终端会话、运行中的 `system/bash` 或等待扩展响应的页面请求时回 `-32062` 并继续运行；否则回 `{ ok: true }` 后退出                                                                                                       |
+| 客户端 → host | `{ type: 'host/restart', id }`                   | 只接受完成 `hello` 后带 `id` 的请求：`hello` 之前回 `-32600`，不带 `id` 时忽略。有活跃终端会话、运行中的 `system/bash`（已返回超时的不计入，即使进程未能结束）或等待扩展响应的页面请求时回 `-32062` 并继续运行；否则回 `{ ok: true }` 后退出                                                                |
 | 客户端 → host | 其他带 `id` 的消息                               | 回 `-32600`                                                                                                                                                                                                                                                                                                 |
 | host → 客户端 | JSON-RPC 响应、`notification/sub_agent_progress` | 只发给发起请求的客户端，`id` 与 `requestId` 还原为客户端的原值                                                                                                                                                                                                                                              |
 
@@ -163,10 +163,10 @@ webmcp-cli --mode wxt install --refresh-env
 - Windows 上的差异：
   - 包装脚本为 `native-host.cmd`（UTF-8 无 BOM、CRLF），先执行 `chcp 65001` 再出现含路径的内容；启动 node 与退出写在同一行，host 运行期间脚本被替换时不会执行新文件的内容。
   - 清单只有一份，位于 `~/.robot-wxt/host/com.opentiny.robot_wxt.json`。Chrome、Chromium、Edge 的 `HKCU\Software\…\NativeMessagingHosts\com.opentiny.robot_wxt` 默认值都写为该路径，不论浏览器是否已安装。键原先指向其他清单时，合并其中的 `allowed_origins`；该清单损坏时同样报错。
-  - 注册表无法读取时在安装前报错，不写任何文件。
+  - 注册表无法读取时在安装前报错，不写任何文件。任一浏览器的键不能确认不存在（无权访问、导出失败或 `reg.exe` 超时）都按无法读取处理。
   - 不支持 `--user-data-dir`（浏览器只查注册表），`install` 与 `doctor` 带该选项时报错。
   - 变量名不区分大小写，`Path` 保存为 `PATH`。
-- 环境变量 `ROBOT_WXT_HOME` 可替换 `~/.robot-wxt`，`install` 把它写进包装脚本，供隔离验证。
+- 环境变量 `ROBOT_WXT_HOME` 可替换 `~/.robot-wxt`，`install` 把它写进包装脚本，供隔离验证。它只隔离安装文件与运行目录，不隔离浏览器登记：macOS 与 Linux 上需同时指定 `--user-data-dir`；Windows 上会改写当前用户的注册表键，并把验证用的扩展 ID 合并进之后的正式安装，需要使用单独的 Windows 用户或虚拟机。
 - 安装完成后检测旧版残留并输出 §11 的提示，检测失败不影响安装结果；`--refresh-env` 不检测。
 
 ### 11. `doctor`
@@ -192,7 +192,7 @@ webmcp-cli --mode wxt install --refresh-env
 - **`system/bash`** 的可选参数 `shell` 指定执行命令的程序：`bash`、`pwsh`（PowerShell 7）、`powershell`（Windows PowerShell 5.1），缺省为 `bash`。host 在发给扩展的 `hello_ok.capabilities.shells` 中列出这台电脑可用的取值；macOS 与 Linux 上只有 `bash`（实际使用 `$SHELL`）。选择哪一种、按哪种语法写命令由扩展与模型决定。
   - 指定或缺省的 shell 不可用时不执行，回 `-32602` 并列出可用的 shell，不换用另一种：命令与扩展的风险判断都按指定 shell 的语法，`echo (Remove-Item …)` 这类文本在 bash 中是语法错误，在 PowerShell 中会执行删除。
   - bash 依次查找：`PATH` 中 `git.exe` 所在的 Git for Windows、常见安装目录、`PATH` 中其他 `bash.exe`；系统目录与 `WindowsApps` 下的 `bash.exe` 是 WSL 的启动器，不使用。
-  - PowerShell 不加载用户配置，不改变执行策略；输出与传给外部程序的管道内容使用 UTF-8；最后一条语句成功时退出码为 0；失败时为最近一次外部程序的非零退出码，没有时为 1。
+  - PowerShell 不加载用户配置，不改变执行策略；输出与传给外部程序的管道内容使用 UTF-8；最后一条语句成功时退出码为 0；失败时为最近一次外部程序的非零退出码，没有时为 1。命令可以用 `using`、`param` 或 `[CmdletBinding()]` 开头；这类命令在顶层语句失败后执行 `return` 时退出码为 0。
 - **宿主终端**按同样的顺序查找 bash，找不到时使用 PowerShell。关闭终端时先用 `taskkill` 结束进程树，再不带信号参数关闭 node-pty。
 - **`system/pick_directory`** 的脚本以 UTF-8 输出路径；只有 `0x800704C7`（`ERROR_CANCELLED`）按取消处理，其他失败回 `-32002`。
 
@@ -226,7 +226,7 @@ webmcp-cli --mode wxt install --refresh-env
 24. 当执行已删除的命令或带已删除的选项时，提示应该包含升级扩展与改用 `@opentiny/webmcp-cli@0.1` 两种处理；只用过旧版 CLI 时 `-32063` 应该包含同样的处理，没有旧版 Token 文件或已安装本机组件时不包含。
 25. 当旧守护进程仍在运行或旧版 Token 文件存在时，`install` 与 `doctor` 应该给出清理提示，不结束进程、不删除文件、不输出 Token；`install` 按安装完成后的状态提示。旧 PID 文件无法读取时，`install`、`--refresh-env` 与 `doctor` 应该照常完成，`install` 与 `doctor` 说明原因。
 26. 当在 Windows 上执行 `install` 时，三个浏览器的注册表键应该指向同一份清单，清单合并已登记的 `allowed_origins`；路径含中文、空格与 `& % ! ^` 时包装脚本应该能启动 host；host 运行期间替换包装脚本，旧 `cmd.exe` 不应该执行新文件的内容。
-27. 当 Windows 注册表无法读取，或带 `--user-data-dir` 时，`install` 应该报错且不写任何文件。
+27. 当 Windows 注册表或其中任一浏览器的键无法读取，或带 `--user-data-dir` 时，`install` 应该报错且不写任何文件。
 28. 当在 Windows 上执行 `doctor` 时，应该按注册表报告各浏览器的清单，不查找 `.config` 目录。
 29. 当 Windows 的环境变量名为 `Path` 时，环境快照应该保存 `PATH`，写回后只有一个该变量。
 30. 当终端尚未就绪就被关闭时，Windows 上的 host 应该继续运行。
@@ -234,7 +234,7 @@ webmcp-cli --mode wxt install --refresh-env
 32. 当 Windows 文件夹选择器返回中文路径时应该原样返回；对话框失败时应该报错，不当作取消。
 33. 当命令超时而进程结束不了，或 Windows 上仍有脱离进程树的进程占用输出时，`system/bash` 应该在 §14 的时限内返回 `-32001`，并说明命令可能仍在运行。
 34. 当扩展握手时，`hello_ok.capabilities.shells` 应该列出这台电脑可用的 shell。
-35. 当 Windows 上的请求指定 `pwsh` 或 `powershell` 时，应该按 PowerShell 语法执行；中文输出不乱码，外部程序的退出码原样返回，超时后结束命令启动的进程。
+35. 当 Windows 上的请求指定 `pwsh` 或 `powershell` 时，应该按 PowerShell 语法执行；中文输出不乱码，外部程序的退出码原样返回，以 `using` 或 `param` 开头的命令能够执行，超时后结束命令启动的进程。
 
 ## 完成定义
 

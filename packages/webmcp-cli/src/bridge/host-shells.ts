@@ -80,16 +80,26 @@ export function resolveShell(platform: string = process.platform): string {
   return findWindowsBash() ?? 'powershell.exe'
 }
 
+/** 以 using、param 或 [CmdletBinding] 开头（前面可以有空白与注释）的命令：PowerShell 要求它们位于脚本最前面 */
+const LEADING_DECLARATION = /^(?:\s|#[^\n]*(?:\n|$)|<#(?:(?!#>)[\s\S])*#>)*(?:using|param|\[CmdletBinding)\b/i
+
+/** PowerShell 把弯单引号也当作单引号，重复一次表示字面值 */
+function quotePowerShell(text: string): string {
+  return `'${text.replace(/['\u2018-\u201B]/g, '$&$&')}'`
+}
+
 /**
  * 输出经管道读取，两种 PowerShell 默认按系统代码页写出，中文会变成乱码；精简语言模式下不能设置，忽略错误。
  * -Command 只以 0 或 1 退出，因此在最后一条语句失败时另外传出最近一次外部程序的非零退出码。
+ * 开头是声明的命令用 Invoke-Expression 单独解析（精简语言模式下不能调用 [scriptblock]::Create）；
+ * 其他命令直接拼接，单独解析时「语句失败后 return」会跳过退出码判断而返回 0。
  */
 function buildPowerShellScript(command: string): string {
+  const body = `${command}\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 } }`
   return [
     "$ProgressPreference = 'SilentlyContinue'",
     'try { [Console]::OutputEncoding = $OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}',
-    command,
-    'if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 } }'
+    LEADING_DECLARATION.test(command) ? `Invoke-Expression ${quotePowerShell(body)}` : body
   ].join('\n')
 }
 
