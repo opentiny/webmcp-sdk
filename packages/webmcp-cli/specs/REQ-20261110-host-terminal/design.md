@@ -8,9 +8,9 @@
 
 交互终端继续用 node-pty，但改成打开会话时再 `require`。包清单把它放进 `optionalDependencies`。安装脚本把各平台 `spawn-helper` 设为 `0755`；运行时 chmod 遇到 `EPERM`/`EACCES` 时，把原因写进启动失败输出。
 
-超时由调用方自己计时。POSIX 上子进程 `detached`，超时后对进程组发 `SIGTERM`，两秒后再 `SIGKILL` 并销毁仍被占用的输出管道。Windows 用 `taskkill /T /F`。
+超时由调用方自己计时。POSIX 上子进程 `detached`，超时后对进程组发 `SIGTERM`，两秒后再 `SIGKILL` 并销毁仍被占用的输出管道。Windows 用 `taskkill /T /F`。结束进程失败时再等 1 秒就返回超时，不等命令自己退出。
 
-终端关闭时先用 `ps` 找到 shell 的子孙进程并 `SIGKILL`（前台作业会另起进程组，且可能忽略 `SIGHUP`），再对 shell 发 `SIGHUP`。Windows 使用 `taskkill /T /F`。扩展 socket 的 `bufferedAmount` 超过 1MiB 时暂停 PTY 读取，降到一半以下后恢复。新扩展连接在替换 socket 之前 `disposeAll()`。
+终端关闭时先用 `ps` 找到 shell 的子孙进程并 `SIGKILL`（前台作业会另起进程组，且可能忽略 `SIGHUP`），再对 shell 发 `SIGHUP`。Windows 先用 `taskkill /T /F`，再不带信号参数调用 node-pty 的 `kill()`。扩展 socket 的 `bufferedAmount` 超过 1MiB 时暂停 PTY 读取，降到一半以下后恢复。新扩展连接在替换 socket 之前 `disposeAll()`。
 
 ## 涉及模块 / 文件
 

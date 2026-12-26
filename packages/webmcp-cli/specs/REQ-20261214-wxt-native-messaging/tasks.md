@@ -19,7 +19,8 @@
 - [x] T12：`FrameDecoder` 每字节只复制一次（`test/frame.test.ts`）
 - [x] T13：`WxtBrowserAdapter` 在扩展未提供 `instanceId` 时断线后不改连，连接时核对元数据与握手的 `instanceId`（AC12，`test/wxt-mcp-server.test.ts`）
 - [x] T19：旧版用户的升级提示：已删除的命令与选项、`-32063`、`install` 与 `doctor` 的旧版残留（AC24、AC25，`test/wxt-cli.test.ts`、`test/install.test.ts`）
-
-## 后续（不在本 Spec 范围）
-
-- [ ] Windows：`HKCU` 注册表清单、`.bat` 包装脚本、命名管道访问控制与验证
+- [x] T20：Windows 安装与诊断：`windows-registry.ts`、`native-host.cmd`、`install` 与 `doctor` 的注册表分支、`Path` 变量名、旧守护进程的命令行读取（AC26–AC29，`test/install.test.ts`、`test/windows-registry.test.ts`、`test/host-env.test.ts`）
+- [x] T21：Windows 反向调用：bash 的查找、关闭终端、文件夹选择器的编码与错误、超时返回（AC30–AC33，`test/bash-executor.test.ts`、`test/bash-timeout.test.ts`、`test/pty-backend.test.ts`、`test/directory-picker.test.ts`）
+- [x] T24：上报可用的 shell，`system/bash` 按 `shell` 参数执行（AC31、AC34、AC35，`test/bash-executor.test.ts`、`test/native-host.test.ts`）
+- [x] T22：`ci-test.yml` 增加 Windows 单元测试
+- [ ] T23：Windows 真机验证：有界面的 Chrome 与 Edge、真实扩展、文件夹对话框、是否闪现控制台窗口、中文版系统，以及受组策略管理的电脑

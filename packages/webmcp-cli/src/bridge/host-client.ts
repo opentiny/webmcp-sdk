@@ -108,6 +108,12 @@ function probeSocket(socketPath: string): Promise<ProbeResult> {
  * Claude Code 的 sandbox.network.allowUnixSockets 只在 macOS 生效，Linux / WSL2 上不能按路径放行
  */
 export function accessDeniedTip(runDir: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') {
+    return (
+      `检测到浏览器的本机组件（元数据在 ${runDir}），但当前进程无权连接它的命名管道。` +
+      '命令需要与浏览器使用同一个 Windows 用户；如果命令在 Agent 的沙箱中运行，请经用户批准在沙箱外重新执行'
+    )
+  }
   const claudeCode =
     platform === 'darwin'
       ? `Claude Code：在 sandbox.network.allowUnixSockets 中加入 ${runDir}`

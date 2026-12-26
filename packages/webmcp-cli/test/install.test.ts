@@ -3,9 +3,18 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import packageJson from '../package.json'
-import { spawn, type ChildProcess } from 'node:child_process'
-import { compareVersions, formatInstallReport, runDoctor, runInstall, type InstallOptions } from '../src/bridge/install.js'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import {
+  WINDOWS_MANIFEST_KEYS,
+  compareVersions,
+  formatInstallReport,
+  runDoctor,
+  runInstall,
+  type InstallOptions
+} from '../src/bridge/install.js'
+import type { WindowsRegistry } from '../src/bridge/windows-registry.js'
 import { startReadyHost, stopAllHosts } from './helpers/native-host-harness.js'
+import { isWindows } from './helpers/platform.js'
 
 const EXT_A = 'a'.repeat(32)
 const EXT_B = 'b'.repeat(32)
@@ -13,6 +22,8 @@ const EXT_B = 'b'.repeat(32)
 let home: string
 let userDataDir: string
 let installed: Array<{ spec: string; prefix: string }>
+let registered: Map<string, string>
+let registry: WindowsRegistry
 
 function fakeInstallPackage(spec: string, prefix: string): Promise<void> {
   installed.push({ spec, prefix })
@@ -25,7 +36,8 @@ function fakeInstallPackage(spec: string, prefix: string): Promise<void> {
 function install(overrides: Partial<InstallOptions> = {}) {
   return runInstall({
     extensionIds: [EXT_A],
-    userDataDir,
+    userDataDir: isWindows ? undefined : userDataDir,
+    registry,
     installPackage: fakeInstallPackage,
     restartHosts: async () => [],
     env: { PATH: '/usr/bin' },
@@ -33,9 +45,13 @@ function install(overrides: Partial<InstallOptions> = {}) {
   })
 }
 
-const manifestPath = () => path.join(userDataDir, 'NativeMessagingHosts', 'com.opentiny.robot_wxt.json')
+const manifestPath = () =>
+  path.join(
+    isWindows ? path.join(home, 'host') : path.join(userDataDir, 'NativeMessagingHosts'),
+    'com.opentiny.robot_wxt.json'
+  )
 const readManifest = () => JSON.parse(fs.readFileSync(manifestPath(), 'utf8'))
-const wrapperFile = () => path.join(home, 'host', 'native-host')
+const wrapperFile = () => path.join(home, 'host', isWindows ? 'native-host.cmd' : 'native-host')
 const runDir = () => path.join(home, 'run')
 
 function stateAfter(exited: Promise<number>, ms: number): Promise<'exited' | 'running'> {
@@ -50,6 +66,11 @@ beforeEach(() => {
   home = path.join(base, 'robot-wxt')
   userDataDir = path.join(base, 'profile')
   installed = []
+  registered = new Map()
+  registry = {
+    read: (key) => registered.get(key) ?? null,
+    write: (key, value) => void registered.set(key, value)
+  }
   vi.stubEnv('ROBOT_WXT_HOME', home)
 })
 
@@ -74,12 +95,13 @@ describe('install 安装本机组件', () => {
       path: wrapperFile(),
       allowed_origins: [`chrome-extension://${EXT_B}/`, `chrome-extension://${EXT_A}/`]
     })
+    expect(report.manifests).toEqual([manifestPath()])
+    if (isWindows) return
     const wrapper = fs.readFileSync(wrapperFile(), 'utf8')
     expect(wrapper).toContain(`'${process.execPath}'`)
     expect(wrapper).toContain(`--mode wxt native-host "$@"`)
     expect(wrapper).toContain(`export ROBOT_WXT_HOME='${home}'`)
     expect(fs.statSync(wrapperFile()).mode & 0o111).not.toBe(0)
-    expect(report.manifests).toEqual([manifestPath()])
   })
 
   it('已安装更高版本时不改包装脚本、不重新安装，只合并清单；--force 才降级', async () => {
@@ -128,7 +150,7 @@ describe('install 安装本机组件', () => {
     await expect(host.exited).resolves.toBe(0)
   })
 
-  it('复现：发现运行中的 host 出错时整个 install 报失败；应保留已完成的安装，把错误记为一次通知失败', async () => {
+  it.skipIf(isWindows)('复现：发现运行中的 host 出错时整个 install 报失败；应保留已完成的安装，把错误记为一次通知失败', async () => {
     fs.mkdirSync(runDir(), { recursive: true, mode: 0o755 })
     fs.chmodSync(runDir(), 0o755)
 
@@ -142,7 +164,12 @@ describe('install 安装本机组件', () => {
   it('保存终端环境：只保留 PATH、LANG、LC_*，PATH 去掉 npx 临时目录与 node_modules/.bin', async () => {
     await install({
       env: {
-        PATH: '/Users/me/.npm/_npx/abc/node_modules/.bin:/opt/homebrew/bin:/work/app/node_modules/.bin:/usr/bin',
+        PATH: [
+          '/Users/me/.npm/_npx/abc/node_modules/.bin',
+          '/opt/homebrew/bin',
+          '/work/app/node_modules/.bin',
+          '/usr/bin'
+        ].join(path.delimiter),
         LANG: 'zh_CN.UTF-8',
         LC_ALL: 'zh_CN.UTF-8',
         SECRET_TOKEN: 'x'
@@ -150,7 +177,11 @@ describe('install 安装本机组件', () => {
     })
 
     const snapshot = JSON.parse(fs.readFileSync(path.join(home, 'host', 'env.json'), 'utf8'))
-    expect(snapshot.env).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin', LANG: 'zh_CN.UTF-8', LC_ALL: 'zh_CN.UTF-8' })
+    expect(snapshot.env).toEqual({
+      PATH: ['/opt/homebrew/bin', '/usr/bin'].join(path.delimiter),
+      LANG: 'zh_CN.UTF-8',
+      LC_ALL: 'zh_CN.UTF-8'
+    })
   })
 
   it('--refresh-env 只刷新环境快照，不安装、不写清单', async () => {
@@ -237,6 +268,107 @@ describe('install 安装本机组件', () => {
   })
 })
 
+describe.runIf(isWindows)('install 与 doctor（Windows）', () => {
+  /** 与浏览器相同：经 cmd.exe 启动包装脚本，并附带扩展来源与窗口句柄两个参数 */
+  const wrapperArgs = () => ['/d', '/s', '/c', `""${wrapperFile()}" chrome-extension://${EXT_A}/ --parent-window=0"`]
+
+  function installEntry(source: string) {
+    return async (spec: string, prefix: string) => {
+      await fakeInstallPackage(spec, prefix)
+      const dist = path.join(prefix, 'node_modules', '@opentiny', 'webmcp-cli', 'dist')
+      fs.writeFileSync(path.join(dist, 'package.json'), '{"type":"commonjs"}')
+      fs.writeFileSync(path.join(dist, 'bin.js'), source)
+    }
+  }
+
+  it('三个浏览器的注册表键都指向同一份清单；键原先指向其他清单时合并其中的扩展 ID', async () => {
+    const other = path.join(path.dirname(home), 'other.json')
+    fs.writeFileSync(other, JSON.stringify({ allowed_origins: [`chrome-extension://${EXT_B}/`] }))
+    registered.set(WINDOWS_MANIFEST_KEYS[2].key, other)
+
+    const report = await install()
+
+    expect([...registered.keys()].sort()).toEqual([
+      'HKCU\\Software\\Chromium\\NativeMessagingHosts\\com.opentiny.robot_wxt',
+      'HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.opentiny.robot_wxt',
+      'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.opentiny.robot_wxt'
+    ])
+    expect(new Set(registered.values())).toEqual(new Set([manifestPath()]))
+    expect(readManifest()).toMatchObject({
+      path: wrapperFile(),
+      allowed_origins: [`chrome-extension://${EXT_B}/`, `chrome-extension://${EXT_A}/`]
+    })
+    expect(formatInstallReport(report)).toContain(WINDOWS_MANIFEST_KEYS[0].key)
+  })
+
+  it('注册表工具不可用时在安装前报错，不写任何文件', async () => {
+    registry.read = () => {
+      throw new Error('无法读取注册表')
+    }
+    await expect(install()).rejects.toThrow('无法读取注册表')
+    expect(installed).toEqual([])
+    expect(fs.existsSync(path.join(home, 'host'))).toBe(false)
+  })
+
+  it('--user-data-dir 在 install 与 doctor 中都报不支持', async () => {
+    await expect(install({ userDataDir })).rejects.toThrow('--user-data-dir')
+    await expect(runDoctor({ registry, userDataDir })).rejects.toThrow('--user-data-dir')
+  })
+
+  it('路径含中文、空格与 & % ! ^ 时，包装脚本能启动入口并传递参数与 ROBOT_WXT_HOME', async () => {
+    home = path.join(path.dirname(home), "张三 & (100%)! ^'x")
+    vi.stubEnv('ROBOT_WXT_HOME', home)
+    await install({
+      installPackage: installEntry(
+        'console.log(JSON.stringify({ args: process.argv.slice(2), home: process.env.ROBOT_WXT_HOME }))'
+      )
+    })
+    expect(fs.readFileSync(wrapperFile(), 'utf8')).not.toMatch(/[^\r]\n/)
+
+    vi.stubEnv('ROBOT_WXT_HOME', undefined)
+    const result = spawnSync('cmd.exe', wrapperArgs(), { windowsVerbatimArguments: true, encoding: 'utf8' })
+
+    expect(result.stderr).toBe('')
+    expect(JSON.parse(result.stdout)).toEqual({
+      args: ['--mode', 'wxt', 'native-host', `chrome-extension://${EXT_A}/`, '--parent-window=0'],
+      home
+    })
+  })
+
+  it('host 运行期间包装脚本被新版本替换，host 退出后 cmd.exe 不执行新文件中的内容', async () => {
+    await install({
+      installPackage: installEntry('process.stdin.on("end", () => process.exit(0)).resume(); console.log("ready")')
+    })
+    const child = spawn('cmd.exe', wrapperArgs(), { windowsVerbatimArguments: true })
+    let output = ''
+    child.stdout.on('data', (chunk) => (output += chunk))
+    child.stderr.on('data', (chunk) => (output += chunk))
+    const closed = new Promise((resolve) => child.once('close', resolve))
+    await vi.waitFor(() => expect(output).toContain('ready'), { timeout: 10_000 })
+
+    fs.writeFileSync(`${wrapperFile()}.new`, 'echo REPLACED\r\n'.repeat(200))
+    fs.renameSync(`${wrapperFile()}.new`, wrapperFile())
+    child.stdin.end()
+
+    expect(await closed).toBe(0)
+    expect(output.trim()).toBe('ready')
+  }, 20_000)
+
+  it('复现：doctor 查找 .config 目录，已安装仍报告没有清单；应按注册表报告各浏览器的登记情况', async () => {
+    await install()
+    registered.delete(WINDOWS_MANIFEST_KEYS[1].key)
+    registered.set(WINDOWS_MANIFEST_KEYS[2].key, path.join(home, 'gone.json'))
+
+    const output = await runDoctor({ registry })
+
+    expect(output).toContain(`Google Chrome：${manifestPath()}`)
+    expect(output).toContain(`chrome-extension://${EXT_A}/`)
+    expect(output).toMatch(/Chromium：未登记/)
+    expect(output).toMatch(/Microsoft Edge：注册表登记的清单不存在（.*gone\.json）/)
+    expect(output).not.toContain('.config')
+  })
+})
+
 describe('compareVersions 按 SemVer 判断新旧', () => {
   it('复现：已装 0.2.0-alpha.2 时安装 alpha.10 被当成降级；预发布标识应逐段比较，数字段按数值', () => {
     // SemVer 2.0.0 §11 给出的优先级示例，从低到高
@@ -260,7 +392,8 @@ describe('compareVersions 按 SemVer 判断新旧', () => {
   })
 })
 
-describe('install 与 doctor 检查旧版残留', () => {
+// Windows 上经 PowerShell 查询进程命令行，首次启动可能超过默认的 5 秒
+describe('install 与 doctor 检查旧版残留', { timeout: 20_000 }, () => {
   const children: ChildProcess[] = []
   afterEach(() => {
     for (const child of children.splice(0)) child.kill('SIGKILL')
@@ -272,6 +405,8 @@ describe('install 与 doctor 检查旧版残留', () => {
     return child.pid!
   }
 
+  const stopCommand = (pid: number) => (isWindows ? `taskkill /PID ${pid}` : `kill ${pid}`)
+
   function writeLegacyPid(pid: number) {
     fs.mkdirSync(home, { recursive: true })
     fs.writeFileSync(path.join(home, 'daemon.pid'), String(pid))
@@ -281,7 +416,7 @@ describe('install 与 doctor 检查旧版残留', () => {
     const pid = startProcess([process.execPath, '-e', 'setTimeout(() => {}, 30000)', 'bin.js', '--mode', 'wxt', 'daemon'])
     writeLegacyPid(pid)
 
-    expect(await runDoctor()).toContain(`kill ${pid}`)
+    expect(await runDoctor({ registry })).toContain(stopCommand(pid))
   })
 
   it('复现：从旧版升级时 install 不提旧守护进程与 Token 文件，只有 doctor 才提示；应在安装结果中提示，且不代为清理', async () => {
@@ -292,13 +427,13 @@ describe('install 与 doctor 检查旧版残留', () => {
 
     const output = formatInstallReport(await install())
 
-    expect(output).toContain(`kill ${pid}`)
+    expect(output).toContain(stopCommand(pid))
     expect(output).toContain(tokenFile)
     expect(output).toContain('MCP 配置')
     expect(output).not.toContain('sentinel-secret')
     expect(fs.existsSync(tokenFile)).toBe(true)
     expect(() => process.kill(pid, 0)).not.toThrow()
-    expect(await runDoctor()).toContain(tokenFile)
+    expect(await runDoctor({ registry })).toContain(tokenFile)
   })
 
   it('复现：旧 daemon.pid 无法读取时 install 与 doctor 报错退出；应照常完成，并继续提示 Token 文件', async () => {
@@ -311,7 +446,7 @@ describe('install 与 doctor 检查旧版残留', () => {
     expect(output).toContain('已安装')
     expect(output).toContain(path.join(home, 'daemon.pid'))
     expect(output).toContain(tokenFile)
-    expect(await runDoctor()).toContain(tokenFile)
+    expect(await runDoctor({ registry })).toContain(tokenFile)
   })
 
   it('复现：旧 daemon.pid 无法读取时 --refresh-env 报错退出；应照常保存环境快照', async () => {
@@ -333,7 +468,7 @@ describe('install 与 doctor 检查旧版残留', () => {
         await exited
       }
     })
-    expect(formatInstallReport(report)).not.toContain(`kill ${pid}`)
+    expect(formatInstallReport(report)).not.toContain(stopCommand(pid))
   })
 
   it('没有旧版残留时 install 不输出清理提示', async () => {
@@ -341,11 +476,11 @@ describe('install 与 doctor 检查旧版残留', () => {
   })
 
   it('复现：重启电脑后 PID 文件残留、该 PID 被无关进程占用时，doctor 仍建议 kill；应说明 PID 文件已过期', async () => {
-    const pid = startProcess(['sleep', '30'])
+    const pid = startProcess([process.execPath, '-e', 'setTimeout(() => {}, 30000)'])
     writeLegacyPid(pid)
 
-    const output = await runDoctor()
-    expect(output).not.toContain(`kill ${pid}`)
+    const output = await runDoctor({ registry })
+    expect(output).not.toContain(stopCommand(pid))
     expect(output).toContain('已过期')
   })
 })

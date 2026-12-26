@@ -24,6 +24,7 @@ jobs:
     outputs:
       unit: ${{ steps.set.outputs.unit }}
       browser: ${{ steps.set.outputs.browser }}
+      windows: ${{ steps.set.outputs.windows }}
     steps:
       - name: CheckOut Code
         if: github.event_name == 'pull_request'
@@ -53,6 +54,13 @@ jobs:
               - 'pnpm-workspace.yaml'
               - 'pnpm-lock.yaml'
               - '.github/workflows/ci-test.yml'
+            # webmcp-cli 单元测试（Windows）：注册表、cmd.exe、PowerShell 与 ConPTY 只能在 Windows 上执行
+            windows:
+              - 'packages/webmcp-cli/**'
+              - 'package.json'
+              - 'pnpm-workspace.yaml'
+              - 'pnpm-lock.yaml'
+              - '.github/workflows/ci-test.yml'
 
       - name: Set outputs
         id: set
@@ -60,9 +68,11 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "unit=true" >> "$GITHUB_OUTPUT"
             echo "browser=true" >> "$GITHUB_OUTPUT"
+            echo "windows=true" >> "$GITHUB_OUTPUT"
           else
             echo "unit=${{ steps.filter.outputs.unit }}" >> "$GITHUB_OUTPUT"
             echo "browser=${{ steps.filter.outputs.browser }}" >> "$GITHUB_OUTPUT"
+            echo "windows=${{ steps.filter.outputs.windows }}" >> "$GITHUB_OUTPUT"
           fi
 
   unit:
@@ -117,6 +127,33 @@ jobs:
           path: test-output.log
           retention-days: 3
           overwrite: true
+
+  windows:
+    name: Windows unit tests
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: CheckOut Code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # 仓库未提交 lockfile，需允许解析依赖树
+      - name: Install dependencies
+        run: pnpm i --no-frozen-lockfile
+
+      - name: Run webmcp-cli unit tests
+        run: pnpm -F @opentiny/webmcp-cli test
 
   browser:
     name: Browser E2E
@@ -190,7 +227,7 @@ jobs:
     permissions:
       contents: read
       actions: write
-    needs: [changes, unit, browser]
+    needs: [changes, unit, browser, windows]
     if: always() && github.event_name == 'pull_request'
     steps:
       - name: Generate PR tip
@@ -201,6 +238,8 @@ jobs:
           NEED_BROWSER="${{ needs.changes.outputs.browser }}"
           UNIT_RESULT="${{ needs.unit.result }}"
           BROWSER_RESULT="${{ needs.browser.result }}"
+          NEED_WINDOWS="${{ needs.changes.outputs.windows }}"
+          WINDOWS_RESULT="${{ needs.windows.result }}"
 
           # 未改相关源码时 skipped 视为通过
           if [ "$NEED_UNIT" = "true" ]; then
@@ -218,8 +257,15 @@ jobs:
             BROWSER_STATUS="skipped"
             BROWSER_OK=1
           fi
+          if [ "$NEED_WINDOWS" = "true" ]; then
+            WINDOWS_STATUS="$WINDOWS_RESULT"
+            WINDOWS_OK=$([ "$WINDOWS_RESULT" = "success" ] && echo 1 || echo 0)
+          else
+            WINDOWS_STATUS="skipped"
+            WINDOWS_OK=1
+          fi
 
-          if [ "$UNIT_OK" = "1" ] && [ "$BROWSER_OK" = "1" ]; then
+          if [ "$UNIT_OK" = "1" ] && [ "$BROWSER_OK" = "1" ] && [ "$WINDOWS_OK" = "1" ]; then
             {
               echo '**[ci-test-pass]**'
               echo
@@ -233,6 +279,7 @@ jobs:
               echo "- Commit: \`${SHA}\`"
               echo "- Unit: \`${UNIT_STATUS}\`"
               echo "- Browser: \`${BROWSER_STATUS}\`"
+              echo "- Windows: \`${WINDOWS_STATUS}\`"
             } > user-tip.txt
             echo "overall=pass" >> "$GITHUB_ENV"
           else
@@ -245,8 +292,9 @@ jobs:
               echo "- Commit: \`${SHA}\`"
               echo "- Unit: \`${UNIT_STATUS}\`"
               echo "- Browser: \`${BROWSER_STATUS}\`"
+              echo "- Windows: \`${WINDOWS_STATUS}\`"
               echo
-              echo '失败时请下载对应 artifact（unit-test-output / browser-test-output）查看完整日志。'
+              echo '失败时请下载对应 artifact（unit-test-output / browser-test-output）查看完整日志；Windows 测试直接看 Workflow 日志。'
             } > user-tip.txt
             echo "overall=fail" >> "$GITHUB_ENV"
           fi

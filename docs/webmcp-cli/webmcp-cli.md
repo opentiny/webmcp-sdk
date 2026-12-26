@@ -249,7 +249,7 @@ webmcp-cli clipboard "需要复制的内容"
 npx -y @opentiny/webmcp-cli@<版本> --mode wxt install --extension-id <扩展 ID>
 ```
 
-安装命令把本机组件装到 `~/.robot-wxt/host/<版本>/`，把清单写入 Chrome、Chromium、Edge 的 `NativeMessagingHosts` 目录（只写已安装的浏览器），并保存当前终端的 `PATH`、`LANG`。扩展会在 30 秒内自动重新检测，徽章变为「CLI 已连接」即成功，不需要重启浏览器。再次执行安装命令即升级；已安装更高版本时不会降级，需要降级时加 `--force`。
+Windows 的 PowerShell 提示禁止运行脚本时，把 `npx` 换成 `npx.cmd`。安装命令把本机组件装到 `~/.robot-wxt/host/<版本>/`，把清单写入 Chrome、Chromium、Edge 的 `NativeMessagingHosts` 目录（只写已安装的浏览器；Windows 上登记到当前用户的注册表，不需要管理员权限），并保存当前终端的 `PATH`、`LANG`。扩展会在 30 秒内自动重新检测，徽章变为「CLI 已连接」即成功，不需要重启浏览器。再次执行安装命令即升级；已安装更高版本时不会降级，需要降级时加 `--force`。
 
 > [!TIP]
 > 命令报 `-32063 浏览器未连接` 时：① 确认浏览器已打开、扩展的 CLI 桥接已开启；② 执行 `webmcp-cli --mode wxt doctor`，检查清单是否登记了当前扩展 ID、包装脚本指向的 node 是否还存在；③ 升级或切换 Node 版本后重新执行安装命令。多个浏览器同时连接时命令报 `-32064` 并列出候选，用 `--browser <品牌或 instanceId>` 指定。
@@ -257,7 +257,10 @@ npx -y @opentiny/webmcp-cli@<版本> --mode wxt install --extension-id <扩展 I
 > 命令报 `-32066` 时，浏览器的本机组件在运行，但当前进程无权连接 `~/.robot-wxt/run/` 中的 socket，通常是 Agent 的沙箱拦截了 Unix socket。Claude Code 开启 Bash 沙箱时：macOS 上在 `sandbox.network.allowUnixSockets` 中加入该目录的绝对路径；Linux / WSL2 上该列表不生效，请批准在沙箱外重新执行该命令，或在 `sandbox.excludedCommands` 中加入尽量窄的命令模式（如 `"webmcp-cli --mode wxt state *"`，被排除的命令不受沙箱限制）。`allowAllUnixSockets: true` 会放开所有 Unix socket（包括 Docker 的 socket），不推荐。Codex 在 `workspace-write` 模式下设置 `sandbox_workspace_write.network_access = true`。
 
 > [!NOTE]
-> Windows 暂不支持 `install`。从旧版本升级时，旧的 WebSocket 守护进程不会自动退出，但已不再使用；`install` 与 `doctor` 会提示其 PID 和可以删除的旧 Token 文件，可手动清理；从旧版扩展复制的 MCP 配置需要在扩展面板重新复制。脚本或 MCP 配置中的 `--token`、`--ws-port` 需要删除，带这两个选项的命令会报错退出。
+> Windows 上不要求安装 Git。AI 对话执行本机命令时，可以使用这台电脑上已有的 Git Bash 或 PowerShell；本机终端优先使用 Git Bash，没有时使用 PowerShell。
+
+> [!NOTE]
+> 从旧版本升级时，旧的 WebSocket 守护进程不会自动退出，但已不再使用；`install` 与 `doctor` 会提示其 PID 和可以删除的旧 Token 文件，可手动清理；从旧版扩展复制的 MCP 配置需要在扩展面板重新复制。脚本或 MCP 配置中的 `--token`、`--ws-port` 需要删除，带这两个选项的命令会报错退出。
 
 ### state / run / tabs —— 与 CDP 模式同构
 

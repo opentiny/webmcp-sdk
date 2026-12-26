@@ -26,8 +26,10 @@ export function filterPathEntries(pathValue: string, delimiter = path.delimiter)
 
 export function captureEnvSnapshot(source: NodeJS.ProcessEnv = process.env): EnvSnapshot {
   const env: Record<string, string> = {}
-  for (const [key, value] of Object.entries(source)) {
+  for (const [name, value] of Object.entries(source)) {
     if (value === undefined) continue
+    // Windows 的变量名不区分大小写，PATH 通常写作 Path
+    const key = process.platform === 'win32' ? name.toUpperCase() : name
     if (key === 'PATH' || key === 'LANG' || key.startsWith('LC_')) env[key] = value
   }
   if (env.PATH !== undefined) env.PATH = filterPathEntries(env.PATH)

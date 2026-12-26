@@ -24,6 +24,15 @@ export function isLegacyOnly(): boolean {
 /** 进程的命令行；取不到时返回空串 */
 function processCommand(pid: number): string {
   try {
+    if (process.platform === 'win32') {
+      const query = `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`
+      return execFileSync('powershell.exe', ['-NoProfile', '-Command', query], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15_000,
+        stdio: ['ignore', 'pipe', 'ignore']
+      }).trim()
+    }
     return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).trim()
   } catch {
     return ''
@@ -43,8 +52,12 @@ export function describeLegacyResidue(): string[] {
   }
   if (isProcessAlive(pid)) {
     // PID 文件可能在重启后残留，PID 已被其他进程复用：按命令行确认是旧守护进程才建议结束
-    if (/--mode wxt (daemon|server)\b/.test(processCommand(pid))) {
-      lines.push(`旧版 WebSocket 守护进程仍在运行（PID ${pid}），已不再使用，可执行 kill ${pid} 停止`)
+    const command = processCommand(pid)
+    const stop = process.platform === 'win32' ? `taskkill /PID ${pid} /F` : `kill ${pid}`
+    if (/--mode wxt (daemon|server)\b/.test(command)) {
+      lines.push(`旧版 WebSocket 守护进程仍在运行（PID ${pid}），已不再使用，可执行 ${stop} 停止`)
+    } else if (!command) {
+      lines.push(`旧版守护进程的 PID 文件存在，但无法读取 PID ${pid} 的命令行，不能确认它是否为守护进程：${pidFile}`)
     } else {
       lines.push(`旧版守护进程的 PID 文件已过期（PID ${pid} 不是守护进程），可删除 ${pidFile}`)
     }
