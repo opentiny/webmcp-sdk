@@ -79,8 +79,11 @@ describe('native-host 与扩展握手', () => {
     const helloOk = await extension.next((frame) => frame.type === 'hello_ok')
     expect(helloOk.capabilities).toEqual({
       fs: false,
-      terminal: { maxSessions: 12 },
+      terminal: { maxSessions: 24, persist: true, launchArgs: true },
       clientList: true,
+      git: { worktree: true },
+      agent: { detect: true },
+      features: ['terminal.persist', 'terminal.launch_args', 'git.worktree', 'agent.detect'],
       shells: isWindows ? listHostShells() : ['bash']
     })
     expect(await extension.next((frame) => frame.type === 'clients')).toEqual({ type: 'clients', clients: [] })
@@ -449,5 +452,43 @@ describe('native-host 重启与退出', () => {
     input.end()
     await exited
     expect(signal?.aborted).toBe(true)
+  })
+
+  it('扩展可反向调用 agent/detect、git/repo_info 与 terminal/list；外部客户端调用 agent/* 与 git/* 被 -32600 拒绝', async () => {
+    const runDir = makeRunDir()
+    const { extension } = await startReadyHost(runDir, {
+      spawnPty: () => fakePty(),
+      detectAgents: async () => ({
+        detected: [{ id: 'claude', bin: 'claude', installed: true, version: '1.0.0' }]
+      }),
+      execGit: async (args) => {
+        if (args.includes('--show-toplevel')) return { exitCode: 0, stdout: '/repo/demo\n', stderr: '' }
+        if (args.includes('HEAD')) return { exitCode: 0, stdout: 'develop\n', stderr: '' }
+        return { exitCode: 1, stdout: '', stderr: '' }
+      }
+    })
+
+    extension.send({ jsonrpc: '2.0', id: 'a1', method: 'agent/detect', params: {} })
+    const detectRes = await extension.next((frame) => frame.id === 'a1')
+    expect(detectRes.result.detected[0]).toMatchObject({ id: 'claude', installed: true, version: '1.0.0' })
+
+    extension.send({ jsonrpc: '2.0', id: 'g1', method: 'git/repo_info', params: { path: '/repo/demo' } })
+    const repoRes = await extension.next((frame) => frame.id === 'g1')
+    expect(repoRes.result).toMatchObject({ isGitRepo: true, repoRoot: '/repo/demo', currentBranch: 'develop' })
+
+    extension.send({ jsonrpc: '2.0', id: 'l1', method: 'terminal/list', params: {} })
+    const listRes = await extension.next((frame) => frame.id === 'l1')
+    expect(listRes.result).toEqual({ sessions: [] })
+
+    const [candidate] = await discoverHosts({ runDir })
+    const client = rawClient(candidate.metadata.socketPath)
+    client.send({ type: 'hello', protocolVersion: PROTOCOL_VERSION, name: 'ext-client', pid: 1 })
+    await client.waitFor((frame) => frame.type === 'hello_ok')
+
+    client.send({ jsonrpc: '2.0', id: 'deny-agent', method: 'agent/detect', params: {} })
+    expect(await client.waitFor((frame) => frame.id === 'deny-agent')).toMatchObject({ error: { code: -32600 } })
+
+    client.send({ jsonrpc: '2.0', id: 'deny-git', method: 'git/worktree_list', params: { repoRoot: '/repo/demo' } })
+    expect(await client.waitFor((frame) => frame.id === 'deny-git')).toMatchObject({ error: { code: -32600 } })
   })
 })

@@ -1,7 +1,7 @@
 /**
  * WXT 桥接协议常量（Native Messaging）
  *
- * 与浏览器扩展手工对齐，契约见 specs/REQ-20261214-wxt-native-messaging。
+ * 与浏览器扩展手工对齐，契约见 specs/REQ-20261214-wxt-native-messaging 与 specs/REQ-20270101-agent-workbench-protocol。
  */
 
 import type { HostShell } from './host-shells.js'
@@ -56,6 +56,16 @@ export const BRIDGE_ERROR_CODE = {
 
 export type BridgeErrorCode = (typeof BRIDGE_ERROR_CODE)[keyof typeof BRIDGE_ERROR_CODE]
 
+/** 工作台扩展能力位常量 */
+export const BRIDGE_FEATURES = {
+  TERMINAL_PERSIST: 'terminal.persist',
+  TERMINAL_LAUNCH_ARGS: 'terminal.launch_args',
+  GIT_WORKTREE: 'git.worktree',
+  AGENT_DETECT: 'agent.detect'
+} as const
+
+export type BridgeFeature = (typeof BRIDGE_FEATURES)[keyof typeof BRIDGE_FEATURES]
+
 /** 核心 JSON-RPC 方法名常量 */
 export const BRIDGE_METHODS = {
   TOOL_CALL: 'tool/call',
@@ -70,12 +80,23 @@ export const BRIDGE_METHODS = {
   TERMINAL_OPEN: 'terminal/open',
   TERMINAL_INPUT: 'terminal/input',
   TERMINAL_RESIZE: 'terminal/resize',
-  TERMINAL_CLOSE: 'terminal/close'
+  TERMINAL_CLOSE: 'terminal/close',
+  TERMINAL_LIST: 'terminal/list',
+  TERMINAL_ATTACH: 'terminal/attach',
+  TERMINAL_DETACH: 'terminal/detach',
+  TERMINAL_UPDATE_META: 'terminal/update_meta',
+  AGENT_DETECT: 'agent/detect',
+  GIT_REPO_INFO: 'git/repo_info',
+  GIT_WORKTREE_LIST: 'git/worktree_list',
+  GIT_WORKTREE_CREATE: 'git/worktree_create',
+  GIT_WORKTREE_REMOVE: 'git/worktree_remove',
+  GIT_STATUS_SUMMARY: 'git/status_summary'
 } as const
 
 export const TERMINAL_EVENTS = {
   OUTPUT: 'notification/terminal_output',
-  EXIT: 'notification/terminal_exit'
+  EXIT: 'notification/terminal_exit',
+  ACTIVITY: 'notification/terminal_activity'
 } as const
 
 export const BASH_EVENTS = {
@@ -85,7 +106,7 @@ export const BASH_EVENTS = {
 export const SUB_AGENT_PROGRESS_EVENT = 'notification/sub_agent_progress'
 
 /** 只能由扩展经 stdio 发起的反向调用方法前缀 */
-const REVERSE_CALL_PREFIXES = ['system/', 'terminal/', 'fs/']
+const REVERSE_CALL_PREFIXES = ['system/', 'terminal/', 'fs/', 'agent/', 'git/']
 
 export function isReverseCallMethod(method: string): boolean {
   return REVERSE_CALL_PREFIXES.some((prefix) => method.startsWith(prefix))
@@ -107,12 +128,71 @@ export type BridgeMethod = (typeof BRIDGE_METHODS)[keyof typeof BRIDGE_METHODS]
 
 export interface HostCapabilities {
   fs: boolean
-  terminal: { maxSessions: number }
+  terminal: { maxSessions: number; persist?: boolean; launchArgs?: boolean }
   clientList: boolean
   /** 只出现在发给扩展的 hello_ok 中：system/bash 的 shell 参数可用的取值 */
   shells?: HostShell[]
   /** 只出现在发给客户端的 hello_ok 中：扩展在 hello 里声明了会话能力 */
   session?: boolean
+  git?: { worktree?: boolean }
+  agent?: { detect?: boolean }
+  /** 扁平工作台能力位列表，便于扩展直接能力协商 */
+  features?: BridgeFeature[]
+}
+
+export interface RemoteTerminalSession {
+  sessionId: string
+  cwd?: string
+  repoRoot?: string
+  worktreePath?: string
+  title?: string
+  agentType?: string
+  persist?: boolean
+  status: 'running' | 'exited'
+  exitCode?: number | null
+  signal?: string | null
+  createdAt?: number
+  lastOutputAt?: number
+  foregroundProcess?: string
+  cols?: number
+  rows?: number
+}
+
+export interface DetectedAgentInfo {
+  id: string
+  bin: string
+  installed: boolean
+  resolvedPath?: string
+  version?: string
+}
+
+export interface GitRepoInfo {
+  isGitRepo: boolean
+  repoRoot?: string
+  repoName?: string
+  defaultBranch?: string
+  currentBranch?: string
+}
+
+export interface GitWorktreeInfo {
+  path: string
+  branch: string | null
+  head: string
+  isMain: boolean
+  locked: boolean
+  prunable: boolean
+  dirtyCount?: number
+  ahead?: number
+  behind?: number
+}
+
+export interface GitStatusSummary {
+  branch: string | null
+  staged: number
+  unstaged: number
+  untracked: number
+  ahead: number
+  behind: number
 }
 
 /** 会话标识的格式；host 与扩展各自再校验一次 */

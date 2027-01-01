@@ -16,6 +16,7 @@ import packageJson from '../../package.json'
 import {
   BASH_EVENTS,
   BRIDGE_ERROR_CODE,
+  BRIDGE_FEATURES,
   BRIDGE_METHODS,
   HOST_TO_EXTENSION_FRAME_LIMIT,
   INBOUND_FRAME_LIMIT,
@@ -25,6 +26,7 @@ import {
   TERMINAL_EVENTS,
   isProtocolCompatible,
   isReverseCallMethod,
+  type DetectedAgentInfo,
   type ExtensionInfo,
   type HostCapabilities
 } from './protocol.js'
@@ -41,6 +43,17 @@ import {
   type ExecBashResult
 } from './bash-executor.js'
 import { pickDirectory as defaultPickDirectory } from './directory-picker.js'
+import { detectHostAgents as defaultDetectHostAgents } from './agent-detector.js'
+import {
+  GitWorktreeError,
+  createGitWorktree,
+  getGitRepoInfo,
+  getGitStatusSummary,
+  listGitWorktrees,
+  removeGitWorktree,
+  type GitExec
+} from './git-worktree.js'
+import { PtyDaemonClient } from './pty-daemon-client.js'
 import {
   DEFAULT_MAX_TERMINAL_SESSIONS,
   TerminalSessionLimitError,
@@ -59,8 +72,16 @@ const ROUTE_TIMEOUT_MS = 10 * 60_000
 
 export const HOST_CAPABILITIES: HostCapabilities = {
   fs: false,
-  terminal: { maxSessions: DEFAULT_MAX_TERMINAL_SESSIONS },
-  clientList: true
+  terminal: { maxSessions: DEFAULT_MAX_TERMINAL_SESSIONS, persist: true, launchArgs: true },
+  clientList: true,
+  git: { worktree: true },
+  agent: { detect: true },
+  features: [
+    BRIDGE_FEATURES.TERMINAL_PERSIST,
+    BRIDGE_FEATURES.TERMINAL_LAUNCH_ARGS,
+    BRIDGE_FEATURES.GIT_WORKTREE,
+    BRIDGE_FEATURES.AGENT_DETECT
+  ]
 }
 
 /** host 写在运行目录里的 `<id>.json`，客户端据此发现 host */
@@ -86,6 +107,10 @@ export interface NativeHostOptions {
   executeBash?: (params: ExecBashParams) => Promise<ExecBashResult>
   pickDirectory?: (options: { title?: string; defaultPath?: string }) => Promise<string | null>
   spawnPty?: TerminalPtySpawn
+  /** 是否经独立常驻 pty-daemon 托管持久 PTY；默认在未注入 spawnPty 时启用 */
+  usePtyDaemon?: boolean
+  detectAgents?: (params: { agents?: string[] }) => Promise<{ detected: DetectedAgentInfo[] }>
+  execGit?: GitExec
   onExit?: (code: number) => void
   log?: (message: string) => void
   /** 测试注入，默认 ROUTE_TIMEOUT_MS */
@@ -165,15 +190,25 @@ export function fitBashResponse(id: ReverseCallId, result: ExecBashResult, limit
   return response
 }
 
-function formatSystemRpcError(err: any): { code: number; message: string } {
+function formatSystemRpcError(err: any): { code: number; message: string; data?: Record<string, unknown> } {
   if (err instanceof TerminalSessionLimitError) {
     return { code: BRIDGE_ERROR_CODE.TERMINAL_SESSION_LIMIT, message: err.message }
+  }
+  if (err instanceof GitWorktreeError) {
+    return {
+      code: BRIDGE_ERROR_CODE.EXECUTION_FAILED,
+      message: err.message,
+      data: { code: err.businessCode }
+    }
   }
   if (err instanceof BashInvalidParamsError) {
     return { code: BRIDGE_ERROR_CODE.INVALID_PARAMS, message: err.message }
   }
   if (err instanceof BashTimeoutError) {
     return { code: BRIDGE_ERROR_CODE.EXECUTION_TIMEOUT, message: err.message }
+  }
+  if (typeof err?.code === 'number') {
+    return { code: err.code, message: err?.message || '执行失败' }
   }
   return { code: BRIDGE_ERROR_CODE.EXECUTION_FAILED, message: err?.message || '执行失败' }
 }
@@ -183,6 +218,8 @@ export class NativeHost {
   private readonly routePrefix = randomBytes(4).toString('hex')
   private readonly exec: (params: ExecBashParams) => Promise<ExecBashResult>
   private readonly pick: (options: { title?: string; defaultPath?: string }) => Promise<string | null>
+  private readonly detectAgentsFn: (params: { agents?: string[] }) => Promise<{ detected: DetectedAgentInfo[] }>
+  private readonly usePtyDaemon: boolean
   private readonly log: (message: string) => void
   private extension: ExtensionInfo | null = null
   /** 扩展在 hello 中声明了会话能力；host 据此在客户端的 hello_ok 中声明 session */
@@ -195,6 +232,7 @@ export class NativeHost {
   private routeSequence = 0
   private readonly pending = new Map<string, PendingRoute>()
   private terminals: TerminalSessionManager | null = null
+  private ptyDaemonClient: PtyDaemonClient | null = null
   private terminalPoll: ReturnType<typeof setInterval> | null = null
   private readonly runningBash = new Set<AbortController>()
   private closed = false
@@ -203,6 +241,8 @@ export class NativeHost {
     this.id = options.id ?? String(process.pid)
     this.exec = options.executeBash ?? defaultExecuteBash
     this.pick = options.pickDirectory ?? defaultPickDirectory
+    this.detectAgentsFn = options.detectAgents ?? ((params) => defaultDetectHostAgents(params))
+    this.usePtyDaemon = options.usePtyDaemon ?? !options.spawnPty
     this.log = options.log ?? (() => {})
   }
 
@@ -222,11 +262,13 @@ export class NativeHost {
     this.options.output.on('error', () => this.shutdown(1))
   }
 
-  /** 结束终端与 bash，删除 socket 与元数据，输出排空后回调 onExit */
+  /** 结束瞬态终端与 bash（持久会话经 pty-daemon 保留），删除 socket 与元数据，输出排空后回调 onExit */
   shutdown(code: number): void {
     if (this.closed) return
     this.closed = true
     this.clearTerminalPoll()
+    this.ptyDaemonClient?.disconnect()
+    this.ptyDaemonClient = null
     this.terminals?.disposeAll()
     for (const controller of this.runningBash) controller.abort()
     this.runningBash.clear()
@@ -376,17 +418,51 @@ export class NativeHost {
           return
         }
         case BRIDGE_METHODS.TERMINAL_OPEN:
-          this.respondToExtension(id, this.getTerminals().open(params || {}))
-          return
         case BRIDGE_METHODS.TERMINAL_INPUT:
-          this.respondToExtension(id, this.getTerminals().input(params || {}))
-          return
         case BRIDGE_METHODS.TERMINAL_RESIZE:
-          this.respondToExtension(id, this.getTerminals().resize(params || {}))
-          return
         case BRIDGE_METHODS.TERMINAL_CLOSE:
-          this.respondToExtension(id, this.getTerminals().close(params || {}))
+        case BRIDGE_METHODS.TERMINAL_LIST:
+        case BRIDGE_METHODS.TERMINAL_ATTACH:
+        case BRIDGE_METHODS.TERMINAL_DETACH:
+        case BRIDGE_METHODS.TERMINAL_UPDATE_META: {
+          const result = await this.invokeTerminalMethod(method, isRecord(params) ? params : {})
+          this.respondToExtension(id, result)
           return
+        }
+        case BRIDGE_METHODS.AGENT_DETECT: {
+          const result = await this.detectAgentsFn(isRecord(params) ? params : {})
+          this.respondToExtension(id, result)
+          return
+        }
+        case BRIDGE_METHODS.GIT_REPO_INFO: {
+          const result = await getGitRepoInfo(isRecord(params) ? params : {}, this.options.execGit)
+          this.respondToExtension(id, result)
+          return
+        }
+        case BRIDGE_METHODS.GIT_WORKTREE_LIST: {
+          const result = await listGitWorktrees(isRecord(params) ? params : {}, this.options.execGit)
+          this.respondToExtension(id, result)
+          return
+        }
+        case BRIDGE_METHODS.GIT_WORKTREE_CREATE: {
+          const result = await createGitWorktree(isRecord(params) ? params : {}, this.options.execGit)
+          this.respondToExtension(id, result)
+          return
+        }
+        case BRIDGE_METHODS.GIT_WORKTREE_REMOVE: {
+          const activeCwds = await this.getActiveTerminalCwds()
+          const result = await removeGitWorktree(isRecord(params) ? params : {}, {
+            execGit: this.options.execGit,
+            activeSessionCwds: activeCwds
+          })
+          this.respondToExtension(id, result)
+          return
+        }
+        case BRIDGE_METHODS.GIT_STATUS_SUMMARY: {
+          const result = await getGitStatusSummary(isRecord(params) ? params : {}, this.options.execGit)
+          this.respondToExtension(id, result)
+          return
+        }
         default:
           this.writeToExtension({
             jsonrpc: '2.0',
@@ -460,30 +536,82 @@ export class NativeHost {
 
   // ─── 终端 ───────────────────────────────────────────────────────────────
 
+  private handleTerminalNotification(frame: TerminalNotificationFrame): void {
+    if (this.closed) return
+    if (frame.method === TERMINAL_EVENTS.OUTPUT) {
+      this.sendSplitNotification(frame.method, frame.params, 'data')
+    } else {
+      this.writeToExtension(frame)
+    }
+    this.syncTerminalBackpressure()
+  }
+
   private getTerminals(): TerminalSessionManager {
     if (!this.terminals) {
       this.terminals = new TerminalSessionManager({
         spawnPty: this.options.spawnPty,
-        send: (frame: TerminalNotificationFrame) => {
-          if (this.closed) return
-          if (frame.method === TERMINAL_EVENTS.OUTPUT) {
-            this.sendSplitNotification(frame.method, frame.params, 'data')
-          } else {
-            this.writeToExtension(frame)
-          }
-          this.syncTerminalBackpressure()
-        }
+        send: (frame: TerminalNotificationFrame) => this.handleTerminalNotification(frame)
       })
     }
     return this.terminals
   }
 
+  private getPtyDaemonClient(): PtyDaemonClient {
+    if (!this.ptyDaemonClient) {
+      this.ptyDaemonClient = new PtyDaemonClient({
+        runDir: this.options.runDir,
+        onNotification: (frame) => this.handleTerminalNotification(frame)
+      })
+    }
+    return this.ptyDaemonClient
+  }
+
+  private async invokeTerminalMethod(method: string, params: Record<string, any>): Promise<unknown> {
+    if (this.usePtyDaemon) {
+      return this.getPtyDaemonClient().call(method, params)
+    }
+    const mgr = this.getTerminals()
+    switch (method) {
+      case BRIDGE_METHODS.TERMINAL_OPEN:
+        return mgr.open(params)
+      case BRIDGE_METHODS.TERMINAL_INPUT:
+        return mgr.input(params)
+      case BRIDGE_METHODS.TERMINAL_RESIZE:
+        return mgr.resize(params)
+      case BRIDGE_METHODS.TERMINAL_CLOSE:
+        return mgr.close(params)
+      case BRIDGE_METHODS.TERMINAL_LIST:
+        return mgr.list(params)
+      case BRIDGE_METHODS.TERMINAL_ATTACH:
+        return mgr.attach(params)
+      case BRIDGE_METHODS.TERMINAL_DETACH:
+        return mgr.detach(params)
+      case BRIDGE_METHODS.TERMINAL_UPDATE_META:
+        return mgr.updateMeta(params)
+      default:
+        throw new Error(`不支持的终端方法: ${method}`)
+    }
+  }
+
+  private async getActiveTerminalCwds(): Promise<string[]> {
+    if (this.usePtyDaemon) {
+      if (!this.ptyDaemonClient) return []
+      try {
+        const res = await this.ptyDaemonClient.call<{ cwds?: string[] }>('daemon/active_cwds')
+        return Array.isArray(res?.cwds) ? res.cwds : []
+      } catch {
+        return []
+      }
+    }
+    return this.terminals?.listActiveCwds() ?? []
+  }
+
   /** 浏览器读取慢时 stdout 缓冲增长，超过水位暂停所有 PTY 输出 */
   private syncTerminalBackpressure(): void {
-    const sessions = this.terminals
-    if (!sessions) return
-    applyTerminalBackpressure(this.options.output.writableLength ?? 0, sessions)
-    if (sessions.isOutputPaused()) {
+    const flow = this.usePtyDaemon ? this.ptyDaemonClient : this.terminals
+    if (!flow) return
+    applyTerminalBackpressure(this.options.output.writableLength ?? 0, flow)
+    if (flow.isOutputPaused()) {
       if (!this.terminalPoll) {
         this.terminalPoll = setInterval(() => {
           if (this.closed) return this.clearTerminalPoll()

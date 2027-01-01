@@ -439,6 +439,13 @@ async function handleWxtMode(filteredArgv: string[], argv: string[]): Promise<vo
     return
   }
 
+  // 由 native-host 按需懒拉起的持久 PTY 守护进程
+  if (filteredArgv[0] === 'pty-daemon') {
+    const { runPtyDaemon } = await import('./bridge/pty-daemon.js')
+    await runPtyDaemon(filteredArgv.slice(1))
+    return
+  }
+
   const removedOption = findRemovedWxtOption(argv)
   if (removedOption) {
     console.error(
