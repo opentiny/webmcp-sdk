@@ -28,6 +28,12 @@ export interface SpawnHostPtyOptions {
   cols: number
   rows: number
   shell?: string
+  /** 可选直接启动命令（如 claude / codex），不经过交互式 shell 历史 */
+  command?: string
+  /** 配合 command 使用的参数数组 */
+  args?: string[]
+  /** 注入 PTY 的额外环境变量 */
+  env?: Record<string, string>
 }
 
 /** POSIX 用登录式交互 shell：浏览器启动的 host 环境很少，登录 shell 会读取 profile 补齐 PATH 等变量 */
@@ -39,13 +45,43 @@ function interactiveArgs(shell: string): string[] {
   return ['-i']
 }
 
-function ptyEnvironment(): Record<string, string> {
+function ptyEnvironment(extraEnv?: Record<string, string>): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined) env[key] = value
   }
+  if (extraEnv) {
+    for (const [key, value] of Object.entries(extraEnv)) {
+      if (typeof value === 'string') env[key] = value
+    }
+  }
   env.TERM = 'xterm-256color'
   return env
+}
+
+const SHELL_META_RE = /[|&;<>()$`\\"'\n\r]/
+
+/** 解析实际 spawn 的可执行文件与参数：支持无 command 的交互式 shell 以及带 command/args 的直接启动 */
+export function resolvePtySpawnTarget(options: SpawnHostPtyOptions): { file: string; args: string[] } {
+  const shell = resolveSpawnFile(options.shell || resolveShell())
+  const rawCommand = options.command?.trim()
+  if (!rawCommand) {
+    return { file: shell, args: interactiveArgs(shell) }
+  }
+  if (Array.isArray(options.args)) {
+    return { file: resolveSpawnFile(rawCommand), args: options.args.map(String) }
+  }
+  if (!SHELL_META_RE.test(rawCommand)) {
+    const parts = rawCommand.split(/\s+/).filter(Boolean)
+    const [bin, ...rest] = parts
+    if (bin) return { file: resolveSpawnFile(bin), args: rest }
+  }
+  if (process.platform === 'win32') {
+    const base = path.basename(shell).toLowerCase()
+    if (base === 'cmd.exe') return { file: shell, args: ['/c', rawCommand] }
+    return { file: shell, args: ['-NoLogo', '-Command', rawCommand] }
+  }
+  return { file: shell, args: ['-ilc', rawCommand] }
 }
 
 /** node-pty 1.1.0 解析不到 PATH 最后一项里的 powershell.exe，因此这里先解析成绝对路径。 */
@@ -223,7 +259,7 @@ export function killPtySession(term: Pick<IPty, 'pid' | 'kill'>): boolean {
 export function spawnHostPty(options: SpawnHostPtyOptions): HostPty {
   const pty = loadNodePty()
   const helperError = ensureSpawnHelper()
-  const shell = resolveSpawnFile(options.shell || resolveShell())
+  const target = resolvePtySpawnTarget(options)
   const pending: string[] = []
   let dataCb: ((data: string) => void) | null = null
   let exitCb: ((info: HostPtyExit) => void) | null = null
@@ -245,12 +281,12 @@ export function spawnHostPty(options: SpawnHostPtyOptions): HostPty {
   }
 
   try {
-    term = pty.spawn(shell, interactiveArgs(shell), {
+    term = pty.spawn(target.file, target.args, {
       name: 'xterm-256color',
       cols: options.cols,
       rows: options.rows,
       cwd: options.cwd,
-      env: ptyEnvironment()
+      env: ptyEnvironment(options.env)
     })
     term.onData((data) => emitData(data))
     term.onExit((event) => {
